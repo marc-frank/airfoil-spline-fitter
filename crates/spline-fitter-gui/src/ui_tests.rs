@@ -48,7 +48,7 @@ fn reference_session() {
         assert_eq!(app.status, "Ready");
         let s = &app.settings;
         assert_eq!(s.optimizer, OptimizerType::VarPro);
-        assert!(!s.tolerance_goal && s.auto_tolerance && !s.grow && s.geometric);
+        assert!(!s.tolerance_goal && s.auto_tolerance && s.geometric);
         assert_eq!((s.degree.value.value, s.control_points.value.value, s.sections.value.value, s.continuity), (5, 25, 2, 3));
     }
     shot(&mut h, "1_start");
@@ -164,7 +164,8 @@ fn light_theme_and_dialogs() {
         app.settings.auto_tolerance = false;
         app.settings.tolerance = 2e-6;
         // From the fewest control points, one more a fit: a run each.
-        app.settings.grow = true;
+        let fewest = spline_fitter::models::SplineConfig::default().minimum_control_points();
+        app.settings.control_points.value.set(fewest);
         app.settings.sections.value.set(3);
         app.advanced_open = true;
     }
@@ -213,7 +214,7 @@ fn light_theme_and_dialogs() {
         assert_eq!((search.number, search.optimization_config.tolerance), (1, Some(2e-6)));
         let runs = app.projects.runs();
         assert!(runs.iter().all(|r| r.search.as_deref() == Some(search.search_id.as_str())));
-        assert!(runs.iter().all(|r| r.optimization_config.tolerance.is_none() && !r.optimization_config.grow_control_points));
+        assert!(runs.iter().all(|r| r.optimization_config.tolerance.is_none()));
         let counts: Vec<usize> = runs.iter().map(|r| r.spline_config.num_control_points).collect();
         assert!(runs.iter().all(|r| r.result.section_counts() == vec![r.spline_config.num_control_points; 2]), "{counts:?}");
         assert!(counts.windows(2).all(|w| w[1] == w[0] + 1), "one more a fit: {counts:?}");
@@ -288,11 +289,14 @@ fn light_theme_and_dialogs() {
         let run = app.projects.runs()[0].clone();
         app.load_settings(&run.run_id);
         let s = &app.settings;
-        assert!(!s.tolerance_mode() && !s.grow && s.control_points.value.value == run.spline_config.num_control_points);
+        assert!(!s.tolerance_mode() && s.control_points.value.value == run.spline_config.num_control_points);
         app.load_settings(&crate::explorer::search_row(&search_id));
         let s = &app.settings;
-        assert!(s.tolerance_mode() && s.grow && !s.auto_tolerance && s.tolerance == 2e-6);
-        assert!(app.status.starts_with("Applied the settings of search 1 (tolerance 2.00e-06, from the fewest control points"), "{}", app.status);
+        assert!(s.tolerance_mode() && !s.auto_tolerance && s.tolerance == 2e-6);
+        // Its start count, the fewest, is the sidebar's again.
+        let fewest = spline_fitter::models::SplineConfig::default().minimum_control_points();
+        assert_eq!(s.control_points.value.value, fewest);
+        assert!(app.status.starts_with(&format!("Applied the settings of search 1 (tolerance 2.00e-06, from {fewest} control points")), "{}", app.status);
     }
     h.run_steps(3);
     // The report shows in the bottom block, beside the plots.
@@ -708,7 +712,6 @@ fn a_missed_tolerance_is_not_a_solver_failure() {
         app.settings.tolerance_goal = true;
         app.settings.auto_tolerance = false;
         app.settings.tolerance = 1e-9;
-        app.settings.grow = true;
     }
     h.run_steps(2);
     h.state_mut().on_fit();

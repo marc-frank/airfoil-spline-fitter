@@ -398,7 +398,7 @@ pub(crate) mod tests {
     fn a_search_is_a_series_of_single_runs() {
         let airfoil = naca2412();
         let config = SplineConfig { num_control_points: 8, num_sections: 2, ..Default::default() };
-        let tolerance = OptimizationConfig { tolerance: Some(2e-5), grow_control_points: false, ..Default::default() };
+        let tolerance = OptimizationConfig { tolerance: Some(2e-5), ..Default::default() };
         let up = run_optimization(&config, &tolerance, &airfoil, &mut Unmonitored).unwrap();
         let search = up.search.clone().unwrap();
         assert!(search.met, "{}", search.message);

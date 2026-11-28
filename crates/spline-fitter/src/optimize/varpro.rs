@@ -90,13 +90,11 @@ fn raw(chain: &Chain, result: FitResult, evaluations: usize) -> RawResult {
     }
 }
 
-/// The options of a fixed-count fit (a search's fits never grow: each is
-/// the fit of its own count).
-fn fit_options(chain: &Chain, options: &OptimizationConfig, grow: bool) -> FitOptions {
+/// The options of a fixed-count fit.
+fn fit_options(chain: &Chain, options: &OptimizationConfig) -> FitOptions {
     FitOptions {
         chain: chain_options(chain, options, options.smoothing_weight),
         knot_placement: options.knot_placement,
-        grow,
         min_knot_gap: options.min_knot_gap,
         ..FitOptions::default()
     }
@@ -105,7 +103,7 @@ fn fit_options(chain: &Chain, options: &OptimizationConfig, grow: bool) -> FitOp
 pub fn fit(config: &SplineConfig, options: &OptimizationConfig, chain: &Chain, monitor: &mut dyn Monitor) -> Result<RawResult> {
     let mut relay = Relay { monitor, degree: config.degree, evaluations: 0 };
     let Some(tolerance) = options.tolerance else {
-        let fit_options = fit_options(chain, options, options.grow_control_points);
+        let fit_options = fit_options(chain, options);
         let counts = chain.counts(config.num_control_points);
         let result = bspline_varpro::fit(&chain.sections, &counts, config.degree, &fit_options, &mut relay)?;
         let evaluations = relay.evaluations;
@@ -141,7 +139,7 @@ fn search(
         bail!("Tolerance must be positive.");
     }
     let degree = config.degree;
-    let fit_options = fit_options(chain, options, false);
+    let fit_options = fit_options(chain, options);
     // Name the section and the counts, so the user sees what to change.
     if let Some((s, points, n)) = chain.too_short() {
         bail!(
@@ -152,7 +150,7 @@ fn search(
     }
     let low = chain.fewest();
     let limit = chain.most();
-    let start = if options.grow_control_points { low } else { config.num_control_points.clamp(low, limit) };
+    let start = config.num_control_points.clamp(low, limit);
     let data = chain.own(&chain_data(&chain.sections));
     let began = Instant::now();
     let mut fits: Vec<Fitted> = Vec::new();

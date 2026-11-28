@@ -8,7 +8,7 @@ use crate::constraints::{End, Junction};
 use crate::lm::{levenberg_marquardt, Model, Stopped};
 use crate::problem::VarProProblem;
 use crate::reparam::{apply_eta_jacobian, apply_eta_jacobian_transpose, eta_congruence, eta_to_t, t_to_eta};
-use crate::tolerance::{grow_to_counts, Setup};
+use crate::tolerance::Setup;
 use crate::{bail, BSpline, Observer, Progress, Result, Vec2, STOPPED};
 
 /// Convergence tolerance (ftol, xtol and gtol) of every fit. At 1e-10 a fit
@@ -153,9 +153,6 @@ pub struct FitOptions {
     /// Residual evaluations per solve; `None` runs until converged.
     pub max_nfev: Option<usize>,
     pub knot_placement: KnotPlacement,
-    /// Start from the fewest control points and add knots where the fit is
-    /// worst until each section has its count.
-    pub grow: bool,
     /// Smallest spacing of free knots, as a fraction of a section (0 to 0.5).
     pub min_knot_gap: f64,
 }
@@ -167,7 +164,6 @@ impl Default for FitOptions {
             initial_parameters: None,
             max_nfev: None,
             knot_placement: KnotPlacement::default(),
-            grow: false,
             min_knot_gap: MIN_KNOT_GAP,
         }
     }
@@ -230,9 +226,6 @@ pub fn fit(
     let knots = counts.iter().map(|&n| open_uniform_knots(degree, n)).collect::<Result<Vec<_>>>()?;
     let u0 = start_parameters(options.initial_parameters.as_ref(), sections)?;
     let setup = Setup { sections, degree, options: chain, max_nfev: options.max_nfev, min_knot_gap: options.min_knot_gap };
-    if options.grow {
-        return grow_to_counts(setup, counts, u0, options.knot_placement, observer);
-    }
     setup.refit(knots, &u0, None, options.knot_placement == KnotPlacement::Free, observer)
 }
 

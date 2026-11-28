@@ -578,7 +578,6 @@ fn encode_optimization_config(c: &OptimizationConfig) -> Json {
         ("parameterization", string(c.parameterization.value())),
         ("tolerance", opt_float(c.tolerance)),
         ("knot_placement", string(placement_value(c.knot_placement))),
-        ("grow_control_points", Json::Bool(c.grow_control_points)),
         ("min_knot_gap", float(c.min_knot_gap)),
         // Kept for older readers: data parameters given by the caller, never set.
         ("custom_parameters", Json::Null),
@@ -1003,7 +1002,6 @@ fn decode_optimization_config(json: &Json, place: &str) -> Result<(OptimizationC
         tolerance,
         tolerance_metric: ToleranceMetric::from_value(part.text_or("tolerance_metric", "max_deviation")?).map_err(|e| part.error(e.0))?,
         knot_placement,
-        grow_control_points: part.bool_or("grow_control_points", tolerance.is_some())?,
         // Projects from before this setting were fitted with 0.001.
         min_knot_gap: part.float_or("min_knot_gap", 1e-3)?,
     };
@@ -1118,15 +1116,34 @@ fn decode_history(json: &Json, place: &str) -> Result<Vec<IterationRecord>> {
 }
 
 /// A run; one of format 1 names no airfoil (`airfoil` is empty).
-fn decode_run(json: &Json, place: &str, warnings: &mut Vec<String>) -> Result<OptimizationRun> {
+/// What the fit settings of a project written while fits could grow say of
+/// it (`grow_control_points`), if they say it.
+fn decode_grew(options: &Json, place: &str) -> Result<Option<bool>> {
+    let part = Part { json: options, place };
+    part.optional("grow_control_points").map(|_| part.bool_or("grow_control_points", false)).transpose()
+}
+
+/// A tolerance fit that grew started from the fewest control points,
+/// whatever count was set: that is its start count now, as a search of
+/// today has one. A project of format 1 that does not say grew its
+/// tolerance fits (Python's default); a later one that does not say is of
+/// today, and did not.
+fn start_where_it_grew_from(config: &mut SplineConfig, options: &OptimizationConfig, grew: Option<bool>, major: u32) {
+    if options.tolerance.is_some() && grew.unwrap_or(major == 1) {
+        config.num_control_points = config.minimum_control_points();
+    }
+}
+
+fn decode_run(json: &Json, place: &str, warnings: &mut Vec<String>) -> Result<(OptimizationRun, Option<bool>)> {
     let run = Part { json, place };
     let control_points = Part { json, place: &format!("{place} control points") }.sections("section_control_points")?;
     let spline_config = decode_spline_config(run.field("spline_config")?, &format!("{place} spline settings"))?;
     let (optimization_config, warning) = decode_optimization_config(run.field("optimization_config")?, &format!("{place} fit settings"))?;
     warnings.extend(warning);
+    let grew = decode_grew(run.field("optimization_config")?, &format!("{place} fit settings"))?;
     let result = decode_fit_result(run.field("result")?, &format!("{place} result"), control_points, spline_config.degree)?;
     let loss_history = decode_history(json, &format!("{place} loss history"))?;
-    Ok(OptimizationRun {
+    let run = OptimizationRun {
         run_id: run.text("run_id")?.to_string(),
         number: run.count_or("number", 0)?,
         airfoil: run.text_or("airfoil", "")?.to_string(),
@@ -1136,10 +1153,11 @@ fn decode_run(json: &Json, place: &str, warnings: &mut Vec<String>) -> Result<Op
         result,
         loss_history,
         search: run.optional("search").map(|v| run.text_of("search", v).map(str::to_string)).transpose()?,
-    })
+    };
+    Ok((run, grew))
 }
 
-fn decode_search(json: &Json, place: &str, warnings: &mut Vec<String>) -> Result<ToleranceSearch> {
+fn decode_search(json: &Json, place: &str, warnings: &mut Vec<String>) -> Result<(ToleranceSearch, Option<bool>)> {
     let s = Part { json, place };
     let spline_config = decode_spline_config(s.field("spline_config")?, &format!("{place} spline settings"))?;
     let (optimization_config, warning) = decode_optimization_config(s.field("optimization_config")?, &format!("{place} fit settings"))?;
@@ -1147,7 +1165,8 @@ fn decode_search(json: &Json, place: &str, warnings: &mut Vec<String>) -> Result
     if optimization_config.tolerance.is_none() {
         return Err(s.error("the search has no tolerance"));
     }
-    Ok(ToleranceSearch {
+    let grew = decode_grew(s.field("optimization_config")?, &format!("{place} fit settings"))?;
+    let search = ToleranceSearch {
         search_id: s.text("search_id")?.to_string(),
         number: s.count_or("number", 0)?,
         airfoil: s.text_or("airfoil", "")?.to_string(),
@@ -1163,7 +1182,8 @@ fn decode_search(json: &Json, place: &str, warnings: &mut Vec<String>) -> Result
         evaluations: s.count_or("evaluations", 0)?,
         elapsed_seconds: s.float_or("elapsed_seconds", 0.0)?,
         cancelled: s.bool_or("cancelled", false)?,
-    })
+    };
+    Ok((search, grew))
 }
 
 /// A project read from a file, with warnings about retired settings.
@@ -1240,11 +1260,11 @@ impl<T> Items<T> {
     }
 }
 
-fn runs_of_list() -> Items<OptimizationRun> {
+fn runs_of_list() -> Items<(OptimizationRun, Option<bool>)> {
     Items::new("Run", decode_run)
 }
 
-fn searches_of_list() -> Items<ToleranceSearch> {
+fn searches_of_list() -> Items<(ToleranceSearch, Option<bool>)> {
     Items::new("Search", decode_search)
 }
 
@@ -1344,8 +1364,8 @@ pub struct ProjectReader {
     /// The members read whole: all but the lists of runs, searches and
     /// airfoils.
     members: Vec<(String, Json)>,
-    runs: Option<Items<OptimizationRun>>,
-    searches: Option<Items<ToleranceSearch>>,
+    runs: Option<Items<(OptimizationRun, Option<bool>)>>,
+    searches: Option<Items<(ToleranceSearch, Option<bool>)>>,
     airfoils: Option<Items<ProjectAirfoil>>,
     /// The text is not what the steps take it for.
     whole: bool,
@@ -1536,7 +1556,14 @@ impl ProjectReader {
             (None, Some(v)) => Some(runs_of_list().all(root.list_of("optimization_runs", v)?)),
             (None, None) => None,
         };
-        let mut runs: Vec<OptimizationRun> = runs.map_or(Ok(vec![]), |r| r.done(&mut warnings))?;
+        let mut runs: Vec<OptimizationRun> = runs
+            .map_or(Ok(vec![]), |r| r.done(&mut warnings))?
+            .into_iter()
+            .map(|(mut run, grew)| {
+                start_where_it_grew_from(&mut run.spline_config, &run.optimization_config, grew, major);
+                run
+            })
+            .collect();
         number_runs(&mut runs, 0);
         if major == 1 && minor < 1 {
             for run in runs.iter_mut().filter(|r| r.optimization_config.tolerance.is_some()) {
@@ -1557,7 +1584,14 @@ impl ProjectReader {
             (None, Some(v)) => Some(searches_of_list().all(root.list_of("tolerance_searches", v)?)),
             (None, None) => None,
         };
-        let mut searches: Vec<ToleranceSearch> = searches.map_or(Ok(vec![]), |s| s.done(&mut warnings))?;
+        let mut searches: Vec<ToleranceSearch> = searches
+            .map_or(Ok(vec![]), |s| s.done(&mut warnings))?
+            .into_iter()
+            .map(|(mut search, grew)| {
+                start_where_it_grew_from(&mut search.spline_config, &search.optimization_config, grew, major);
+                search
+            })
+            .collect();
         // A search keeps only runs it names; a run naming no search is a run
         // of its own.
         {
@@ -2263,6 +2297,42 @@ mod tests {
             assert_eq!(read.config_as_fitted(&run.airfoil, &settings, junctions), saved.spline_config);
             assert_eq!(read.config_as_fitted(&run.airfoil, &saved.spline_config, junctions), saved.spline_config);
         }
+    }
+
+    /// Fits do not grow any more. A tolerance fit of a project written
+    /// while they could, that grew, started from the fewest control points:
+    /// that is its start count now.
+    #[test]
+    fn a_fit_that_grew_started_from_the_fewest() {
+        let p = with_search(project());
+        let set = p.searches[0].spline_config.num_control_points;
+        let fewest = p.searches[0].spline_config.minimum_control_points();
+        assert!(fewest < set, "{fewest} {set}");
+        let text = project_text(&p);
+        assert!(!text.contains("grow_control_points"), "not written any more");
+        let counts = |text: &str| {
+            let read = parse_project(text).unwrap().project;
+            (read.searches[0].spline_config.num_control_points, read.runs.iter().map(|r| r.spline_config.num_control_points).collect::<Vec<_>>())
+        };
+        // Of today: the counts as they are saved.
+        assert_eq!(counts(&text), (set, vec![set, set]));
+        // Written while fits could grow: the search that says it grew
+        // started from the fewest; its fits and other runs have their count.
+        let said = |grew: bool| {
+            let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+            for list in ["optimization_runs", "tolerance_searches"] {
+                for item in json[list].as_array_mut().unwrap() {
+                    item["optimization_config"]["grow_control_points"] = grew.into();
+                }
+            }
+            json.to_string()
+        };
+        assert_eq!(counts(&said(true)), (fewest, vec![set, set]));
+        assert_eq!(counts(&said(false)), (set, vec![set, set]));
+        // Format 1 did not have to say: a tolerance run of Python's grew.
+        let old = |version: &str| format_1(&p, version, |j| j["optimization_runs"][0]["optimization_config"]["tolerance"] = 1e-4.into());
+        assert_eq!(counts(&old("1.0.0")).1, [fewest, set]);
+        assert_eq!(counts(&old("1.2.0")).1, [fewest, set]);
     }
 
     /// The project of `text` read whole, not in steps.

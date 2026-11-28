@@ -284,7 +284,7 @@ impl App {
             // take fewer.
             let mut config = saved.clone();
             config.num_control_points = fit.section_control_points.iter().map(Vec::len).max().unwrap_or(0);
-            let opt = OptimizationConfig { tolerance: None, grow_control_points: false, ..job.options.clone() };
+            let opt = OptimizationConfig { tolerance: None, ..job.options.clone() };
             let mut run = OptimizationRun::new(airfoil, config, opt, fit, own);
             run.search = Some(search_id.clone());
             if last {

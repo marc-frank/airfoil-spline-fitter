@@ -48,13 +48,13 @@ fn main() {
     // size of a measured section): thousands of evaluations, where the cost
     // of one solver step shows. Run once each.
     let fine = airfoil("2412", 130);
-    let grow = |sections| SplineConfig { num_control_points: 6, num_sections: sections, ..Default::default() };
-    let tolerance =
-        |knot_placement| OptimizationConfig { tolerance: Some(1e-5), grow_control_points: true, knot_placement, ..Default::default() };
+    // From the fewest control points up.
+    let from_few = |sections| SplineConfig { num_control_points: 6, num_sections: sections, ..Default::default() };
+    let tolerance = |knot_placement| OptimizationConfig { tolerance: Some(1e-5), knot_placement, ..Default::default() };
     let searches = [
-        ("NACA2412 259 pts, 1 section", grow(1), tolerance(KnotPlacement::Uniform)),
-        ("NACA2412 259 pts, 2 sections", grow(2), tolerance(KnotPlacement::Uniform)),
-        ("NACA2412 259 pts, 2 sec, free", grow(2), tolerance(KnotPlacement::Free)),
+        ("NACA2412 259 pts, 1 section", from_few(1), tolerance(KnotPlacement::Uniform)),
+        ("NACA2412 259 pts, 2 sections", from_few(2), tolerance(KnotPlacement::Uniform)),
+        ("NACA2412 259 pts, 2 sec, free", from_few(2), tolerance(KnotPlacement::Free)),
     ];
     for (name, config, options) in searches {
         let data = AirfoilData::new(fine.coordinates.clone(), config.num_sections, "NACA2412.dat", "NACA2412", 6).unwrap();

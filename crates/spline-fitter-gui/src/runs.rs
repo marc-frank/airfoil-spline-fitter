@@ -77,7 +77,7 @@ fn capitalized(text: &str) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars.flat_map(|c| c.to_lowercase())).collect()).unwrap_or_default()
 }
 
-pub const COLUMNS: [Column; 26] = [
+pub const COLUMNS: [Column; 25] = [
     Column {
         name: "Run",
         tooltip: "Order in which the runs were done; a number stays when other runs are deleted",
@@ -166,15 +166,6 @@ pub const COLUMNS: [Column; 26] = [
         format: Format::Plain,
         value: |r, _| Cell::Text(capitalized(&r.optimization_config.parameterization.value().replace('_', " "))),
         applies: |r| r.optimization_config.optimizer == OptimizerType::DirectLsq,
-    },
-    Column {
-        name: "Grow points",
-        tooltip: "",
-        log: false,
-        metric: false,
-        format: Format::Plain,
-        value: |r, _| Cell::Bool(r.optimization_config.grow_control_points),
-        applies: varpro,
     },
     Column {
         name: "Degree",
@@ -323,10 +314,10 @@ the Continuity of a run that had one says so",
     },
 ];
 
-pub const RMS_DEVIATION_COLUMN: usize = 20;
+pub const RMS_DEVIATION_COLUMN: usize = 19;
 const _: () = assert!(matches!(COLUMNS[RMS_DEVIATION_COLUMN].name.as_bytes(), b"RMS deviation"));
 const _: () = assert!(matches!(COLUMNS[CONTROL_POINTS_COLUMN].name.as_bytes(), b"Control points"));
-pub const CONTROL_POINTS_COLUMN: usize = 11;
+pub const CONTROL_POINTS_COLUMN: usize = 10;
 
 impl Column {
     pub fn cell(&self, run: &OptimizationRun, airfoil: &str) -> Cell {

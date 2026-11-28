@@ -38,8 +38,7 @@ pub fn num(v: f64) -> String {
 pub fn output_name(stem: &str, config: &SplineConfig, opt: &OptimizationConfig, auto_tolerance: bool) -> String {
     let (reference, reference_opt) = reference_settings();
     let mut parts = vec![stem.to_string(), format!("deg{}", config.degree)];
-    let count_used = opt.tolerance.is_none() || !opt.grow_control_points;
-    if count_used && config.num_control_points != reference.num_control_points {
+    if config.num_control_points != reference.num_control_points {
         parts.push(format!("n{}", config.num_control_points));
     }
     if config.num_sections != reference.num_sections {
@@ -73,9 +72,6 @@ pub fn output_name(stem: &str, config: &SplineConfig, opt: &OptimizationConfig, 
     }
     if opt.knot_placement == KnotPlacement::Free && opt.min_knot_gap != reference_opt.min_knot_gap {
         parts.push(format!("gap{}", num(opt.min_knot_gap)));
-    }
-    if opt.grow_control_points {
-        parts.push("grow".into());
     }
     if opt.smoothing_weight != reference_opt.smoothing_weight {
         parts.push(format!("smooth{}", num(opt.smoothing_weight)));
@@ -283,17 +279,15 @@ mod tests {
         let o = OptimizationConfig {
             tolerance: Some(1e-4),
             knot_placement: KnotPlacement::Uniform,
-            grow_control_points: false,
             ..Default::default()
         };
         assert_eq!(output_name("naca0012", &config, &o, false), "naca0012.deg5.n30.s3.G2-C1.tol1e-4.spline.dat");
         let o = OptimizationConfig {
             tolerance: Some(1e-5),
             knot_placement: KnotPlacement::Free,
-            grow_control_points: true,
             ..Default::default()
         };
-        assert_eq!(output_name("naca0012", &spline, &o, true), "naca0012.deg5.tol-auto.knots-free.grow.spline.dat");
+        assert_eq!(output_name("naca0012", &spline, &o, true), "naca0012.deg5.tol-auto.knots-free.spline.dat");
         let gap = OptimizationConfig { knot_placement: KnotPlacement::Free, min_knot_gap: 0.02, ..Default::default() };
         assert_eq!(output_name("x", &spline, &gap, false), "x.deg5.knots-free.gap0.02.spline.dat");
         let config = SplineConfig {
@@ -306,7 +300,6 @@ mod tests {
             optimizer: OptimizerType::DirectLsq,
             parameterization: Parameterization::ArcLength,
             knot_placement: KnotPlacement::Uniform,
-            grow_control_points: false,
             smoothing_weight: 0.01,
             optimize_le_position: true,
             ..Default::default()

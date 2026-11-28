@@ -90,10 +90,6 @@ fn varpro_g2_free_knots() {
     assert!(close(result.rms_error, 2.9394e-7, 1e-3), "rms {}", result.rms_error);
     // The first interior knot sits on the minimum gap.
     assert!(close(result.knots[0][6], 0.05, 1e-4), "{:?}", result.knots[0]);
-
-    let grown = fit(&sections, &[12, 12], 5, &FitOptions { grow: true, ..options }, &mut Silent).unwrap();
-    assert_eq!(grown.num_control_points(), vec![12, 12]);
-    assert!(close(grown.rms_error, 3.2869e-7, 1e-3), "rms {}", grown.rms_error);
 }
 
 struct Refits(Vec<(Vec<usize>, f64)>);

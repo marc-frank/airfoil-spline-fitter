@@ -362,8 +362,6 @@ pub struct OptimizationConfig {
     pub tolerance_metric: ToleranceMetric,
     /// Uniform knots, or free knots whose positions are unknowns of the fit.
     pub knot_placement: KnotPlacement,
-    /// Start from the fewest control points and add them where the fit is worst.
-    pub grow_control_points: bool,
     /// Smallest spacing of free knots, as a fraction of a section (0 to 0.5).
     pub min_knot_gap: f64,
 }
@@ -378,7 +376,6 @@ impl Default for OptimizationConfig {
             tolerance: None,
             tolerance_metric: ToleranceMetric::MaxDeviation,
             knot_placement: KnotPlacement::Uniform,
-            grow_control_points: false,
             min_knot_gap: bspline_varpro::MIN_KNOT_GAP,
         }
     }

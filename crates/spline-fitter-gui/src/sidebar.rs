@@ -339,13 +339,6 @@ impl App {
                     ], width);
                 });
             }
-            if view.varpro {
-                widgets::check_row(ui, &p, "Grow points", true, |ui| {
-                    widgets::checkbox(ui, &p, &mut s.grow, "Add where the fit is worst").on_hover_text(
-                        "On: start from the fewest control points and add them where the\nfit is worst, refitting after each step. A tolerance search starts\nfrom the fewest.\nOff: start from the Control points setting (Curve). A tolerance search\nstarts there and goes up or down one at a time to meet it; each of\nits fits is the run of its count alone.",
-                    );
-                });
-            }
         });
     }
 
@@ -366,8 +359,8 @@ impl App {
                 );
             });
             let count_label = if view.tolerance_mode { "Start count" } else { "Control points" };
-            form_row(ui, &p, count_label, view.count_used, "", |ui| {
-                ui.add_enabled_ui(view.count_used, |ui| {
+            form_row(ui, &p, count_label, true, "", |ui| {
+                ui.add_enabled_ui(true, |ui| {
                     sweep_field(
                         ui,
                         &p,

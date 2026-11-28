@@ -325,12 +325,11 @@ fn chain_options(
 /// one count for every section or one per section. `continuity` is one
 /// spec for all junctions (`"G2"`, `"C1"`) or one per junction (a list or
 /// `"G2, C1"`). `knots` is `"uniform"` or `"free"` (knot positions become
-/// unknowns). `grow` starts from the fewest control points and adds knots
-/// where the fit is worst.
+/// unknowns).
 #[pyfunction]
 #[pyo3(signature = (
     sections, control_points, degree = 5, continuity = ContinuityArg::All("G2".into()),
-    smoothing = 1e-3, knots = "uniform", grow = false, fix_junctions = true, fix_ends = true,
+    smoothing = 1e-3, knots = "uniform", fix_junctions = true, fix_ends = true,
     max_nfev = None,
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -342,7 +341,6 @@ fn fit(
     continuity: ContinuityArg,
     smoothing: f64,
     knots: &str,
-    grow: bool,
     fix_junctions: bool,
     fix_ends: bool,
     max_nfev: Option<usize>,
@@ -355,7 +353,6 @@ fn fit(
     let options = FitOptions {
         chain: chain_options(continuity, smoothing, fix_junctions, fix_ends, ChainOptions::default())?,
         knot_placement: placement(knots)?,
-        grow,
         max_nfev,
         ..FitOptions::default()
     };

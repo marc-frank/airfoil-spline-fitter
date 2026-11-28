@@ -178,7 +178,6 @@ pub struct Settings {
     pub tolerance_metric: ToleranceMetric,
     pub knot_placement: KnotPlacement,
     pub parameterization: Parameterization,
-    pub grow: bool,
     pub sections: IntSweep,
     pub degree: IntSweep,
     pub continuity: usize,
@@ -205,7 +204,6 @@ impl Default for Settings {
             tolerance_metric: o.tolerance_metric,
             knot_placement: o.knot_placement,
             parameterization: o.parameterization,
-            grow: o.grow_control_points,
             sections: IntSweep::new(c.num_sections, 1, UNLIMITED),
             degree: IntSweep::new(c.degree, 1, UNLIMITED),
             continuity: c.continuity.order(),
@@ -232,7 +230,6 @@ pub struct Values {
     tolerance_metric: ToleranceMetric,
     knot_placement: KnotPlacement,
     parameterization: Parameterization,
-    grow: bool,
     sections: usize,
     degree: usize,
     continuity: usize,
@@ -261,7 +258,6 @@ impl Values {
             "tolerance_metric": self.tolerance_metric.value(),
             "knot_placement": placement_value(self.knot_placement),
             "parameterization": self.parameterization.value(),
-            "grow": self.grow,
             "sections": self.sections,
             "degree": self.degree,
             "continuity": self.continuity,
@@ -292,7 +288,6 @@ impl Values {
             tolerance_metric: text("tolerance_metric").and_then(|t| ToleranceMetric::from_value(t).ok()).unwrap_or(d.tolerance_metric),
             knot_placement: text("knot_placement").and_then(|t| placement_from_value(t).ok()).unwrap_or(d.knot_placement),
             parameterization: text("parameterization").and_then(|t| Parameterization::from_value(t).ok()).unwrap_or(d.parameterization),
-            grow: flag("grow", d.grow),
             sections: count("sections", d.sections),
             degree: count("degree", d.degree),
             continuity: count("continuity", d.continuity).min(3),
@@ -317,11 +312,9 @@ pub struct View {
     pub varpro: bool,
     pub tolerance_mode: bool,
     pub has_junctions: bool,
-    pub count_used: bool,
     pub editable: bool,
     pub tolerance_enabled: bool,
     pub auto_enabled: bool,
-    pub count_enabled: bool,
     pub junction_controls_enabled: bool,
     pub smoothing_enabled: bool,
     /// The Knot spacing label: VarPro with free knots.
@@ -339,11 +332,6 @@ impl Settings {
         self.varpro() && self.tolerance_goal
     }
 
-    /// Whether the control-point count is used: not in a growing tolerance fit.
-    pub fn count_used(&self) -> bool {
-        !self.tolerance_mode() || !self.grow
-    }
-
     pub fn has_junctions(&self) -> bool {
         self.sections.value.value > 1
     }
@@ -357,11 +345,9 @@ impl Settings {
             varpro: self.varpro(),
             tolerance_mode,
             has_junctions,
-            count_used: self.count_used(),
             editable,
             tolerance_enabled: editable && tolerance_mode && !self.auto_tolerance,
             auto_enabled: editable && tolerance_mode,
-            count_enabled: editable && self.count_used(),
             junction_controls_enabled: editable && has_junctions,
             smoothing_enabled: true,
             free_knots,
@@ -378,7 +364,7 @@ impl Settings {
         }
     }
 
-    /// Runs after the optimizer, goal, Grow points, Auto or section count
+    /// Runs after the optimizer, goal, Auto or section count
     /// change, after undo and redo, and after applying a run: a sweep of the
     /// count stops in tolerance mode, then the curve rule runs.
     pub fn optimizer_changed(&mut self) {
@@ -433,34 +419,32 @@ impl Settings {
             }
         }
         // 2. Control points against degree and continuity.
-        if self.count_used() {
-            let have = high(&self.control_points).iter().map(|&i| self.control_points.ends()[i]).min().unwrap();
-            if need(self) > have {
-                if changed == Change::Count {
-                    let lowered = low(&self.degree);
-                    let mut ends = self.degree.ends_mut();
-                    for i in lowered {
-                        if ends[i].value > have.saturating_sub(1) {
-                            ends[i].set(have.saturating_sub(1));
-                        }
+        let have = high(&self.control_points).iter().map(|&i| self.control_points.ends()[i]).min().unwrap();
+        if need(self) > have {
+            if changed == Change::Count {
+                let lowered = low(&self.degree);
+                let mut ends = self.degree.ends_mut();
+                for i in lowered {
+                    if ends[i].value > have.saturating_sub(1) {
+                        ends[i].set(have.saturating_sub(1));
                     }
-                    if need(self) > have && self.sections.active {
-                        let floor = self.sections.value.value.max(2);
-                        if self.sections.end.value > floor {
-                            self.sections.end.set(floor);
-                        }
+                }
+                if need(self) > have && self.sections.active {
+                    let floor = self.sections.value.value.max(2);
+                    if self.sections.end.value > floor {
+                        self.sections.end.set(floor);
                     }
-                    while need(self) > have && !from_text && self.continuity > 0 {
-                        self.continuity -= 1;
-                    }
-                } else {
-                    let need = need(self);
-                    let raised = high(&self.control_points);
-                    let mut ends = self.control_points.ends_mut();
-                    for i in raised {
-                        if ends[i].value < need {
-                            ends[i].set(need);
-                        }
+                }
+                while need(self) > have && !from_text && self.continuity > 0 {
+                    self.continuity -= 1;
+                }
+            } else {
+                let need = need(self);
+                let raised = high(&self.control_points);
+                let mut ends = self.control_points.ends_mut();
+                for i in raised {
+                    if ends[i].value < need {
+                        ends[i].set(need);
                     }
                 }
             }
@@ -474,7 +458,7 @@ impl Settings {
         // 4. Sweep caps.
         let mut degree_cap = self.degree.value.max;
         let mut sections_cap = self.sections.value.max;
-        if self.count_used() && !self.control_points.active {
+        if !self.control_points.active {
             let have = self.control_points.value.value;
             degree_cap = have.saturating_sub(1).max(degree_min);
             let order = self.continuity;
@@ -507,7 +491,6 @@ impl Settings {
         }
         if self.optimizer != before.optimizer
             || self.tolerance_goal != before.tolerance_goal
-            || self.grow != before.grow
             || self.auto_tolerance != before.auto_tolerance
             || self.sections.value.value != before.sections.value.value
         {
@@ -541,7 +524,6 @@ impl Settings {
             tolerance: self.tolerance_mode().then_some(self.tolerance),
             tolerance_metric: self.tolerance_metric,
             knot_placement: self.knot_placement,
-            grow_control_points: self.grow,
             min_knot_gap: self.knot_gap,
         }
         .validated()
@@ -560,7 +542,6 @@ impl Settings {
         }
         self.knot_placement = o.knot_placement;
         self.parameterization = o.parameterization;
-        self.grow = o.grow_control_points;
         self.sections.value.set(c.num_sections);
         self.continuity = c.continuity.order();
         self.degree.value.set(c.degree);
@@ -583,7 +564,6 @@ impl Settings {
             tolerance_metric: self.tolerance_metric,
             knot_placement: self.knot_placement,
             parameterization: self.parameterization,
-            grow: self.grow,
             sections: self.sections.value.value,
             degree: self.degree.value.value,
             continuity: self.continuity,
@@ -610,7 +590,6 @@ impl Settings {
         self.tolerance_metric = v.tolerance_metric;
         self.knot_placement = v.knot_placement;
         self.parameterization = v.parameterization;
-        self.grow = v.grow;
         self.sections.value.set(v.sections);
         self.degree.value.set(v.degree);
         self.continuity = v.continuity;
@@ -826,7 +805,7 @@ mod tests {
     fn defaults() {
         let s = Settings::default();
         assert_eq!((s.degree.value.value, s.control_points.value.value, s.sections.value.value, s.continuity), (5, 25, 2, 3));
-        assert!(s.geometric && s.auto_tolerance && !s.grow);
+        assert!(s.geometric && s.auto_tolerance);
         assert_eq!(s.degree.end.max, 24);
         assert_eq!(s.spline_config().unwrap().junction_specs(), vec!["G3"]);
     }

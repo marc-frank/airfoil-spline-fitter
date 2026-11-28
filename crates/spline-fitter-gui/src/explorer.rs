@@ -195,7 +195,6 @@ fn same_settings(run: &OptimizationRun, config: &SplineConfig, opt: &Optimizatio
         && o.knot_placement == opt.knot_placement
         && o.parameterization == opt.parameterization
         && o.optimize_le_position == opt.optimize_le_position
-        && o.grow_control_points == opt.grow_control_points
         && o.optimizer == opt.optimizer
         && (opt.knot_placement != KnotPlacement::Free || o.min_knot_gap == opt.min_knot_gap)
         && o.smoothing_weight == opt.smoothing_weight
@@ -673,12 +672,12 @@ impl App {
             if let Some(run) = result {
                 self.show_run(&run);
             }
-            let (c, o) = (&search.spline_config, &search.optimization_config);
-            let start = if o.grow_control_points { "the fewest control points".to_string() } else { format!("{} control points", c.num_control_points) };
+            let c = &search.spline_config;
             return self.set_status(format!(
-                "Applied the settings of search {} (tolerance {}, from {start}, degree {}, {} sections)",
+                "Applied the settings of search {} (tolerance {}, from {} control points, degree {}, {} sections)",
                 search.number,
                 number(search.tolerance(), ".2e"),
+                c.num_control_points,
                 c.degree,
                 c.num_sections
             ));
@@ -1559,7 +1558,7 @@ impl App {
         let id = self.projects.selected.iter().next().unwrap();
         if let Some(search) = row_search(id).and_then(|s| self.projects.search(s)) {
             let (c, o) = (&search.spline_config, &search.optimization_config);
-            let start = if o.grow_control_points { "fewest".to_string() } else { c.num_control_points.to_string() };
+            let start = c.num_control_points.to_string();
             let result = if search.cancelled {
                 "cancelled"
             } else if search.met {

@@ -1,4 +1,4 @@
-//! Free knots, growth to control-point counts and the tolerance search.
+//! Free knots and the tolerance search.
 //!
 //! Every procedure here is a sequence of one kind of fit: the single
 //! optimization of [`solve_problem`](crate::fitting) or, with free knots,
@@ -386,69 +386,6 @@ pub fn solve_free_knots(
     let u = eta_to_t(eta, sections.len() as f64);
     let result = result_from_problem(&problem, &u, theta, model.nfev, success, message);
     Ok(if stopped { result.stop() } else { result })
-}
-
-/// Grows from the fewest control points to `counts`, refitting each step.
-///
-/// Each round adds one knot to every span whose largest deviation is at
-/// least half the section's largest, worst first; when none of those spans
-/// can be split, any span holding two points is. Free knots go into those
-/// spans and are unknowns of every refit, not closer than the minimum gap
-/// (or half the uniform spacing of the largest count, if that is less);
-/// uniform placement respaces the section evenly with the new count.
-pub(crate) fn grow_to_counts(
-    setup: Setup,
-    counts: &[usize],
-    mut u: Vec<f64>,
-    placement: KnotPlacement,
-    observer: &mut dyn Observer,
-) -> Result<FitResult> {
-    let Setup { sections, degree, options, .. } = setup;
-    let free = placement == KnotPlacement::Free;
-    let need = minimum_control_points(&options.orders(sections.len())?, degree);
-    let mut knots: Vec<Vec<f64>> = need.iter().zip(counts).map(|(&n, &c)| open_uniform_knots(degree, n.min(c))).collect::<Result<_>>()?;
-    let largest = counts.iter().copied().max().unwrap_or(0);
-    let min_span = if free { MIN_SPAN.max(setup.min_knot_gap.min(0.5 / (largest.saturating_sub(degree)).max(1) as f64)) } else { MIN_SPAN };
-    let data = chain_data(sections);
-    let mut theta: Option<Vec<f64>> = None;
-    loop {
-        let result = setup.refit(knots.clone(), &u, theta.as_deref(), free, observer)?;
-        if result.stopped {
-            return Ok(result);
-        }
-        u = result.parameters.clone();
-        theta = Some(result.theta.clone());
-        knots = result.knots.clone();
-        let missing: Vec<i64> = counts.iter().zip(&knots).map(|(&c, k)| c as i64 - num_control_points(k, degree) as i64).collect();
-        if missing.iter().all(|&m| m <= 0) {
-            return Ok(result);
-        }
-        let devs = chain_deviations(&data, &result.curves());
-        let mut inserted = false;
-        for (s, (rows, local)) in groups(&u, sections.len()).into_iter().enumerate() {
-            let room = missing[s];
-            if room <= 0 {
-                continue;
-            }
-            let dev: Vec<f64> = rows.iter().map(|&i| devs[i]).collect();
-            let worst = dev.iter().copied().fold(0.0, f64::max);
-            let mut new = new_knots(&knots[s], &local, &dev, 0.5 * worst, min_span);
-            if new.is_empty() {
-                new = new_knots(&knots[s], &local, &dev, -1.0, min_span);
-            }
-            new.truncate(room as usize);
-            if !free {
-                knots[s] = open_uniform_knots(degree, num_control_points(&knots[s], degree) + new.len().max(1))?;
-                inserted = true;
-            } else if !new.is_empty() {
-                knots[s] = with_knots(&knots[s], degree, &new);
-                inserted = true;
-            }
-        }
-        if !inserted {
-            return Ok(result);
-        }
-    }
 }
 
 /// Settings of [`fit_to_tolerance`].
