@@ -366,16 +366,16 @@ Python results), and differs on purpose where the behaviour was a defect:
 - The run table lays its rows out when the runs, the filters or the sorting
   change instead of on every frame, and writing a project no longer expands
   every number to 800 digits to look for a rounding tie: a project of
-  12 000 runs draws in under 10 ms a frame and saves in about 9 s. The
-  pivoted table lays out only the columns in view, as the rows are, and
-  the wheel scrolls it sideways where all its rows show (it did nothing
-  there without Shift): pivoted, a project of 12,407 runs draws a frame
-  in 4 ms, from 240.
-- A project is read a run or an airfoil at a time instead of whole. One
-  that is not read within a second opens behind a dialog with a progress
-  bar and Cancel (others open at once, as before), and reading takes less
-  time and memory: the 96 MB project of 12 407 airfoils opens in about
-  1.5 s, from 3.7. What is wrong with a file is said as before.
+  12 000 runs draws in under 10 ms a frame and saves in about 9 s.
+- The run table is one grid for both views, rows and pivoted, that lays
+  out only the cells in view along both axes: with a project of 12,407
+  runs either view adds 0.3 ms to a frame, where the rows added 4.5 ms and
+  the pivoted table 240 ms. Pivoted, the wheel scrolls it sideways where
+  all its rows show (it did nothing there without Shift). A selected run
+  is in the selection grey and the run under the pointer in the hover
+  grey in both views (as rows the selection was the grey of selected text
+  and the hover brighter than it), both scroll bars page on a click
+  beside the handle, and Delete deletes the selected runs pivoted too.
 - The run table's box is as tall as its pivoted view needs (a row per
   column), pivoted or not, instead of filling the panel and standing half
   empty when pivoted. The buttons stay at the panel's end, and one info

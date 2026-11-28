@@ -1825,7 +1825,8 @@ fn the_pivoted_table_scrolls_through_its_runs() {
     // A click on the first column: the first run.
     let names = h.state().explorer.names.x;
     click_at(&mut h, table.left() + names + 10.0, table.center().y);
-    assert_eq!(h.state().projects.selected.iter().collect::<Vec<_>>(), [&ids[0]]);
+    let which = |h: &Harness<'static, App>| h.state().projects.selected.iter().map(|id| ids.iter().position(|x| x == id).unwrap()).collect::<Vec<_>>();
+    assert_eq!(which(&h), [0]);
     // A notch of the wheel: 40 points sideways, where there is nothing to
     // scroll down to. The wheel tilted sideways does the same.
     let one = wheel(&mut h, egui::vec2(0.0, -1.0));

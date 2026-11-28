@@ -14,7 +14,6 @@ path = "src/main.rs"
 spline-fitter = { path = "../spline-fitter" }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
 egui_plot = "0.38"
-egui_extras = "0.37"
 rfd = "0.18"
 serde_json.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }

@@ -247,30 +247,36 @@ fn checkbox_body(ui: &mut Ui, p: &Palette, checked: &mut bool, partly: bool, tex
     response.on_hover_cursor(egui::CursorIcon::Default)
 }
 
-/// A vertical scroll bar in `track` for a view showing `view` of `content`
-/// from `offset`, drawn as the theme's (a handle in the strong rule, the
-/// text grey when hovered). Dragging the handle or clicking the track
-/// (a page) returns the new offset.
-pub fn vertical_scroll_bar(ui: &mut Ui, p: &Palette, id: egui::Id, track: egui::Rect, offset: f32, content: f32, view: f32) -> Option<f32> {
+/// A scroll bar in `track`, down it or (`sideways`) along it, for a view
+/// showing `view` of `content` from `offset`, drawn as the theme's (a
+/// handle in the strong rule, the text grey when hovered). Dragging the
+/// handle or clicking the track (a page) returns the new offset.
+#[allow(clippy::too_many_arguments)]
+pub fn scroll_bar(ui: &mut Ui, p: &Palette, id: egui::Id, track: egui::Rect, offset: f32, content: f32, view: f32, sideways: bool) -> Option<f32> {
     let range = (content - view).max(0.0);
     if range <= 0.0 {
         return None;
     }
+    // Along the bar and across it.
+    let along = |v: Vec2| if sideways { v.x } else { v.y };
+    let place = |along: f32, across: f32| if sideways { Vec2::new(along, across) } else { Vec2::new(across, along) };
     let inner = track.shrink(size::SCROLL_HANDLE_MARGIN);
-    let length = (inner.height() * view / content).max(size::SCROLL_HANDLE_MIN).min(inner.height());
-    let travel = (inner.height() - length).max(1.0);
-    let top = inner.top() + travel * (offset / range).clamp(0.0, 1.0);
-    let handle = egui::Rect::from_min_size(egui::pos2(inner.left(), top), Vec2::new(inner.width(), length));
+    let room = along(inner.size());
+    let length = (room * view / content).max(size::SCROLL_HANDLE_MIN).min(room);
+    let travel = (room - length).max(1.0);
+    let start = travel * (offset / range).clamp(0.0, 1.0);
+    let across = if sideways { inner.height() } else { inner.width() };
+    let handle = egui::Rect::from_min_size(inner.min + place(start, 0.0), place(length, across));
     let track_response = ui.interact(track, id.with("track"), Sense::click());
     let response = ui.interact(handle, id.with("handle"), Sense::drag());
     let color = if response.hovered() || response.dragged() { p.text_3 } else { p.rule_strong };
     ui.painter().rect_filled(handle, CornerRadius::same(3), color);
     if response.dragged() {
-        return Some((offset + response.drag_delta().y * range / travel).clamp(0.0, range));
+        return Some((offset + along(response.drag_delta()) * range / travel).clamp(0.0, range));
     }
     if track_response.clicked() {
-        let y = track_response.interact_pointer_pos()?.y;
-        let page = if y < handle.top() { -view } else { view };
+        let at = along(track_response.interact_pointer_pos()?.to_vec2());
+        let page = if at < along(handle.min.to_vec2()) { -view } else { view };
         return Some((offset + page).clamp(0.0, range));
     }
     None
