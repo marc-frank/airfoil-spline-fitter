@@ -143,6 +143,8 @@ pub enum Dialog {
     Theme { pending: Option<(i32, Instant)>, slider: i32 },
     Motion,
     PointsPerSide { value: usize },
+    /// A project being read: how far it is, and Cancel.
+    Opening(crate::actions::Opening),
 }
 
 impl Dialog {
@@ -653,6 +655,34 @@ impl App {
                         false
                     }
                     Answer::Open => true,
+                }
+            }
+            Dialog::Opening(opening) => {
+                const WIDTH: f32 = 380.0;
+                // Reads on, then shows how far it is.
+                let more = opening.read(self.open_slice);
+                let answer = open_dialog(ctx, "Open project", WIDTH, DIALOG_MARGIN, |ui| {
+                    let text = RichText::new(format!("Reading {}", opening.name())).color(p.text);
+                    ui.add(egui::Label::new(text).truncate());
+                    widgets::progress_bar(ui, &p, opening.progress());
+                    ui.add_space(size::GROUP - size::GAP);
+                    let (_, r, _) = buttons(ui, &p, None, "Cancel", None);
+                    answer_of(false, r)
+                });
+                match answer {
+                    Answer::Reject => {
+                        self.set_status("Open cancelled.");
+                        false
+                    }
+                    _ if more => {
+                        ctx.request_repaint();
+                        true
+                    }
+                    _ => {
+                        let Dialog::Opening(opening) = dialog else { unreachable!() };
+                        self.finish_opening(opening);
+                        return;
+                    }
                 }
             }
         };

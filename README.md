@@ -348,6 +348,11 @@ Python results), and differs on purpose where the behaviour was a defect:
   change instead of on every frame, and writing a project no longer expands
   every number to 800 digits to look for a rounding tie: a project of
   12 000 runs draws in under 10 ms a frame and saves in about 9 s.
+- A project is read a run or an airfoil at a time instead of whole. One
+  that is not read within a second opens behind a dialog with a progress
+  bar and Cancel (others open at once, as before), and reading takes less
+  time and memory: the 96 MB project of 12 407 airfoils opens in about
+  1.5 s, from 3.7. What is wrong with a file is said as before.
 - The run table's box is as tall as its pivoted view needs (a row per
   column), pivoted or not, instead of filling the panel and standing half
   empty when pivoted; under it stands what the file of the airfoil on

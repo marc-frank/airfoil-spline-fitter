@@ -1542,3 +1542,118 @@ fn the_explorer_fits_its_table_and_describes_the_airfoil() {
     assert_eq!(h.state().airfoil.as_ref().unwrap().display_name(), "Pasted airfoil");
     assert!(h.query_by_label(said).is_none());
 }
+
+/// A project that takes long to read opens in a dialog that shows how far
+/// the reading is and can cancel it; one read within a second opens at once.
+#[test]
+fn a_project_long_to_read_opens_behind_a_progress_bar() {
+    use crate::dialogs::Dialog;
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    h.state_mut().new_naca_airfoil("0012", 41, true);
+    h.run_steps(2);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.asfproj");
+    let mut project = h.state().projects.file.clone().unwrap();
+    spline_fitter::project::save_project(&mut project, &path).unwrap();
+    const LOADED: &str = "Loaded project with 2 airfoils and 1 run, showing VarPro LM";
+
+    // Read within the first slice of time: open at once, no dialog.
+    let mut at_once = harness();
+    assert!(at_once.state_mut().open_project(&path));
+    assert!(at_once.state().dialog.is_none());
+    assert_eq!(at_once.state().status, LOADED);
+
+    // A frame that reads one step only: the project opens over many frames.
+    let slow = || {
+        let mut h = harness();
+        h.state_mut().open_slice = std::time::Duration::ZERO;
+        h
+    };
+    let share = |h: &Harness<'static, App>| match &h.state().dialog {
+        Some(Dialog::Opening(opening)) => Some(opening.progress()),
+        _ => None,
+    };
+    let mut reading = slow();
+    assert!(reading.state_mut().open_project(&path));
+    let mut last = share(&reading).expect("the dialog is open");
+    assert!(last > 0.0 && last < 0.1, "{last}");
+    assert!(reading.state().projects.file.is_none(), "nothing is open yet");
+    let (mut frames, mut shown) = (0, 0);
+    while reading.state().dialog.is_some() {
+        reading.step();
+        frames += 1;
+        assert!(frames < 100, "the reading ends");
+        let Some(now) = share(&reading) else { break };
+        assert!(now > last, "frame {frames}: {now} after {last}");
+        last = now;
+        // A window inside the main one is laid out a frame before it shows.
+        if frames >= 2 {
+            assert!(reading.query_by_label("Reading long.asfproj").is_some(), "frame {frames}");
+            assert!(reading.query_by_label("Cancel").is_some(), "frame {frames}");
+        }
+        // Part read: in dark, then in light.
+        if now > 0.1 && shown < 2 {
+            shot(&mut reading, ["o_reading_dark", "o_reading_light"][shown]);
+            reading.state_mut().set_theme(Some(crate::theme::ThemeMode::Light), None);
+            shown += 1;
+        }
+    }
+    // An item of the file's lists a frame: two airfoils and a run among them.
+    assert!(frames >= 5, "{frames}");
+    assert_eq!(reading.state().status, LOADED);
+    assert_eq!(reading.state().projects.label(), "long.asfproj\n2 airfoils, 1 optimization run");
+    assert_eq!(reading.state().airfoil.as_ref().unwrap().name, "NACA 2412");
+    assert!(reading.state().fit.is_some());
+
+    // Cancel gives the reading up: the window is as it was.
+    let mut cancelled = slow();
+    cancelled.state_mut().new_naca_airfoil("0012", 41, true);
+    cancelled.run_steps(2);
+    assert!(cancelled.state_mut().open_project(&path));
+    cancelled.run_steps(2);
+    cancelled.get_by_label("Cancel").click();
+    cancelled.run_steps(3);
+    assert!(cancelled.state().dialog.is_none());
+    assert_eq!(cancelled.state().status, "Open cancelled.");
+    assert_eq!(cancelled.state().projects.label(), "Unsaved project\n1 airfoil, 0 optimization runs");
+
+    // Unsaved runs are asked about when the project is read, and the
+    // project read then opens: it is not read a second time.
+    h.state_mut().open_slice = std::time::Duration::ZERO;
+    assert!(h.state().projects.modified);
+    assert!(h.state_mut().open_project(&path));
+    for _ in 0..100 {
+        if !matches!(h.state().dialog, Some(Dialog::Opening(_))) {
+            break;
+        }
+        h.step();
+    }
+    assert!(matches!(h.state().dialog, Some(Dialog::Confirm(_))));
+    assert_eq!(h.state().projects.label(), "Unsaved project*\n2 airfoils, 1 optimization run");
+    h.run_steps(3);
+    h.get_by_label("Don't save").click();
+    h.run_steps(3);
+    assert!(h.state().dialog.is_none());
+    assert_eq!(h.state().status, LOADED);
+    assert_eq!(h.state().projects.label(), "long.asfproj\n2 airfoils, 1 optimization run");
+
+    // A file that is no project says so when it is read, also in the dialog.
+    let broken = dir.path().join("broken.asfproj");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&broken, &text[..text.len() - 40]).unwrap();
+    let mut failing = slow();
+    assert!(failing.state_mut().open_project(&broken));
+    for _ in 0..100 {
+        if failing.state().dialog.is_none() {
+            break;
+        }
+        failing.step();
+    }
+    assert!(failing.state().status.starts_with("Failed to load project: The file is not a project file: EOF while parsing"), "{}", failing.state().status);
+    assert!(failing.state().projects.file.is_none());
+}

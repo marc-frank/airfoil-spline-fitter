@@ -5,6 +5,7 @@
 //! `"Infinity"`/`"NaN"`. Projects of format 1 (one airfoil, as the Python
 //! application wrote them) are read; format 2 is written.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use bspline_varpro::numfmt::shortest;
@@ -379,8 +380,13 @@ impl Json {
     /// Parses JSON text, also accepting the bare `NaN`, `Infinity` and
     /// `-Infinity` of older projects.
     pub fn parse(text: &str) -> std::result::Result<Json, String> {
-        let value: serde_json::Value = serde_json::from_str(&mark_non_finite(text)).map_err(|e| e.to_string())?;
-        Ok(Json::from_value(value))
+        // Only a text with an N or an I can hold a bare NaN or Infinity.
+        let value: serde_json::Result<serde_json::Value> = if text.bytes().any(|b| b == b'N' || b == b'I') {
+            serde_json::from_str(&mark_non_finite(text))
+        } else {
+            serde_json::from_str(text)
+        };
+        value.map(Json::from_value).map_err(|e| e.to_string())
     }
 
     fn from_value(value: serde_json::Value) -> Json {
@@ -1094,108 +1100,449 @@ pub struct LoadedProject {
     pub warnings: Vec<String>,
 }
 
+/// The text of a project file (without a byte order mark).
+pub fn read_project_text(path: &Path) -> Result<String> {
+    let bytes = std::fs::read(path).map_err(|e| Error::new(e.to_string()))?;
+    let mut text = String::from_utf8(bytes).map_err(|e| Error::new(format!("The file is not a project file: {}.", e.utf8_error())))?;
+    if text.starts_with('\u{feff}') {
+        text.drain(..'\u{feff}'.len_utf8());
+    }
+    Ok(text)
+}
+
 /// Reads a project file. Errors name the part that is wrong.
 pub fn load_project(path: &Path) -> Result<LoadedProject> {
-    let bytes = std::fs::read(path).map_err(|e| Error::new(e.to_string()))?;
-    let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-    let text = std::str::from_utf8(body).map_err(|e| Error::new(format!("The file is not a project file: {e}.")))?;
-    parse_project(text)
+    ProjectReader::new(read_project_text(path)?).read()
 }
 
 /// Reads the text of a project file.
 pub fn parse_project(text: &str) -> Result<LoadedProject> {
-    let json = Json::parse(text).map_err(|e| Error::new(format!("The file is not a project file: {e}.")))?;
-    if !matches!(json, Json::Object(_)) {
-        bail!("The file is not a project file: it holds no project.");
+    ProjectReader::new(text.to_string()).read()
+}
+
+/// The runs, searches or airfoils of a list of the file, decoded one after
+/// the other. The first that cannot be decoded is the list's error; those
+/// after it are not decoded.
+struct Items<T> {
+    noun: &'static str,
+    decode: fn(&Json, &str, &mut Vec<String>) -> Result<T>,
+    items: Vec<T>,
+    failed: Option<Error>,
+    warnings: Vec<String>,
+}
+
+impl<T> Items<T> {
+    fn new(noun: &'static str, decode: fn(&Json, &str, &mut Vec<String>) -> Result<T>) -> Self {
+        Items { noun, decode, items: Vec::new(), failed: None, warnings: Vec::new() }
     }
-    let version = match json.get("format_version") {
-        None => FORMAT_VERSION.to_string(),
-        Some(Json::Str(s)) => s.clone(),
-        Some(other) => other.to_text(),
-    };
-    let major: u32 = version
-        .split('.')
-        .next()
-        .and_then(|m| m.trim().parse().ok())
-        .ok_or_else(|| Error::new(format!("Project file version {} is not valid.", bspline_varpro::numfmt::quoted(&version))))?;
-    if major > 2 {
-        bail!("Project file version {version} is not supported. Please update the application.");
-    }
-    let minor: u32 = version.split('.').nth(1).and_then(|m| m.trim().parse().ok()).unwrap_or(0);
-    let mut warnings = Vec::new();
-    let root = Part { json: &json, place: "Run list" };
-    let runs = match root.optional("optimization_runs") {
-        None => vec![],
-        Some(v) => root.list_of("optimization_runs", v)?.to_vec(),
-    };
-    let mut runs: Vec<OptimizationRun> =
-        runs.iter().enumerate().map(|(i, r)| decode_run(r, &format!("Run {}", i + 1), &mut warnings)).collect::<Result<_>>()?;
-    number_runs(&mut runs, 0);
-    if major == 1 && minor < 1 {
-        for run in runs.iter_mut().filter(|r| r.optimization_config.tolerance.is_some()) {
-            run.optimization_config.smoothing_weight = OLD_TOLERANCE_SMOOTHING;
+
+    /// Decodes the list's next item; the item when it could be.
+    fn add(&mut self, json: &Json) -> Option<&T> {
+        if self.failed.is_some() {
+            return None;
         }
-    }
-    let empty = Json::Object(vec![]);
-    let m = Part { json: json.get("metadata").unwrap_or(&empty), place: "Metadata" };
-    let metadata = ProjectMetadata {
-        format_version: version.clone(),
-        created: m.text_or("created", "")?.to_string(),
-        modified: m.text_or("modified", "")?.to_string(),
-        app_version: m.text_or("app_version", "")?.to_string(),
-        platform: m.text_or("platform", "")?.to_string(),
-    };
-    let searches = match root.optional("tolerance_searches") {
-        None => vec![],
-        Some(v) => root.list_of("tolerance_searches", v)?.to_vec(),
-    };
-    let mut searches: Vec<ToleranceSearch> = searches
-        .iter()
-        .enumerate()
-        .map(|(i, s)| decode_search(s, &format!("Search {}", i + 1), &mut warnings))
-        .collect::<Result<_>>()?;
-    // A search keeps only runs it names; a run naming no search is a run
-    // of its own.
-    searches.retain(|s| runs.iter().any(|r| r.search.as_deref() == Some(s.search_id.as_str())));
-    for run in &mut runs {
-        if run.search.as_ref().is_some_and(|id| !searches.iter().any(|s| &s.search_id == id)) {
-            run.search = None;
+        let place = format!("{} {}", self.noun, self.items.len() + 1);
+        match (self.decode)(json, &place, &mut self.warnings) {
+            Ok(item) => {
+                self.items.push(item);
+                self.items.last()
+            }
+            Err(e) => {
+                self.failed = Some(e);
+                None
+            }
         }
     }
-    number_searches(&mut searches);
-    let airfoils = if major < 2 {
-        // Format 1: one airfoil, which every run and search fitted.
-        let id = new_id();
-        runs.iter_mut().for_each(|r| r.airfoil = id.clone());
-        searches.iter_mut().for_each(|s| s.airfoil = id.clone());
-        vec![ProjectAirfoil { id, data: decode_airfoil(Part { json: &json, place: "Airfoil" }.field("airfoil")?, "Airfoil")? }]
-    } else {
-        let list = Part { json: &json, place: "Airfoil list" };
-        let airfoils: Vec<ProjectAirfoil> = list
-            .list("airfoils")?
-            .iter()
-            .enumerate()
-            .map(|(i, a)| {
-                let place = format!("Airfoil {}", i + 1);
-                let id = Part { json: a, place: &place }.text("airfoil_id")?.to_string();
-                Ok(ProjectAirfoil { id, data: decode_airfoil(a, &place)? })
-            })
-            .collect::<Result<_>>()?;
-        if let Some(i) = (1..airfoils.len()).find(|&i| airfoils[..i].iter().any(|a| a.id == airfoils[i].id)) {
-            bail!("Airfoil {}: another airfoil has its id.", i + 1);
+
+    fn all(mut self, list: &[Json]) -> Self {
+        for json in list {
+            self.add(json);
         }
-        let known = |id: &str| airfoils.iter().any(|a| a.id == id);
-        if let Some(i) = runs.iter().position(|r| !known(&r.airfoil)) {
-            bail!("Run {}: its airfoil is not in the project.", i + 1);
+        self
+    }
+
+    fn done(self, warnings: &mut Vec<String>) -> Result<Vec<T>> {
+        warnings.extend(self.warnings);
+        self.failed.map_or(Ok(self.items), Err)
+    }
+}
+
+fn runs_of_list() -> Items<OptimizationRun> {
+    Items::new("Run", decode_run)
+}
+
+fn searches_of_list() -> Items<ToleranceSearch> {
+    Items::new("Search", decode_search)
+}
+
+fn airfoils_of_list() -> Items<ProjectAirfoil> {
+    Items::new("Airfoil", |json, place, _| {
+        let id = Part { json, place }.text("airfoil_id")?.to_string();
+        Ok(ProjectAirfoil { id, data: decode_airfoil(json, place)? })
+    })
+}
+
+/// The lists of a project file that are read an item at a time.
+#[derive(Clone, Copy, PartialEq)]
+enum List {
+    Runs,
+    Searches,
+    Airfoils,
+}
+
+const LISTS: [(&str, List); 3] = [("optimization_runs", List::Runs), ("tolerance_searches", List::Searches), ("airfoils", List::Airfoils)];
+
+/// Where a [`ProjectReader`] is in its text.
+#[derive(Clone, Copy)]
+enum At {
+    /// Before the file's opening brace.
+    Start,
+    /// Before a member of the file (its first one, or one after a comma) or
+    /// the closing brace.
+    Member { first: bool },
+    /// Before an item of a list or its closing bracket.
+    Item { list: List, first: bool },
+    /// After the closing brace.
+    End,
+    Done,
+}
+
+/// The index after the white space from `i` on.
+fn skip_space(bytes: &[u8], i: usize) -> usize {
+    i + bytes[i.min(bytes.len())..].iter().take_while(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r')).count()
+}
+
+/// The end of the JSON value that begins at `start`: of a string, of an
+/// object or list (its matching bracket) or of a number or word. None when
+/// the text ends before it. What the value holds is not looked at.
+fn value_end(bytes: &[u8], start: usize) -> Option<usize> {
+    // From the opening quote to after the closing one.
+    let string_end = |mut i: usize| -> Option<usize> {
+        i += 1;
+        loop {
+            match *bytes.get(i)? {
+                b'"' => return Some(i + 1),
+                b'\\' => i += 2,
+                _ => i += 1,
+            }
         }
-        // A search fitted the airfoil of its runs.
-        for s in &mut searches {
-            let run = runs.iter().find(|r| r.search.as_deref() == Some(s.search_id.as_str())).expect("a search kept has a run");
-            s.airfoil = run.airfoil.clone();
-        }
-        airfoils
     };
-    Ok(LoadedProject { project: ProjectFile { metadata, airfoils, runs, searches }, warnings })
+    match *bytes.get(start)? {
+        b'"' => string_end(start),
+        b'{' | b'[' => {
+            let (mut i, mut depth) = (start, 0usize);
+            loop {
+                match *bytes.get(i)? {
+                    b'"' => {
+                        i = string_end(i)?;
+                        continue;
+                    }
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(i + 1);
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+        }
+        _ => {
+            let length = bytes[start..].iter().take_while(|b| !matches!(b, b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r')).count();
+            (length > 0).then_some(start + length)
+        }
+    }
+}
+
+/// Reads the text of a project file in steps, so that a window can show
+/// how far the reading is and can give it up. A step ([`Self::advance`])
+/// reads one run, search or airfoil of the file's lists, or another member
+/// of the file whole; [`Self::finish`] then makes the project of them, or
+/// says what is wrong with the file. What is wrong does not depend on the
+/// steps: a text that is not the JSON object the steps take it for is read
+/// whole by `finish`, and an item that cannot be decoded is its list's
+/// error only there.
+pub struct ProjectReader {
+    text: String,
+    pos: usize,
+    at: At,
+    /// The members read whole: all but the lists of runs, searches and
+    /// airfoils.
+    members: Vec<(String, Json)>,
+    runs: Option<Items<OptimizationRun>>,
+    searches: Option<Items<ToleranceSearch>>,
+    airfoils: Option<Items<ProjectAirfoil>>,
+    /// The text is not what the steps take it for.
+    whole: bool,
+    check: Option<fn(&AirfoilData) -> Result<()>>,
+    /// The first airfoil's error from `check`.
+    unfit: Option<Error>,
+}
+
+impl ProjectReader {
+    pub fn new(text: String) -> Self {
+        ProjectReader {
+            text,
+            pos: 0,
+            at: At::Start,
+            members: Vec::new(),
+            runs: None,
+            searches: None,
+            airfoils: None,
+            whole: false,
+            check: None,
+            unfit: None,
+        }
+    }
+
+    /// Also checks every airfoil of the project, as it is read: the first
+    /// airfoil's error is [`Self::finish`]'s when the file itself is right.
+    pub fn checking(mut self, check: fn(&AirfoilData) -> Result<()>) -> Self {
+        self.check = Some(check);
+        self
+    }
+
+    /// The share of the text that is read, 0 to 1.
+    pub fn progress(&self) -> f32 {
+        if self.text.is_empty() {
+            1.0
+        } else {
+            (self.pos as f64 / self.text.len() as f64) as f32
+        }
+    }
+
+    /// Reads on by one step; false when the text is read.
+    pub fn advance(&mut self) -> bool {
+        if self.step().is_none() {
+            self.whole = true;
+            self.at = At::Done;
+        }
+        if matches!(self.at, At::Done) {
+            self.pos = self.text.len();
+            return false;
+        }
+        true
+    }
+
+    /// Reads the whole text and makes the project of it.
+    pub fn read(mut self) -> Result<LoadedProject> {
+        while self.advance() {}
+        self.finish()
+    }
+
+    /// One step; None where the text is not what a JSON object's is.
+    fn step(&mut self) -> Option<()> {
+        let bytes = self.text.as_bytes();
+        let is = |i: usize, byte: u8| (bytes.get(i) == Some(&byte)).then_some(());
+        match self.at {
+            At::Start => {
+                let i = skip_space(bytes, self.pos);
+                is(i, b'{')?;
+                self.pos = i + 1;
+                self.at = At::Member { first: true };
+            }
+            At::Member { first } => {
+                let mut i = skip_space(bytes, self.pos);
+                if is(i, b'}').is_some() {
+                    self.pos = i + 1;
+                    self.at = At::End;
+                    return Some(());
+                }
+                if !first {
+                    is(i, b',')?;
+                    i = skip_space(bytes, i + 1);
+                }
+                is(i, b'"')?;
+                let end = value_end(bytes, i)?;
+                let key: String = serde_json::from_str(&self.text[i..end]).ok()?;
+                let colon = skip_space(bytes, end);
+                is(colon, b':')?;
+                let start = skip_space(bytes, colon + 1);
+                // A member named again takes the place of the earlier one.
+                self.members.retain(|(k, _)| *k != key);
+                let list = LISTS.iter().find(|(name, _)| *name == key).map(|(_, list)| *list);
+                match list {
+                    Some(List::Runs) => self.runs = None,
+                    Some(List::Searches) => self.searches = None,
+                    Some(List::Airfoils) => self.airfoils = None,
+                    None => {}
+                }
+                match list.filter(|_| is(start, b'[').is_some()) {
+                    Some(list) => {
+                        match list {
+                            List::Runs => self.runs = Some(runs_of_list()),
+                            List::Searches => self.searches = Some(searches_of_list()),
+                            List::Airfoils => self.airfoils = Some(airfoils_of_list()),
+                        }
+                        self.pos = start + 1;
+                        self.at = At::Item { list, first: true };
+                    }
+                    None => {
+                        let end = value_end(bytes, start)?;
+                        let json = Json::parse(&self.text[start..end]).ok()?;
+                        self.members.push((key, json));
+                        self.pos = end;
+                        self.at = At::Member { first: false };
+                    }
+                }
+            }
+            At::Item { list, first } => {
+                let mut i = skip_space(bytes, self.pos);
+                if is(i, b']').is_some() {
+                    self.pos = i + 1;
+                    self.at = At::Member { first: false };
+                    return Some(());
+                }
+                if !first {
+                    is(i, b',')?;
+                    i = skip_space(bytes, i + 1);
+                }
+                let end = value_end(bytes, i)?;
+                let json = Json::parse(&self.text[i..end]).ok()?;
+                match list {
+                    List::Runs => {
+                        self.runs.as_mut()?.add(&json);
+                    }
+                    List::Searches => {
+                        self.searches.as_mut()?.add(&json);
+                    }
+                    List::Airfoils => {
+                        let airfoil = self.airfoils.as_mut()?.add(&json);
+                        if let (Some(a), Some(check), true) = (airfoil, self.check, self.unfit.is_none()) {
+                            self.unfit = check(&a.data).err();
+                        }
+                    }
+                }
+                self.pos = end;
+                self.at = At::Item { list, first: false };
+            }
+            At::End => {
+                (skip_space(bytes, self.pos) == bytes.len()).then_some(())?;
+                self.at = At::Done;
+            }
+            At::Done => {}
+        }
+        Some(())
+    }
+
+    /// The project of the text read. Errors name the part that is wrong.
+    pub fn finish(mut self) -> Result<LoadedProject> {
+        while self.advance() {}
+        let ProjectReader { text, members, runs, searches, airfoils, whole, check, unfit, .. } = self;
+        // The lists were read in steps, or are in the text read whole.
+        let (json, runs, searches, airfoils, unfit) = if whole {
+            let json = Json::parse(&text).map_err(|e| Error::new(format!("The file is not a project file: {e}.")))?;
+            (json, None, None, None, None)
+        } else {
+            (Json::Object(members), runs, searches, airfoils, unfit)
+        };
+        drop(text);
+        if !matches!(json, Json::Object(_)) {
+            bail!("The file is not a project file: it holds no project.");
+        }
+        let version = match json.get("format_version") {
+            None => FORMAT_VERSION.to_string(),
+            Some(Json::Str(s)) => s.clone(),
+            Some(other) => other.to_text(),
+        };
+        let major: u32 = version
+            .split('.')
+            .next()
+            .and_then(|m| m.trim().parse().ok())
+            .ok_or_else(|| Error::new(format!("Project file version {} is not valid.", bspline_varpro::numfmt::quoted(&version))))?;
+        if major > 2 {
+            bail!("Project file version {version} is not supported. Please update the application.");
+        }
+        let minor: u32 = version.split('.').nth(1).and_then(|m| m.trim().parse().ok()).unwrap_or(0);
+        let mut warnings = Vec::new();
+        let root = Part { json: &json, place: "Run list" };
+        let runs = match (runs, root.optional("optimization_runs")) {
+            (Some(read), _) => Some(read),
+            (None, Some(v)) => Some(runs_of_list().all(root.list_of("optimization_runs", v)?)),
+            (None, None) => None,
+        };
+        let mut runs: Vec<OptimizationRun> = runs.map_or(Ok(vec![]), |r| r.done(&mut warnings))?;
+        number_runs(&mut runs, 0);
+        if major == 1 && minor < 1 {
+            for run in runs.iter_mut().filter(|r| r.optimization_config.tolerance.is_some()) {
+                run.optimization_config.smoothing_weight = OLD_TOLERANCE_SMOOTHING;
+            }
+        }
+        let empty = Json::Object(vec![]);
+        let m = Part { json: json.get("metadata").unwrap_or(&empty), place: "Metadata" };
+        let metadata = ProjectMetadata {
+            format_version: version.clone(),
+            created: m.text_or("created", "")?.to_string(),
+            modified: m.text_or("modified", "")?.to_string(),
+            app_version: m.text_or("app_version", "")?.to_string(),
+            platform: m.text_or("platform", "")?.to_string(),
+        };
+        let searches = match (searches, root.optional("tolerance_searches")) {
+            (Some(read), _) => Some(read),
+            (None, Some(v)) => Some(searches_of_list().all(root.list_of("tolerance_searches", v)?)),
+            (None, None) => None,
+        };
+        let mut searches: Vec<ToleranceSearch> = searches.map_or(Ok(vec![]), |s| s.done(&mut warnings))?;
+        // A search keeps only runs it names; a run naming no search is a run
+        // of its own.
+        {
+            let named: HashSet<&str> = runs.iter().filter_map(|r| r.search.as_deref()).collect();
+            searches.retain(|s| named.contains(s.search_id.as_str()));
+        }
+        {
+            let kept: HashSet<&str> = searches.iter().map(|s| s.search_id.as_str()).collect();
+            for run in &mut runs {
+                if run.search.as_deref().is_some_and(|id| !kept.contains(id)) {
+                    run.search = None;
+                }
+            }
+        }
+        number_searches(&mut searches);
+        let airfoils = if major < 2 {
+            // Format 1: one airfoil, which every run and search fitted.
+            let id = new_id();
+            runs.iter_mut().for_each(|r| r.airfoil = id.clone());
+            searches.iter_mut().for_each(|s| s.airfoil = id.clone());
+            vec![ProjectAirfoil { id, data: decode_airfoil(Part { json: &json, place: "Airfoil" }.field("airfoil")?, "Airfoil")? }]
+        } else {
+            let list = Part { json: &json, place: "Airfoil list" };
+            let airfoils = match airfoils {
+                Some(read) => read,
+                None => airfoils_of_list().all(list.list("airfoils")?),
+            };
+            let airfoils: Vec<ProjectAirfoil> = airfoils.done(&mut warnings)?;
+            let mut ids: HashSet<&str> = HashSet::new();
+            if let Some(i) = airfoils.iter().position(|a| !ids.insert(a.id.as_str())) {
+                bail!("Airfoil {}: another airfoil has its id.", i + 1);
+            }
+            if let Some(i) = runs.iter().position(|r| !ids.contains(r.airfoil.as_str())) {
+                bail!("Run {}: its airfoil is not in the project.", i + 1);
+            }
+            // A search fitted the airfoil of its runs.
+            let mut fitted: HashMap<&str, &str> = HashMap::new();
+            for run in &runs {
+                if let Some(search) = run.search.as_deref() {
+                    fitted.entry(search).or_insert(run.airfoil.as_str());
+                }
+            }
+            for s in &mut searches {
+                s.airfoil = fitted.get(s.search_id.as_str()).expect("a search kept has a run").to_string();
+            }
+            airfoils
+        };
+        // The check of the airfoils, where the steps did not make it (the
+        // text read whole, the one airfoil of format 1).
+        if let Some(check) = check {
+            let checked = !whole && major >= 2;
+            let first = if checked { unfit } else { airfoils.iter().find_map(|a| check(&a.data).err()) };
+            if let Some(e) = first {
+                return Err(e);
+            }
+        }
+        Ok(LoadedProject { project: ProjectFile { metadata, airfoils, runs, searches }, warnings })
+    }
 }
 
 /// Messages between the browser version's window and its fitting worker
@@ -1704,9 +2051,8 @@ mod tests {
         assert_eq!(again.runs[0].optimization_config.smoothing_weight, OLD_TOLERANCE_SMOOTHING);
     }
 
-    #[test]
-    fn searches_and_their_runs_round_trip() {
-        let mut p = project();
+    /// The project with a tolerance search of one fit.
+    fn with_search(mut p: ProjectFile) -> ProjectFile {
         let mut run = p.runs[0].clone();
         run.run_id = "fit-of-search".into();
         run.number = 0;
@@ -1734,6 +2080,12 @@ mod tests {
             elapsed_seconds: 0.25,
             cancelled: false,
         });
+        p
+    }
+
+    #[test]
+    fn searches_and_their_runs_round_trip() {
+        let p = with_search(project());
         let text = project_text(&p);
         assert!(text.contains("\"tolerance_metric\": \"rms_deviation\""));
         let loaded = parse_project(&text).unwrap();
@@ -1748,6 +2100,159 @@ mod tests {
         let old = parse_project(&format_1(&p, "1.2.0", |_| {})).unwrap().project;
         assert_eq!(old.searches[0].airfoil, old.airfoils[0].id);
         assert_eq!(old.runs.iter().filter(|r| r.airfoil == old.airfoils[0].id).count(), 2);
+    }
+
+    /// The project of `text` read whole, not in steps.
+    fn whole(text: &str, check: Option<fn(&AirfoilData) -> Result<()>>) -> Result<LoadedProject> {
+        let mut reader = ProjectReader::new(text.to_string());
+        reader.check = check;
+        reader.whole = true;
+        reader.at = At::Done;
+        reader.finish()
+    }
+
+    /// What reading gave, with the ids format 1 has made for its airfoil left out.
+    fn outcome(read: Result<LoadedProject>) -> std::result::Result<LoadedProject, String> {
+        let mut loaded = read.map_err(|e| e.0)?;
+        let p = &mut loaded.project;
+        if p.metadata.format_version.starts_with("1.") {
+            p.airfoils.iter_mut().for_each(|a| a.id.clear());
+            p.runs.iter_mut().for_each(|r| r.airfoil.clear());
+            p.searches.iter_mut().for_each(|s| s.airfoil.clear());
+        }
+        Ok(loaded)
+    }
+
+    /// A project of two airfoils, three runs and a search.
+    fn larger_project() -> ProjectFile {
+        let mut p = with_search(project());
+        let other = AirfoilData::new(bspline_varpro::airfoil::Naca4::new("2412", true).unwrap().points(11), 2, "naca2412", "NACA 2412", 6).unwrap();
+        let second = p.add_airfoil(other);
+        let mut run = p.runs[0].clone();
+        run.run_id = new_id();
+        run.number = 0;
+        run.airfoil = second;
+        p.runs.push(run);
+        number_runs(&mut p.runs, 0);
+        p
+    }
+
+    /// Reading in steps gives what reading the text whole gives, the
+    /// project or the error, whatever is wrong with the text.
+    #[test]
+    fn reading_in_steps_reads_what_reading_whole_does() {
+        fn not_2412(a: &AirfoilData) -> Result<()> {
+            if a.filename == "naca2412" {
+                bail!("{} does not split.", a.filename);
+            }
+            Ok(())
+        }
+        // Compared as text: a NaN read is not equal to itself.
+        let same = |text: &str| {
+            let said = |read: Result<LoadedProject>| format!("{:?}", outcome(read));
+            let (steps, all) = (said(parse_project(text)), said(whole(text, None)));
+            assert!(steps == all, "in steps: {steps:.300}
+whole: {all:.300}
+of: {text}");
+            let (steps, all) = (said(ProjectReader::new(text.to_string()).checking(not_2412).read()), said(whole(text, Some(not_2412))));
+            assert!(steps == all, "checked in steps: {steps:.300}
+whole: {all:.300}
+of: {text}");
+        };
+        let p = larger_project();
+        let pretty = project_text(&p);
+        // Its members in another order (sorted), on one line.
+        let compact = serde_json::from_str::<serde_json::Value>(&pretty).unwrap().to_string();
+        let old = format_1(&p, "1.2.0", |_| {});
+        assert_eq!(parse_project(&pretty).unwrap().project, p);
+        assert_eq!(parse_project(&compact).unwrap().project, p);
+        for (text, every) in [(&pretty, 7), (&compact, 2), (&old, 5)] {
+            same(text);
+            assert!(outcome(parse_project(text)).is_ok());
+            // Cut off anywhere; a character left out or another in its place.
+            for i in (0..text.len()).step_by(every) {
+                same(&text[..i]);
+                same(&format!("{}{}", &text[..i], &text[i + 1..]));
+            }
+            for (k, i) in (0..text.len()).step_by(every).enumerate() {
+                let other = ["\"", ",", "]", "[", "{", "}", ":", " ", "N", "\\", "1"][k % 11];
+                same(&format!("{}{other}{}", &text[..i], &text[i + 1..]));
+            }
+        }
+        // Members named twice, lists that are none, what is not a project.
+        let edit = |change: &dyn Fn(&mut String)| {
+            let mut text = compact.clone();
+            change(&mut text);
+            text
+        };
+        let before_end = |text: &mut String, member: &str| text.insert_str(text.len() - 1, member);
+        let run = &compact[compact.find("\"optimization_runs\":[").unwrap() + 21..];
+        let run = &run[..value_end(run.as_bytes(), 0).unwrap()];
+        for text in [
+            edit(&|t| before_end(t, ",\"optimization_runs\":[]")),
+            edit(&|t| before_end(t, ",\"optimization_runs\":null")),
+            edit(&|t| before_end(t, ",\"optimization_runs\":{}")),
+            edit(&|t| before_end(t, &format!(",\"optimization_runs\":[{run}]"))),
+            edit(&|t| before_end(t, ",\"airfoils\":[]")),
+            edit(&|t| before_end(t, ",\"airfoils\":7")),
+            edit(&|t| before_end(t, ",\"tolerance_searches\":null")),
+            edit(&|t| before_end(t, ",\"tolerance_searches\":[{}]")),
+            edit(&|t| before_end(t, ",\"format_version\":\"3.0.0\"")),
+            edit(&|t| before_end(t, ",\"format_version\":\"1.0.0\"")),
+            edit(&|t| before_end(t, ",\"format_version\":\"1.0.0\",\"airfoil\":{}")),
+            edit(&|t| before_end(t, ",\"more\":[1,{\"a\":\"]\\\"}\"}]")),
+            edit(&|t| before_end(t, ",\"more\":[1,]")),
+            edit(&|t| before_end(t, ",")),
+            edit(&|t| t.push_str(" x")),
+            edit(&|t| t.push_str(" \n")),
+            edit(&|t| t.insert_str(0, " \r\n\t")),
+            edit(&|t| *t = t.replace("\"optimization_runs\":[", "\"optimization_runs\":[,")),
+            edit(&|t| *t = t.replace("\"optimization_runs\":[", "\"optimization_runs\":[{},")),
+            edit(&|t| *t = t.replace("\"airfoils\":[", "\"airfoils\":[7,")),
+            edit(&|t| *t = t.replace("\"final_error\":1.5e-7", "\"final_error\":NaN")),
+            edit(&|t| *t = t.replace("\"final_error\":1.5e-7", "\"final_error\":-Infinity")),
+            edit(&|t| *t = t.replace("NACA 2412", "N\u{e4}CA \\\" \\\\")),
+            "[1]".to_string(),
+            "{}".to_string(),
+            "{ }".to_string(),
+            "\"project\"".to_string(),
+            "NaN".to_string(),
+            String::new(),
+        ] {
+            same(&text);
+        }
+        // The first airfoil that does not pass the check is the error, after
+        // those of the file itself.
+        let check = |text: &str| ProjectReader::new(text.to_string()).checking(not_2412).read().map_err(|e| e.0);
+        assert_eq!(check(&pretty).unwrap_err(), "naca2412 does not split.");
+        let gone = pretty.replace("\"airfoil\": \"", "\"airfoil\": \"gone");
+        assert_eq!(check(&gone).unwrap_err(), "Run 1: its airfoil is not in the project.");
+        let one = project();
+        assert_eq!(check(&project_text(&one)).unwrap().project, one);
+    }
+
+    /// A step reads an item of a list; the share read grows to the whole.
+    #[test]
+    fn a_step_reads_an_item() {
+        let p = larger_project();
+        let text = project_text(&p);
+        let mut reader = ProjectReader::new(text.clone());
+        assert_eq!(reader.progress(), 0.0);
+        let (mut steps, mut last) = (0, 0.0);
+        while reader.advance() {
+            steps += 1;
+            assert!(reader.progress() > last, "{steps}");
+            last = reader.progress();
+        }
+        assert_eq!(reader.progress(), 1.0);
+        // The braces, format version and metadata; each list's bracket and items.
+        assert_eq!(steps, 2 + 2 + (1 + 2 + 1) + (1 + 3 + 1) + (1 + 1 + 1));
+        assert_eq!(reader.finish().unwrap().project, p);
+        // A text that is no project is read whole at the end.
+        let mut reader = ProjectReader::new("[1, 2]".into());
+        assert!(!reader.advance());
+        assert_eq!(reader.progress(), 1.0);
+        assert_eq!(reader.finish().unwrap_err().0, "The file is not a project file: it holds no project.");
     }
 
     /// Python's layout, with a list of plain values on one line.

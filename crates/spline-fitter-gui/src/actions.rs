@@ -1,6 +1,11 @@
 //! Opening, creating, saving and exporting airfoils, fits and projects.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use web_time::Instant;
 
 use spline_fitter::analysis::default_tolerance;
 use spline_fitter::bspline_varpro::airfoil::{resample, trailing_edge_segment, Naca4};
@@ -8,7 +13,7 @@ use spline_fitter::bspline_varpro::export::{self, merge_curves, Units};
 use spline_fitter::formatting::file_stem;
 use spline_fitter::geometry::{AirfoilData, Split};
 use spline_fitter::io::{airfoil_data_text, decode, parse_airfoil_text, spline_data_text, ParsedAirfoil, SplineFile};
-use spline_fitter::project::{load_project, parse_project, ProjectFile};
+use spline_fitter::project::{read_project_text, LoadedProject, ProjectFile, ProjectReader};
 use spline_fitter::{Result, Vec2};
 
 use crate::app::App;
@@ -17,8 +22,48 @@ use crate::dialogs::{CadChoice, Dialog, ReadReport};
 /// Fewest pasted coordinates that make an airfoil.
 const MIN_PASTED_POINTS: usize = 5;
 
+/// How long a frame reads on in a project being opened before the window
+/// is drawn again: the bar moves ten times a second.
+pub const OPEN_SLICE: Duration = Duration::from_millis(100);
+/// The share of a project the first slice has to read for the project to
+/// open without the dialog: such a project is open within a second.
+const OPEN_AT_ONCE: f32 = 0.1;
+
+/// A project being read, a slice of time a frame, in the dialog that shows
+/// how far the reading is.
+pub struct Opening {
+    reader: ProjectReader,
+    path: PathBuf,
+    /// The file is one to list among the recent files.
+    recent: bool,
+}
+
+impl Opening {
+    /// Reads on for `slice`, a step at least; false when the file is read.
+    pub fn read(&mut self, slice: Duration) -> bool {
+        let start = Instant::now();
+        loop {
+            if !self.reader.advance() {
+                return false;
+            }
+            if start.elapsed() >= slice {
+                return true;
+            }
+        }
+    }
+
+    /// The share of the file that is read, 0 to 1.
+    pub fn progress(&self) -> f32 {
+        self.reader.progress()
+    }
+
+    /// The file's name.
+    pub fn name(&self) -> String {
+        self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+}
+
 /// Where a project comes from: a file, or the text of one the browser read.
-#[derive(Clone)]
 enum ProjectSource {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Path(PathBuf),
@@ -554,21 +599,44 @@ impl App {
         self.open_project_from(ProjectSource::Path(path.to_path_buf()))
     }
 
+    /// Reads the project and opens it: at once when it is read within a
+    /// second, else in a dialog that shows how far the reading is and can
+    /// cancel it. False when the project was not opened and will not be.
     fn open_project_from(&mut self, source: ProjectSource) -> bool {
         if self.fitting() {
             self.set_status("Cancel the running fit to open a file");
             return false;
         }
-        let (read, path) = match &source {
-            ProjectSource::Path(path) => (load_project(path), path.clone()),
-            ProjectSource::Text { name, text, path } => (parse_project(text), PathBuf::from(path.as_deref().unwrap_or(name))),
-        };
-        let path = path.as_path();
-        let loaded = match read.and_then(|l| {
-            // Pre-check: the airfoils split and the last run's curves build.
-            for a in &l.project.airfoils {
-                a.data.resplit(a.data.split)?;
+        let (text, path, recent) = match source {
+            ProjectSource::Path(path) => (read_project_text(&path), path, true),
+            ProjectSource::Text { name, text, path } => {
+                let recent = path.is_some();
+                (Ok(text), PathBuf::from(path.unwrap_or(name)), recent)
             }
+        };
+        let text = match text {
+            Ok(text) => text,
+            Err(e) => {
+                self.fail(format!("Failed to load project: {e}"));
+                return false;
+            }
+        };
+        // Pre-check, as the airfoils are read: each splits as it says.
+        let reader = ProjectReader::new(text).checking(|a| a.resplit(a.split).map(|_| ()));
+        let mut opening = Opening { reader, path, recent };
+        if opening.read(self.open_slice) && opening.progress() < OPEN_AT_ONCE {
+            self.dialog = Some(Dialog::Opening(opening));
+            return true;
+        }
+        self.finish_opening(opening)
+    }
+
+    /// Opens the project that is read (what is left of it is read now).
+    pub fn finish_opening(&mut self, opening: Opening) -> bool {
+        let Opening { reader, path, recent } = opening;
+        let read = reader.finish().and_then(|l| {
+            // Pre-check: the last run's airfoil splits as the run says and
+            // its curves build.
             if let Some(last) = l.project.runs.last() {
                 if let Some(a) = l.project.airfoil(&last.airfoil) {
                     a.resplit(last.spline_config.split())?;
@@ -578,19 +646,30 @@ impl App {
                 }
             }
             Ok(l)
-        }) {
-            Ok(l) => l,
+        });
+        match read {
+            Ok(loaded) => self.open_loaded(loaded, path, recent),
             Err(e) => {
                 self.fail(format!("Failed to load project: {e}"));
-                return false;
+                false
             }
-        };
-        let again = source.clone();
+        }
+    }
+
+    /// Makes the project read the open one, after asking about unsaved runs
+    /// (the project read waits for the answer).
+    fn open_loaded(&mut self, loaded: LoadedProject, path: PathBuf, recent: bool) -> bool {
+        let held = Rc::new(RefCell::new(Some((loaded, path, recent))));
+        let again = held.clone();
         if !self.confirm_discard("Open cancelled.", move |app| {
-            app.open_project_from(again);
+            if let Some((loaded, path, recent)) = again.borrow_mut().take() {
+                app.open_loaded(loaded, path, recent);
+            }
         }) {
             return false;
         }
+        let Some((loaded, path, recent)) = held.take() else { return false };
+        let path = path.as_path();
         let project = loaded.project;
         let (airfoil_count, run_count) = (project.airfoils.len(), project.runs.len());
         let last = project.runs.last().cloned();
@@ -625,7 +704,7 @@ impl App {
         }
         self.explorer.forget_points();
         self.refresh_comparison();
-        if matches!(source, ProjectSource::Path(_) | ProjectSource::Text { path: Some(_), .. }) {
+        if recent {
             self.store.add_recent(path);
         }
         true

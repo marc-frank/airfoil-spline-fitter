@@ -75,6 +75,8 @@ pub struct App {
     fit_requested: bool,
     /// The user chose to lose the unsaved runs for the action now repeated.
     pub discard_confirmed: bool,
+    /// How long a frame reads on in a project being opened.
+    pub open_slice: std::time::Duration,
     /// The user answered the unsaved-runs question of closing: close.
     pub close_now: bool,
     /// The display choices last written to the settings file.
@@ -148,6 +150,7 @@ impl App {
             open_submenu: None,
             fit_requested: false,
             discard_confirmed: false,
+            open_slice: crate::actions::OPEN_SLICE,
             close_now: false,
             saved_display: None,
             saved_settings,

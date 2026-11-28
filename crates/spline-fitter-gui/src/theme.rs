@@ -225,6 +225,8 @@ pub mod size {
     pub const SCROLL_TRACK: f32 = 10.0;
     pub const SCROLL_HANDLE_MARGIN: f32 = 2.0;
     pub const SCROLL_HANDLE_MIN: f32 = 24.0;
+    /// A progress bar's track.
+    pub const PROGRESS: f32 = 6.0;
     /// The status bar's size grip.
     pub const GRIP: f32 = 17.0;
     /// A run bar readout's value: a line of the readout face.

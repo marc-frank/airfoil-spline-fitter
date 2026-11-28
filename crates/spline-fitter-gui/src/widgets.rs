@@ -61,6 +61,23 @@ pub fn toolbar_label(ui: &mut Ui, p: &Palette, text: &str) -> Response {
     response
 }
 
+/// A progress bar as wide as the room: a field-coloured track, filled from
+/// the left in the second text grey as far as `share` (0 to 1) of the work
+/// is done. Grey, not ink: it is chrome, and gone when the work is done.
+pub fn progress_bar(ui: &mut Ui, p: &Palette, share: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::PROGRESS), Sense::hover());
+    let radius = CornerRadius::same(size::RADIUS);
+    ui.painter().rect_filled(rect, radius, p.field);
+    let done = rect.width() * share.clamp(0.0, 1.0);
+    if done > 0.0 {
+        // At least as long as it is tall, so that its ends stay round.
+        let filled = egui::Rect::from_min_size(rect.min, Vec2::new(done.max(size::PROGRESS), size::PROGRESS));
+        ui.painter().rect_filled(filled, radius, p.text_2);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, format!("{:.0} %", 100.0 * share)));
+    response
+}
+
 /// Muted text: hints and notes, a size below the base.
 pub fn muted(ui: &mut Ui, p: &Palette, text: impl Into<String>) -> Response {
     ui.label(RichText::new(text.into()).size(typeface::MUTED).color(p.text_3))
