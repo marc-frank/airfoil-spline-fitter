@@ -1891,7 +1891,7 @@ Header drawing (`FilterHeader`): each section shows, right-aligned (glyph size 1
 
 Header context menu: `Plot as x axis`; `Plot as y axis` (metric columns only); separator; `Filter this column...`; `Clear all filters` (empties global text and all column filters). Plot items set the comparison combo.
 
-Pivot (`set_pivoted`): keeps the selected runs selected, the visual column order (applied to the row names), filters and sorting; resizes columns to contents; scrolls to the first selected.
+Pivot (`set_pivoted`): keeps the selected runs selected, the visual column order (applied to the row names), filters and sorting; resizes columns to contents; scrolls to the first selected. [Rust: a run's column is as wide as its widest cell and 16 px; the widths are measured when the rows change (19.16), not on every frame, and only the columns in view are laid out and drawn, as the rows of the table are, so the pivoted table of a project of 12 407 runs draws a frame in 4 ms (240 ms when every column was measured and drawn on every frame; the rows: 8 ms). The wheel scrolls through the runs in both views, a notch as far in points (19.20): the rows down, the pivoted columns sideways. Where the pivoted table shows all its rows there is nothing to scroll down to, and the wheel turned up or down scrolls it sideways, as the wheel tilted or turned with Shift does; where the box is too short for its rows, the wheel scrolls them and Shift or a tilt scrolls sideways.]
 
 #### 19.17.4 Column filter drop-down
 

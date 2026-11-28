@@ -1776,3 +1776,82 @@ fn the_fit_button_stays_at_the_end_of_the_run_bar() {
     assert!(readout.bottom() < export.top() && (at.top() - export.bottom() - 12.0).abs() < 1.0, "{readout:?} {export:?} {at:?}");
     shot(&mut h, "r_after_fit");
 }
+
+/// The pivoted table scrolls through its runs as the table of rows does:
+/// with the wheel, sideways, a notch as far in points; a run to show comes
+/// into view, and a click on a column selects its run. Only the columns in
+/// view are laid out, so a project of thousands of runs draws as fast
+/// pivoted as not.
+#[test]
+fn the_pivoted_table_scrolls_through_its_runs() {
+    // A window tall enough to show every row (setting) of the pivot.
+    let mut h = Harness::builder().with_size([1500.0, 1100.0]).wgpu().build_eframe(|cc| {
+        let app = App::new(cc);
+        spline_fitter::formatting::set_decimal_point('.');
+        app
+    });
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(2);
+    {
+        let app = h.state_mut();
+        app.settings.optimizer = OptimizerType::DirectLsq;
+        app.settings.control_points.value.set(10);
+        app.settings.control_points.toggle(true);
+        app.settings.control_points.end.set(29);
+    }
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    h.state_mut().refresh_comparison();
+    h.state_mut().explorer.pivot = true;
+    h.run_steps(4);
+    let ids: Vec<String> = h.state().projects.runs().iter().map(|r| r.run_id.clone()).collect();
+    assert_eq!((ids.len(), h.state().explorer.scrolled), (20, 0.0));
+    let table = h.state().explorer.table_rect;
+    assert_eq!(table.height(), crate::explorer::table_box_height(), "every row shows");
+    let wheel = |h: &mut Harness<'static, App>, delta: egui::Vec2| {
+        h.input_mut().events.push(egui::Event::PointerMoved(table.center()));
+        h.run_steps(1);
+        h.input_mut().events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta,
+            modifiers: Default::default(),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        h.run_steps(40);
+        h.state().explorer.scrolled
+    };
+    // A click on the first column: the first run.
+    let names = h.state().explorer.names.x;
+    click_at(&mut h, table.left() + names + 10.0, table.center().y);
+    assert_eq!(h.state().projects.selected.iter().collect::<Vec<_>>(), [&ids[0]]);
+    // A notch of the wheel: 40 points sideways, where there is nothing to
+    // scroll down to. The wheel tilted sideways does the same.
+    let one = wheel(&mut h, egui::vec2(0.0, -1.0));
+    assert!((one - 40.0).abs() < 1.0, "{one}");
+    let two = wheel(&mut h, egui::vec2(-1.0, 0.0));
+    assert!((two - 80.0).abs() < 1.0, "{two}");
+    assert!((wheel(&mut h, egui::vec2(0.0, 2.0)) - 0.0).abs() < 1.0);
+    shot(&mut h, "p_pivot_start");
+    // The last run, out of view, comes into view when it is to show: the
+    // table is at its end, and a click on the last column selects that run.
+    // (The runs plot has them by control points: the last is the last run.)
+    assert_eq!(h.state().comparison.points[19][0], 29.0);
+    h.state_mut().click_plotted_run(19);
+    h.run_steps(40);
+    let end = h.state().explorer.scrolled;
+    assert!(end > 400.0, "{end}");
+    assert!((wheel(&mut h, egui::vec2(0.0, -3.0)) - end).abs() < 1.0, "at its end");
+    click_at(&mut h, table.left() + names + 10.0, table.center().y);
+    let shown = h.state().projects.selected.iter().next().unwrap().clone();
+    assert!(ids[1..19].contains(&shown), "a run in between is at the left now");
+    click_at(&mut h, table.right() - 20.0, table.center().y);
+    assert_eq!(h.state().projects.selected.iter().collect::<Vec<_>>(), [&ids[19]]);
+    shot(&mut h, "p_pivot_end");
+    // Not pivoted, the runs are rows and the same notch scrolls them down
+    // (here they all show: nothing moves).
+    h.state_mut().explorer.pivot = false;
+    h.run_steps(4);
+    assert_eq!(wheel(&mut h, egui::vec2(0.0, -1.0)), 0.0);
+}

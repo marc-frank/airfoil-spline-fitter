@@ -224,9 +224,12 @@ pub struct ExplorerState {
     details_height: f32,
     /// Where the table's box was on the last frame.
     pub table_rect: egui::Rect,
+    /// How far the runs were scrolled on the last frame, in points: rows
+    /// down, or (pivoted) columns sideways.
+    pub scrolled: f32,
     /// What the table's box holds beside its cells: the width of the row
     /// names (pivoted) and the height of the header (not pivoted).
-    names: egui::Vec2,
+    pub(crate) names: egui::Vec2,
     /// The columns in the order shown (header sections can be dragged).
     order: Vec<usize>,
     /// Where each header section was on the last frame, in shown order.
@@ -256,6 +259,9 @@ struct Table {
     generation: u64,
     /// The column widths, for an order of the columns and a font scale.
     widths: std::cell::RefCell<Option<(Vec<usize>, u32, Vec<f32>)>>,
+    /// Pivoted: where each run's column begins and, last, where the last
+    /// one ends (each as wide as its widest cell), for a font scale.
+    lefts: std::cell::RefCell<Option<(u32, std::rc::Rc<Vec<f32>>)>>,
 }
 
 /// What the rows are made from.
@@ -297,6 +303,7 @@ impl Default for ExplorerState {
             popup: None,
             details_height: 15.0,
             table_rect: egui::Rect::NOTHING,
+            scrolled: 0.0,
             names: egui::Vec2::ZERO,
             order: (0..COLUMNS.len()).collect(),
             sections: Vec::new(),
@@ -494,7 +501,7 @@ impl App {
             indent.to_bits().hash(&mut h);
             h.finish()
         };
-        let table = std::rc::Rc::new(Table { key, rows, order, kinds, indent, generation, widths: Default::default() });
+        let table = std::rc::Rc::new(Table { key, rows, order, kinds, indent, generation, widths: Default::default(), lefts: Default::default() });
         self.explorer.table = Some(table.clone());
         table
     }
@@ -946,6 +953,7 @@ impl App {
                 // The rows' scroll bar at the box's edge (the table itself is
                 // as wide as its columns), from the header down.
                 if let Some(body) = body {
+                    self.explorer.scrolled = body.state.clamped_offset().y;
                     let viewport = inside.max_rect();
                     let track = egui::Rect::from_min_max(
                         egui::pos2(viewport.right() - size::SCROLL_TRACK, viewport.top()),
@@ -1309,19 +1317,40 @@ impl App {
         let header_width = |c: usize| crate::fonts::layout_width(ui, COLUMNS[c].name, &text, false) + HEADER_EXTRA;
         let name_width = columns.iter().map(|&c| header_width(c)).fold(0.0, f32::max);
         self.explorer.names = egui::vec2(name_width, 0.0);
-        let widths: Vec<f32> = rows
-            .iter()
-            .map(|(_, cells)| {
-                columns
-                    .iter()
-                    .map(|&c| measure(&cells[c].1, if cells[c].0.is_number() { &mono } else { &text }) + CELL_EXTRA)
-                    .fold(0.0, f32::max)
-            })
-            .collect();
+        // Every run's column is as wide as its widest cell. They are
+        // measured when the runs change, not on every frame, and only the
+        // columns in view are drawn: a project has thousands of runs.
+        let scale = ui.ctx().pixels_per_point().to_bits();
+        let kept = table.lefts.borrow().as_ref().filter(|(s, _)| *s == scale).map(|(_, lefts)| lefts.clone());
+        let lefts: std::rc::Rc<Vec<f32>> = kept.unwrap_or_else(|| {
+            let mut lefts = Vec::with_capacity(rows.len() + 1);
+            let mut at = 0.0;
+            lefts.push(at);
+            for (_, cells) in rows.iter() {
+                let widest =
+                    cells.iter().map(|(cell, value)| measure(value, if cell.is_number() { &mono } else { &text })).fold(0.0, f32::max);
+                at += (widest + CELL_EXTRA).ceil();
+                lefts.push(at);
+            }
+            let lefts = std::rc::Rc::new(lefts);
+            *table.lefts.borrow_mut() = Some((scale, lefts.clone()));
+            lefts
+        });
+        let total = lefts.last().copied().unwrap_or(0.0);
         let height = columns.len() as f32 * ROW_HEIGHT;
         let reveal = self.table_keys(ui, &order, true, 1).or_else(|| self.take_reveal(&order));
         let mut clicked: Option<(String, egui::Modifiers)> = None;
         let mut double: Option<String> = None;
+        // The wheel scrolls through the runs: sideways here, where the rows
+        // (the settings) all show and there is nothing to scroll down to.
+        let all_rows_show = height + size::SCROLL_TRACK <= ui.available_height();
+        if all_rows_show && ui.rect_contains_pointer(ui.max_rect()) {
+            ui.input_mut(|i| {
+                if i.smooth_scroll_delta.x == 0.0 {
+                    i.smooth_scroll_delta = egui::vec2(i.smooth_scroll_delta.y, 0.0);
+                }
+            });
+        }
         egui::ScrollArea::vertical().id_salt("pivot_v").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             ui.horizontal_top(|ui| {
@@ -1335,32 +1364,37 @@ impl App {
                 }
                 ui.painter().vline(names.right() - 0.5, names.y_range(), egui::Stroke::new(1.0, p.rule));
                 // The runs, one column each, scrolling sideways.
-                egui::ScrollArea::horizontal().id_salt("pivot_h").auto_shrink([false, true]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                    ui.horizontal_top(|ui| {
-                        for ((id, cells), &width) in rows.iter().zip(&widths) {
-                            let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
-                            if self.projects.selected.contains(id) {
-                                ui.painter().rect_filled(rect, 0.0, p.select);
-                            }
-                            for (i, &c) in columns.iter().enumerate() {
-                                let (cell, value) = &cells[c];
-                                let font = if cell.is_number() { mono.clone() } else { text.clone() };
-                                let at = egui::pos2(rect.center().x, rect.top() + (i as f32 + 0.5) * ROW_HEIGHT);
-                                ui.painter().text(at, egui::Align2::CENTER_CENTER, value, font, p.text);
-                            }
-                            if reveal.is_some_and(|i| order[i] == *id) {
-                                ui.scroll_to_rect(rect, None);
-                            }
-                            if response.clicked() {
-                                clicked = Some((id.clone(), ui.input(|i| i.modifiers)));
-                            }
-                            if response.double_clicked() {
-                                double = Some(id.clone());
-                            }
+                let sideways = egui::ScrollArea::horizontal().id_salt("pivot_h").auto_shrink([false, true]).show_viewport(ui, |ui, viewport| {
+                    let (all, _) = ui.allocate_exact_size(egui::vec2(total, height), Sense::hover());
+                    let column = |i: usize| egui::Rect::from_min_size(all.min + egui::vec2(lefts[i], 0.0), egui::vec2(lefts[i + 1] - lefts[i], height));
+                    // The first column that ends in view to the last that begins in it.
+                    let first = lefts.partition_point(|&x| x <= viewport.left()).saturating_sub(1);
+                    let end = lefts.partition_point(|&x| x < viewport.right()).min(rows.len());
+                    for (i, (id, cells)) in rows.iter().enumerate().take(end).skip(first) {
+                        let rect = column(i);
+                        let response = ui.interact(rect, ui.scope_id().with(("run", id)), Sense::click());
+                        if self.projects.selected.contains(id) {
+                            ui.painter().rect_filled(rect, 0.0, p.select);
                         }
-                    });
+                        for (k, &c) in columns.iter().enumerate() {
+                            let (cell, value) = &cells[c];
+                            let font = if cell.is_number() { mono.clone() } else { text.clone() };
+                            let at = egui::pos2(rect.center().x, rect.top() + (k as f32 + 0.5) * ROW_HEIGHT);
+                            ui.painter().text(at, egui::Align2::CENTER_CENTER, value, font, p.text);
+                        }
+                        if response.clicked() {
+                            clicked = Some((id.clone(), ui.input(|i| i.modifiers)));
+                        }
+                        if response.double_clicked() {
+                            double = Some(id.clone());
+                        }
+                    }
+                    // The run to bring into view, in view or not.
+                    if let Some(i) = reveal.filter(|&i| i < rows.len()) {
+                        ui.scroll_to_rect(column(i), None);
+                    }
                 });
+                self.explorer.scrolled = sideways.state.clamped_offset().x;
             });
         });
         table_focus_target(ui, clicked.is_some());
