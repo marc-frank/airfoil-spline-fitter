@@ -1670,7 +1670,7 @@ Aspect ratio locked 1:1; axis labels `x` (bottom) and `y` (left); the view box i
 
 Pens are cosmetic (width in pixels). Lines connect only finite consecutive values. Items hold exactly the values computed here; pyqtgraph's per-item `dynamicRangeLimit` (default 1e6) may clip far off-screen y values when drawing, which is the library's rendering, not the data.
 
-- `plot_airfoil(coords)`: clear curve, polygon, comb, knots, deviation (and the live foot points); clear the loss data and trace; remember `coords`; set the data points; auto-range.
+- `plot_airfoil(coords)`: clear curve, polygon, comb, knots, deviation (and the live foot points); clear the loss data and trace; remember `coords`; set the data points; auto-range. [Rust: auto-range only into an empty plot. Where an airfoil shows already, the view stays as it is, zoomed or not, so that one airfoil after the other shows in the same frame (a project holds many, and a run selected in the table shows its own); the view is then held as after a zoom: the autoscale button shows, and it or a double-click fits the airfoil on screen.]
 - `draw_spline(curves)`: curve = per section `curve.sample(1000)`; polygon = per section its control points.
 - `plot_fitted_spline(fit)`: draw the fit's curves (built once per fit and cached); on an exception clear curve and polygon; refresh knots; refresh deviation; settle the range.
 - Knots: for each section, the curve points at the distinct values of its knot vector (exceptions ignored).

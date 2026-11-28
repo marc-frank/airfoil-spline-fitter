@@ -2040,3 +2040,63 @@ fn sorting_leaves_the_columns_in_place() {
     h.run_steps(5);
     assert_eq!((h.state().explorer.scrolled_across, h.state().explorer.scrolled), at);
 }
+
+/// Another airfoil shows in the view the plot has: one after the other in
+/// the same frame, zoomed in or not. An empty plot fits its first airfoil,
+/// and autoscale fits the one on screen.
+#[test]
+fn the_plot_keeps_its_view_when_the_airfoil_changes() {
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    assert!(h.state().main_plot.view.fits_next(), "an empty plot fits its airfoil");
+    h.run_steps(3);
+    assert!(h.state().main_plot.view.follow && h.state().main_plot.view.autoscale_at.is_none());
+    // Not zoomed: the next airfoil shows where the first did. The view is
+    // held, and the autoscale button offers to fit it.
+    h.state_mut().new_naca_airfoil("0012", 41, true);
+    assert!(!h.state().main_plot.view.fits_next(), "not fitted to the new airfoil");
+    h.run_steps(3);
+    assert_eq!(h.state().airfoil.as_ref().unwrap().name, "NACA 0012");
+    assert!(!h.state().main_plot.view.follow);
+    let button = h.state().main_plot.view.autoscale_at.expect("the autoscale button");
+    click_at(&mut h, button.x, button.y);
+    h.run_steps(2);
+    assert!(h.state().main_plot.view.follow, "autoscale fits the airfoil on screen");
+    // Zoomed in: a run of another airfoil, selected in the table, shows in
+    // the zoomed view.
+    h.state_mut().on_fit();
+    finish(&mut h);
+    let first = h.state().projects.airfoils()[0].id.clone();
+    h.state_mut().switch_airfoil(&first);
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    let button = h.state().main_plot.view.autoscale_at.expect("held after the airfoil changed");
+    click_at(&mut h, button.x, button.y);
+    h.run_steps(2);
+    assert!(h.state().main_plot.view.follow);
+    h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(880.0, 380.0)));
+    h.run_steps(1);
+    h.input_mut().events.push(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, 3.0),
+        modifiers: Default::default(),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    });
+    h.run_steps(30);
+    assert!(!h.state().main_plot.view.follow, "zoomed");
+    let other = h.state().projects.runs()[0].run_id.clone();
+    assert_ne!(h.state().projects.shown_run.as_deref(), Some(other.as_str()));
+    h.state_mut().select_run(&other);
+    assert!(!h.state().main_plot.view.fits_next());
+    h.run_steps(3);
+    assert_eq!(h.state().airfoil.as_ref().unwrap().name, "NACA 0012");
+    assert!(!h.state().main_plot.view.follow && h.state().fit.is_some());
+    // A new project: its first airfoil is fitted again.
+    h.state_mut().discard_confirmed = true;
+    h.state_mut().on_new_project();
+    h.run_steps(2);
+    h.state_mut().new_naca_airfoil("4412", 41, true);
+    assert!(h.state().main_plot.view.fits_next() && h.state().main_plot.view.follow);
+}

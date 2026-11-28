@@ -77,6 +77,21 @@ impl View {
         self.glide = None;
     }
 
+    /// Whether the view is fitted to its data on the next frame.
+    #[cfg(test)]
+    pub fn fits_next(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Other data, with the view held where it is: autoscale shows `bounds`.
+    pub fn hold(&mut self, bounds: Option<PlotBounds>) {
+        if bounds.is_some() {
+            self.home = bounds;
+        }
+        self.follow = false;
+        self.glide = None;
+    }
+
     /// Autoscale (pyqtgraph's "A" button, or a double-click): the data in
     /// view again, and followed as it changes.
     pub fn autoscale(&mut self) {
@@ -694,13 +709,23 @@ impl Default for MainPlot {
 }
 
 impl MainPlot {
-    /// New data points: clears every fit item and fits the range.
+    /// New data points: clears every fit item. An empty plot fits its
+    /// range to them. A plot that shows an airfoil keeps its view when
+    /// another takes its place, so that one airfoil after the other shows
+    /// in the same frame, zoomed in or not; autoscale (a double-click, the
+    /// button) fits the range to the new one.
     pub fn set_data(&mut self, coords: &[Vec2]) {
+        let shown = !self.data.is_empty();
         self.clear_items();
         self.data = coords.to_vec();
         self.refresh_tolerance_line();
-        self.view.fit(bounds_of(coords.iter().map(xy)));
-        self.view.follow = true;
+        let bounds = bounds_of(coords.iter().map(xy));
+        if shown && bounds.is_some() {
+            self.view.hold(bounds);
+        } else {
+            self.view.fit(bounds);
+            self.view.follow = true;
+        }
     }
 
     /// Removes the curve, polygon, knots and overlays (not the data).

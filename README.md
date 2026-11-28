@@ -429,6 +429,10 @@ Python results), and differs on purpose where the behaviour was a defect:
   every column, and a column of text is drawn by its values as labels. Along x
   there is also Sorted: the runs one after the other in the order of their
   y values, which shows how a result is spread over a project's runs.
+- The main plot keeps its view when another airfoil takes the place of
+  the one on screen, zoomed in or not, so the airfoils of a project show
+  one after the other in the same frame; the autoscale button or a
+  double-click fits the one on screen. An empty plot fits its airfoil.
 - A point in the runs plot names its run on hover, and a click selects that
   run, shows its fit and scrolls its row into view (in Python the points
   did nothing): after a tolerance search, click any count to see that fit
