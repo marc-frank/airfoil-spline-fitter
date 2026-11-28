@@ -1744,3 +1744,35 @@ fn a_project_long_to_read_opens_behind_a_progress_bar() {
     assert!(failing.state().status.starts_with("Failed to load project: The file is not a project file: EOF while parsing"), "{}", failing.state().status);
     assert!(failing.state().projects.file.is_none());
 }
+
+/// The Fit spline button stays where it is: at the end of the run bar,
+/// with the result of a fit above it, and Cancel in its place while a fit
+/// runs.
+#[test]
+fn the_fit_button_stays_at_the_end_of_the_run_bar() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 81, true);
+    h.run_steps(3);
+    let at = h.get_by_label("Fit spline").rect();
+    // (To within the rounding of a layout.)
+    let there = |rect: egui::Rect| (rect.min - at.min).length() < 0.01 && (rect.max - at.max).length() < 0.01;
+    assert!(h.query_by_label("Save .dat").is_none());
+    shot(&mut h, "r_before_fit");
+    h.state_mut().on_fit();
+    h.run_steps(2);
+    if h.state().fitting() {
+        assert!(there(h.get_by_label("Cancel").rect()), "{:?} {at:?}", h.get_by_label("Cancel").rect());
+    }
+    finish(&mut h);
+    h.run_steps(2);
+    let now = h.get_by_label("Fit spline").rect();
+    assert!(there(now), "{} {} {} {} | {} {} {} {}", now.min.x, now.min.y, now.max.x, now.max.y, at.min.x, at.min.y, at.max.x, at.max.y);
+    // The readouts, then the exports, then the button.
+    // (The run bar's caption is the lowest of that text in the sidebar.)
+    let captions = h.get_all_by_label("Max deviation").map(|n| n.rect()).filter(|r| r.right() < at.right());
+    let readout = captions.max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+    let export = h.get_by_label("Save .dat").rect();
+    assert!(readout.bottom() < export.top() && (at.top() - export.bottom() - 12.0).abs() < 1.0, "{readout:?} {export:?} {at:?}");
+    shot(&mut h, "r_after_fit");
+}

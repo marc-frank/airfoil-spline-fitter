@@ -380,6 +380,9 @@ Python results), and differs on purpose where the behaviour was a defect:
   the facts of the selected run, each with its label (the optimizer too,
   which was the details' title). The empty table's hint stands beside the
   row names when pivoted, not over them.
+- The Fit spline button is at the end of the run bar and stays there: the
+  result of a fit (its readouts and the three export buttons) shows above
+  it, where Python showed it below and the button moved up with every fit.
 - The facts of a run say what its curve is, where they said its settings:
   Continuity is the continuity at each junction of the fitted curve, G0
   where a junction sat on a corner (the setting, G3, was shown there,

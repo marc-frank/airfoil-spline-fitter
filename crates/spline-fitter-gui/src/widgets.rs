@@ -126,6 +126,8 @@ pub fn primary_button(ui: &mut Ui, text: &str, width: f32) -> Response {
     };
     ui.painter().rect_filled(rect, CornerRadius::same(size::RADIUS), fill);
     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, crate::fonts::semibold_id(typeface::BASE), ON_INK);
+    // Painted, not a widget of egui's: named for a screen reader here.
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

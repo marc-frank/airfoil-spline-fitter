@@ -507,9 +507,16 @@ impl App {
         }
     }
 
+    /// The run bar: the result of the fit on screen (its readouts and the
+    /// exports), and under it the Fit spline button, which so stays at the
+    /// bar's end, where it is without a fit too.
     fn run_bar(&mut self, ui: &mut Ui) {
-        let p = self.palette.clone();
+        // As wide as the bar, whatever the result above it rounds to.
         let width = ui.available_width();
+        if let Some(fit) = self.fit.clone().filter(|_| !self.fitting()) {
+            self.result_box(ui, &fit);
+            ui.add_space(size::PAD - ui.spacing().item_spacing.y);
+        }
         if self.fitting() {
             // Cancel takes the Fit button's place.
             if ui.add_sized([width, size::CONTROL_HEIGHT], egui::Button::new("Cancel")).on_hover_text("Stop the fit (Esc)").clicked() {
@@ -518,8 +525,12 @@ impl App {
         } else if widgets::primary_button(ui, "Fit spline", width).on_hover_text("Fit the spline (Ctrl+Enter)").clicked() {
             self.on_fit();
         }
-        let Some(fit) = self.fit.clone().filter(|_| !self.fitting()) else { return };
-        ui.add_space(size::PAD - ui.spacing().item_spacing.y);
+    }
+
+    /// The readouts of a fit and the buttons that save it.
+    fn result_box(&mut self, ui: &mut Ui, fit: &spline_fitter::models::FitResult) {
+        let p = self.palette.clone();
+        let width = ui.available_width();
         // The value a tolerance limited (else the largest deviation).
         let (error_caption, error_value) = match &fit.report {
             Some(r) if r.tolerance.is_some() => (r.tolerance_metric.name(), number(r.target(), ".2e")),
