@@ -218,11 +218,11 @@ pub struct ExplorerState {
     /// The table's current run: the arrow keys move from it.
     current: Option<String>,
     popup: Option<ColumnPopup>,
-    /// Height of the run details on the last frame (the table takes the rest).
+    /// The height the info box's content needed on the last frame (the
+    /// table leaves it at least that).
     details_height: f32,
-    /// Height of the airfoil's description on the last frame, with the
-    /// space above it (none: 0).
-    note_height: f32,
+    /// Where the table's box was on the last frame.
+    pub table_rect: egui::Rect,
     /// What the table's box holds beside its cells: the width of the row
     /// names (pivoted) and the height of the header (not pivoted).
     names: egui::Vec2,
@@ -295,7 +295,7 @@ impl Default for ExplorerState {
             current: None,
             popup: None,
             details_height: 15.0,
-            note_height: 0.0,
+            table_rect: egui::Rect::NOTHING,
             names: egui::Vec2::ZERO,
             order: (0..COLUMNS.len()).collect(),
             sections: Vec::new(),
@@ -353,6 +353,15 @@ impl ExplorerState {
 /// does not change the widths).
 const HEADER_HEIGHT: f32 = 28.0;
 const ROW_HEIGHT: f32 = 28.0;
+
+/// What the info box under the table says: of an airfoil its name and what
+/// its file says of it (the first line, where that is more than the name),
+/// then a note or the facts of the selected run or search.
+pub(crate) struct Info {
+    pub airfoil: Option<(String, Option<String>)>,
+    pub note: Option<String>,
+    pub pairs: Vec<(String, String)>,
+}
 
 /// The height of the run table's box: what the pivoted table needs, a row
 /// per column, the strip of its scroll bar and the box's border. The table
@@ -910,12 +919,13 @@ impl App {
             self.filter_bar(ui);
             ui.add_space(size::GAP - size::GROUP);
             // The table is as tall as its pivoted view needs, less where the
-            // details, the buttons and the airfoil's description below it
-            // (a group's space before each) leave less.
-            let below = self.explorer.details_height + size::CONTROL_HEIGHT + 2.0 * size::GROUP + self.explorer.note_height;
+            // info box and the buttons below it (a group's space before
+            // each) leave less.
+            let below = self.explorer.details_height + size::CONTROL_HEIGHT + 2.0 * size::GROUP;
             let table_height = (ui.available_height() - below).max(80.0).min(table_box_height());
             let width = ui.available_width();
             let (rect, _) = ui.allocate_exact_size(egui::vec2(width, table_height), Sense::hover());
+            self.explorer.table_rect = rect;
             let radius = egui::CornerRadius::same(size::RADIUS);
             ui.painter().rect_filled(rect, radius, p.panel);
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(1.0)));
@@ -960,18 +970,8 @@ impl App {
                 crate::plots::centred_hint(ui.painter(), cells, EMPTY_TABLE_HINT, p.text_3, size::PAD);
             }
             ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, p.rule), egui::StrokeKind::Inside);
-            // What the file of the airfoil on screen says of it, under the table.
-            let top = ui.cursor().top();
-            if let Some(a) = self.airfoil.as_ref().filter(|a| a.description().is_some()) {
-                ui.spacing_mut().item_spacing.y = size::TIGHT;
-                let small = |text: &str, color| RichText::new(text).size(crate::theme::typeface::MUTED).color(color);
-                ui.add(egui::Label::new(small(a.display_name(), p.text)).truncate());
-                ui.add(egui::Label::new(small(a.description().unwrap_or(""), p.text_3)).wrap());
-                ui.spacing_mut().item_spacing.y = size::GROUP;
-            }
-            self.explorer.note_height = if ui.cursor().top() > top { ui.cursor().top() - top - size::TIGHT + size::GROUP } else { 0.0 };
-            // The buttons at the panel's end, and above them the details of
-            // the selection (as tall as they were on the last frame).
+            // The buttons at the panel's end; the info box between the table
+            // and them.
             ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
                 let fitting = self.fitting();
                 let k = self.projects.selected.len();
@@ -991,11 +991,12 @@ impl App {
                         self.confirm_delete_runs();
                     }
                 });
-                let room = egui::vec2(ui.available_width(), self.explorer.details_height);
+                // The info box takes all the room between the table and
+                // the buttons; the table leaves it what its content needs.
+                let room = ui.available_size();
                 let details = ui.allocate_ui_with_layout(room, Layout::top_down(Align::LEFT), |ui| {
-                    ui.set_width(room.x);
-                    self.details(ui);
-                    ui.min_rect().height()
+                    ui.set_min_size(room);
+                    self.details(ui)
                 });
                 if details.inner != self.explorer.details_height {
                     self.explorer.details_height = details.inner;
@@ -1450,14 +1451,46 @@ impl App {
         Some(target)
     }
 
-    fn details(&mut self, ui: &mut Ui) {
+    /// The info box (no border, no fill of its own: the room between the
+    /// table and the buttons): the airfoil's name as its title, what the
+    /// airfoil's file says of it, then the facts of the selected run or
+    /// search (or what to select). The height they need.
+    fn details(&mut self, ui: &mut Ui) -> f32 {
         let p = self.palette.clone();
+        let Info { airfoil, note, pairs } = self.info();
+        let small = |text: &str, color| RichText::new(text).size(crate::theme::typeface::MUTED).color(color);
+        ui.scope(|ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = size::TIGHT;
+            if let Some((name, description)) = &airfoil {
+                ui.add(egui::Label::new(RichText::new(name).color(p.text)).truncate());
+                if let Some(description) = description {
+                    ui.add(egui::Label::new(small(description, p.text_3)).wrap());
+                }
+                ui.add_space(size::GROUP - size::TIGHT);
+            }
+            if let Some(note) = &note {
+                ui.add(egui::Label::new(small(note, p.text_3)).wrap());
+            }
+            widgets::readout_list(ui, &p, &pairs);
+        })
+        .response
+        .rect
+        .height()
+    }
+
+    /// What the info box says.
+    pub(crate) fn info(&self) -> Info {
+        let named = |a: &spline_fitter::geometry::AirfoilData| (a.display_name().to_string(), a.description().map(String::from));
+        // The airfoil of the one run or search selected, else the one on screen.
+        let of = |id: &str| self.projects.file.as_ref().and_then(|f| f.airfoil(id)).map(named);
+        let shown = self.airfoil.as_ref().map(named);
         let k = self.projects.selected.len();
         if k == 0 {
-            return widgets::readout_list(ui, &p, "Select a run to view details", &[]);
+            return Info { airfoil: shown, note: Some("Select a run to view details".into()), pairs: vec![] };
         }
         if k > 1 {
-            return widgets::readout_list(ui, &p, &format!("{k} runs selected"), &[]);
+            return Info { airfoil: shown, note: Some(format!("{k} runs selected")), pairs: vec![] };
         }
         let id = self.projects.selected.iter().next().unwrap();
         if let Some(search) = row_search(id).and_then(|s| self.projects.search(s)) {
@@ -1471,7 +1504,7 @@ impl App {
                 "tolerance not reached"
             };
             let mut pairs = vec![
-                ("Airfoil".to_string(), self.projects.airfoil_name(&search.airfoil).to_string()),
+                ("Tolerance search".to_string(), search.number.to_string()),
                 ("Target".to_string(), o.tolerance_metric.name().to_string()),
                 ("Tolerance".to_string(), number(search.tolerance(), ".3e")),
                 ("Start count".to_string(), start),
@@ -1489,13 +1522,13 @@ impl App {
                     pairs.insert(5, ("RMS deviation".to_string(), number(rms, ".3e")));
                 }
             }
-            return widgets::readout_list(ui, &p, &format!("Tolerance search {}", search.number), &pairs);
+            return Info { airfoil: of(&search.airfoil), note: None, pairs };
         }
-        let Some(run) = self.projects.run(id) else { return };
+        let Some(run) = self.projects.run(id) else { return Info { airfoil: shown, note: None, pairs: vec![] } };
         let (c, o, r) = (&run.spline_config, &run.optimization_config, &run.result);
         let count = run.control_points_per_section();
         let mut pairs = vec![
-            ("Airfoil".to_string(), self.projects.airfoil_name(&run.airfoil).to_string()),
+            ("Optimizer".to_string(), o.optimizer.display_name().to_string()),
             ("Degree".to_string(), c.degree.to_string()),
             ("Control points".to_string(), count.to_string()),
             ("Continuity".to_string(), c.continuity_label()),
@@ -1517,7 +1550,7 @@ impl App {
             ("Time".into(), format_duration(r.elapsed_seconds)),
             ("Converged".into(), if r.converged { "yes" } else { "no" }.into()),
         ]);
-        widgets::readout_list(ui, &p, o.optimizer.display_name(), &pairs);
+        Info { airfoil: of(&run.airfoil), note: None, pairs }
     }
 
     /// The values of a column among the rows other filters let through,

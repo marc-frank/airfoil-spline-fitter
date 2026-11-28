@@ -897,14 +897,10 @@ pub fn rule(ui: &mut Ui, p: &Palette) {
 }
 
 /// Label and value pairs in as many columns as fit.
-pub fn readout_list(ui: &mut Ui, p: &Palette, title: &str, pairs: &[(String, String)]) {
-    // The title (a message when there are no pairs), muted.
-    let color = if pairs.is_empty() { p.text_3 } else { p.text };
-    ui.add(egui::Label::new(RichText::new(title).size(typeface::MUTED).color(color)).wrap());
+pub fn readout_list(ui: &mut Ui, p: &Palette, pairs: &[(String, String)]) {
     if pairs.is_empty() {
         return;
     }
-    ui.add_space(size::GAP - ui.spacing().item_spacing.y);
     let label_font = FontId::proportional(typeface::MUTED);
     let value_font = FontId::monospace(typeface::BASE);
     let painter = ui.painter().clone();
