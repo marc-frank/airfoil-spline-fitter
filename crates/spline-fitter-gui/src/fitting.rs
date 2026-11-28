@@ -178,6 +178,7 @@ impl App {
         c.log_x = false;
         c.log_y = points.iter().all(|p| p[1] > 0.0) && tolerance > 0.0;
         c.ticks = None;
+        c.y_ticks = None;
         c.tolerance = Some(tolerance);
         c.labels.clear();
         let unique = points.windows(2).all(|w| w[0][0] != w[1][0]);
@@ -438,6 +439,7 @@ impl App {
         self.comparison.log_x = false;
         self.comparison.log_y = true;
         self.comparison.ticks = None;
+        self.comparison.y_ticks = None;
         self.comparison.tolerance = None;
         self.comparison.labels.clear();
         self.comparison.set(vec![], false);

@@ -113,6 +113,9 @@ pub struct Axes<'a> {
     pub x_ticks: Option<&'a [(f64, String)]>,
     /// The x values are whole numbers: no ticks between them.
     pub whole_x: bool,
+    /// The same of the y axis.
+    pub y_ticks: Option<&'a [(f64, String)]>,
+    pub whole_y: bool,
     pub equal_aspect: bool,
     /// Pixels an automatic range keeps around the data for its largest
     /// marker (0.7072 of its outer width, as pyqtgraph pads a scatter).
@@ -144,6 +147,9 @@ struct AxisTicks {
 
 /// The ticks of an axis showing `range` on `length` pixels, or the given
 /// labels of a categorical axis.
+/// The least room between two labels of a categorical axis.
+const LABEL_GAP: f32 = 6.0;
+
 /// Where an axis puts its ticks.
 enum TickSource<'a> {
     /// At these positions, with these labels.
@@ -161,9 +167,31 @@ fn axis_ticks(
     measure: impl Fn(&str) -> f32,
     fits: impl Fn(f32, f32) -> bool,
 ) -> AxisTicks {
-    let given = matches!(source, TickSource::Labels(_));
     let levels: Vec<(Vec<f64>, Vec<String>)> = match source {
-        TickSource::Labels(given) => vec![(given.iter().map(|g| g.0).collect(), given.iter().map(|g| g.1.clone()).collect())],
+        // The labels of a categorical axis: of those in view, from the
+        // first on, each that keeps clear of the one before it (thousands of
+        // categories have room for a few labels). A category without a
+        // label has no tick either.
+        TickSource::Labels(given) => {
+            let (a, b) = (to_screen(range.0), to_screen(range.1));
+            let (low, high) = (a.min(b) - 0.5, a.max(b) + 0.5);
+            let mut in_view: Vec<(f32, &(f64, String))> = given.iter().map(|g| (to_screen(g.0), g)).filter(|(at, _)| (low..=high).contains(at)).collect();
+            in_view.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut kept: Vec<&(f64, String)> = Vec::new();
+            let mut clear_from = f32::NEG_INFINITY;
+            for (at, label) in in_view {
+                // Measured only where it can stand at all.
+                if at < clear_from {
+                    continue;
+                }
+                let half = measure(&label.1) / 2.0;
+                if at - half >= clear_from {
+                    kept.push(label);
+                    clear_from = at + half + LABEL_GAP;
+                }
+            }
+            return AxisTicks { levels: vec![kept.into_iter().map(|(v, s)| (to_screen(*v), Some(s.clone()))).collect()] };
+        }
         TickSource::Auto { whole } => {
             let decade = axes::decade_in_view(range.0, range.1);
             let levels = axes::tick_values(range.0, range.1, length as f64, log);
@@ -202,7 +230,7 @@ fn axis_ticks(
                 .collect()
         })
         .collect();
-    let labelled = if given { positioned.len() } else { axes::labelled_levels(&extents, length) };
+    let labelled = axes::labelled_levels(&extents, length);
     AxisTicks {
         levels: positioned
             .into_iter()
@@ -373,7 +401,7 @@ pub fn show_plot(
         (bounds.min()[1], bounds.max()[1]),
         frame.height(),
         log_y,
-        TickSource::Auto { whole: false },
+        axes.y_ticks.map_or(TickSource::Auto { whole: axes.whole_y }, TickSource::Labels),
         |v| transform.position_from_point_y(v),
         |s| measure(s).y * 0.8,
         |y, h| y - h / 2.0 >= frame.top() - 0.5 && y + h / 2.0 <= frame.bottom() + 0.5,
@@ -752,6 +780,8 @@ impl MainPlot {
             log_y: false,
             x_ticks: None,
             whole_x: false,
+            y_ticks: None,
+            whole_y: false,
             equal_aspect: true,
             marker_pad: pad,
         };
@@ -888,7 +918,8 @@ impl LossPlot {
         }
         let x_label = if self.x_axis == 0 { "Iterations" } else { "Time (s)" };
         let pad = marker_pad(size::TRACE_POINT, 0.0);
-        let axes = Axes { x_label, y_label: "RMS error", log_x, log_y, x_ticks: None, whole_x: false, equal_aspect: false, marker_pad: pad };
+        let axes =
+            Axes { x_label, y_label: "RMS error", log_x, log_y, x_ticks: None, whole_x: false, y_ticks: None, whole_y: false, equal_aspect: false, marker_pad: pad };
         show_plot(ui, p, "loss_plot", &mut self.view, &axes, motion_ms, |c| {
             c.markers(points.iter().copied(), Marker::Circle, size::TRACE_POINT, p.trace(), Stroke::NONE);
         });
@@ -904,6 +935,8 @@ pub struct ComparisonPlot {
     pub log_x: bool,
     pub log_y: bool,
     pub ticks: Option<Vec<(f64, String)>>,
+    /// The same of the y axis (a column of text plotted up it).
+    pub y_ticks: Option<Vec<(f64, String)>>,
     pub connected: bool,
     /// `(x, y)` of the trace.
     pub points: Vec<[f64; 2]>,
@@ -935,14 +968,17 @@ impl ComparisonPlot {
 
     /// Draws the plot; the index of a labelled point that was clicked.
     pub fn show(&mut self, ui: &mut Ui, p: &Palette, motion_ms: u64) -> Option<usize> {
-        let ticks = self.ticks.clone();
+        let (ticks, y_ticks) = (self.ticks.clone(), self.y_ticks.clone());
+        let whole = |axis: usize| !self.points.is_empty() && self.points.iter().all(|q| q[axis].fract() == 0.0);
         let axes = Axes {
             x_label: &self.x_label,
             y_label: &self.y_label,
             log_x: self.log_x,
             log_y: self.log_y,
             x_ticks: ticks.as_deref(),
-            whole_x: self.ticks.is_none() && !self.points.is_empty() && self.points.iter().all(|q| q[0].fract() == 0.0),
+            whole_x: self.ticks.is_none() && whole(0),
+            y_ticks: y_ticks.as_deref(),
+            whole_y: self.y_ticks.is_none() && whole(1),
             equal_aspect: false,
             // Room for the run marker around every point, so moving the
             // marker never rescales the plot.
@@ -1005,6 +1041,8 @@ pub fn shape_plot(ui: &mut Ui, p: &Palette, shape: &spline_fitter::bspline_varpr
         log_y: false,
         x_ticks: None,
         whole_x: false,
+        y_ticks: None,
+        whole_y: false,
         equal_aspect: false,
         marker_pad: marker_pad(7.0, 2.0),
     };

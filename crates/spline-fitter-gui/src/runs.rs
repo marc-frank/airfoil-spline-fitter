@@ -47,8 +47,6 @@ pub struct Column {
     pub tooltip: &'static str,
     /// Plotted on a log axis.
     pub log: bool,
-    /// A fit metric (offered as the comparison plot's y axis).
-    pub metric: bool,
     format: Format,
     /// Of a run and the name of its airfoil.
     value: fn(&OptimizationRun, &str) -> Cell,
@@ -82,7 +80,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Run",
         tooltip: "Order in which the runs were done; a number stays when other runs are deleted",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| Cell::Int(r.number as i64),
         applies: always,
@@ -91,7 +88,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Airfoil",
         tooltip: "The airfoil the run fitted",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |_, airfoil| Cell::Text(airfoil.into()),
         applies: always,
@@ -100,7 +96,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Optimizer",
         tooltip: "",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| Cell::Text(r.optimization_config.optimizer.display_name().into()),
         applies: always,
@@ -109,7 +104,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Goal",
         tooltip: "",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| Cell::Text(if r.optimization_config.tolerance.is_some() { "Tolerance" } else { "Fixed count" }.into()),
         applies: varpro,
@@ -118,7 +112,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Tolerance",
         tooltip: "The tolerance the search had to meet, of its target",
         log: true,
-        metric: false,
         format: Format::Spec(".3g"),
         value: |r, _| opt_float(r.optimization_config.tolerance),
         applies: |r| varpro(r) && r.optimization_config.tolerance.is_some(),
@@ -127,7 +120,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Target",
         tooltip: "What the tolerance limits: the largest distance of a point to the curve, or their RMS",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| Cell::Text(r.optimization_config.tolerance_metric.name().into()),
         applies: |r| varpro(r) && r.optimization_config.tolerance.is_some(),
@@ -136,7 +128,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Knots",
         tooltip: "",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| {
             Cell::Text(
@@ -153,7 +144,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Knot spacing",
         tooltip: "Smallest spacing of the free knots, as a fraction of a section",
         log: false,
-        metric: false,
         format: Format::Spec(".3g"),
         value: |r, _| Cell::Float(r.optimization_config.min_knot_gap),
         applies: |r| varpro(r) && r.optimization_config.knot_placement == KnotPlacement::Free,
@@ -162,7 +152,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Parameterization",
         tooltip: "",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| Cell::Text(capitalized(&r.optimization_config.parameterization.value().replace('_', " "))),
         applies: |r| r.optimization_config.optimizer == OptimizerType::DirectLsq,
@@ -171,7 +160,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Degree",
         tooltip: "",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| Cell::Int(r.spline_config.degree as i64),
         applies: always,
@@ -180,7 +168,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Control points",
         tooltip: "Control points per section of the fit (a tolerance search: of the fit it ended on).\nA section at a corner of the data may have fewer: what its points determine.\nSections that differ, in tolerance runs of older projects: of the whole curve, junction points once.",
         log: false,
-        metric: true,
         format: Format::Plain,
         value: |r, _| Cell::Int(r.control_points_per_section() as i64),
         applies: always,
@@ -189,7 +176,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Sections",
         tooltip: "",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| Cell::Int(r.spline_config.num_sections as i64),
         applies: always,
@@ -198,7 +184,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Continuity",
         tooltip: "",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| Cell::Text(r.spline_config.continuity.name().into()),
         applies: junctions,
@@ -207,7 +192,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Type",
         tooltip: "",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| Cell::Text(if r.spline_config.geometric_continuity { "Geometric" } else { "Parametric" }.into()),
         applies: |r| varpro(r) && junctions(r),
@@ -216,7 +200,6 @@ pub const COLUMNS: [Column; 25] = [
         name: "Per junction",
         tooltip: "",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| Cell::Text(r.spline_config.junction_continuity.join(", ")),
         applies: varpro,
@@ -226,7 +209,6 @@ pub const COLUMNS: [Column; 25] = [
         tooltip: "A junction that sits on a corner of the data is joined with G0:
 the Continuity of a run that had one says so",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| Cell::Bool(r.spline_config.split_at_corners),
         applies: always,
@@ -235,7 +217,6 @@ the Continuity of a run that had one says so",
         name: "Smoothing",
         tooltip: "",
         log: true,
-        metric: false,
         format: Format::Spec(".3g"),
         value: |r, _| Cell::Float(r.optimization_config.smoothing_weight),
         applies: varpro,
@@ -244,7 +225,6 @@ the Continuity of a run that had one says so",
         name: "Optimize junctions",
         tooltip: "",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| Cell::Bool(r.optimization_config.optimize_le_position),
         applies: junctions,
@@ -253,7 +233,6 @@ the Continuity of a run that had one says so",
         name: "Max deviation",
         tooltip: "",
         log: true,
-        metric: true,
         format: Format::Spec(".3e"),
         value: |r, _| opt_float(r.result.report.as_ref().map(|x| x.max_deviation)),
         applies: always,
@@ -262,7 +241,6 @@ the Continuity of a run that had one says so",
         name: "RMS deviation",
         tooltip: "",
         log: true,
-        metric: true,
         format: Format::Spec(".3e"),
         value: |r, _| opt_float(r.result.report.as_ref().map(|x| x.rms_deviation)),
         applies: always,
@@ -271,7 +249,6 @@ the Continuity of a run that had one says so",
         name: "Iterations",
         tooltip: "",
         log: false,
-        metric: true,
         format: Format::Plain,
         value: |r, _| Cell::Int(r.result.num_iterations as i64),
         applies: always,
@@ -280,7 +257,6 @@ the Continuity of a run that had one says so",
         name: "Evaluations",
         tooltip: "",
         log: false,
-        metric: true,
         format: Format::Plain,
         value: |r, _| Cell::Int(r.result.num_evaluations as i64),
         applies: always,
@@ -289,7 +265,6 @@ the Continuity of a run that had one says so",
         name: "Time",
         tooltip: "",
         log: true,
-        metric: true,
         format: Format::Duration,
         value: |r, _| Cell::Float(r.result.elapsed_seconds),
         applies: always,
@@ -298,7 +273,6 @@ the Continuity of a run that had one says so",
         name: "Converged",
         tooltip: "",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| Cell::Bool(r.result.converged),
         applies: always,
@@ -307,7 +281,6 @@ the Continuity of a run that had one says so",
         name: "Date",
         tooltip: "",
         log: false,
-        metric: false,
         format: Format::Plain,
         value: |r, _| Cell::Text(r.timestamp.chars().take(16).collect::<String>().replace('T', " ")),
         applies: always,
@@ -318,6 +291,34 @@ pub const RMS_DEVIATION_COLUMN: usize = 19;
 const _: () = assert!(matches!(COLUMNS[RMS_DEVIATION_COLUMN].name.as_bytes(), b"RMS deviation"));
 const _: () = assert!(matches!(COLUMNS[CONTROL_POINTS_COLUMN].name.as_bytes(), b"Control points"));
 pub const CONTROL_POINTS_COLUMN: usize = 10;
+
+/// What the runs plot has along its x axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum XAxis {
+    /// The runs one after the other, in the order of their y values.
+    Sorted,
+    /// A column of the table.
+    Column(usize),
+}
+
+/// The name of [`XAxis::Sorted`], in the plot's list and the settings file.
+pub const SORTED: &str = "Sorted";
+
+impl XAxis {
+    pub fn name(self) -> &'static str {
+        match self {
+            XAxis::Sorted => SORTED,
+            XAxis::Column(c) => COLUMNS[c].name,
+        }
+    }
+
+    pub fn named(name: &str) -> Option<XAxis> {
+        if name == SORTED {
+            return Some(XAxis::Sorted);
+        }
+        COLUMNS.iter().position(|c| c.name == name).map(XAxis::Column)
+    }
+}
 
 impl Column {
     pub fn cell(&self, run: &OptimizationRun, airfoil: &str) -> Cell {

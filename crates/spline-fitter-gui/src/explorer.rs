@@ -11,7 +11,7 @@ use spline_fitter::models::{FitResult, IterationRecord, OptimizationConfig, Spli
 use spline_fitter::project::{number_runs, OptimizationRun, ProjectAirfoil, ProjectFile, ToleranceSearch};
 
 use crate::app::App;
-use crate::runs::{compare, parse_filter, row, term_matches, Cell, Filters, Term, COLUMNS, CONTROL_POINTS_COLUMN, RMS_DEVIATION_COLUMN};
+use crate::runs::{compare, parse_filter, row, term_matches, Cell, Filters, Term, XAxis, COLUMNS, CONTROL_POINTS_COLUMN, RMS_DEVIATION_COLUMN};
 use crate::theme::{size, Glyph, Palette};
 use crate::widgets::{self, caption, muted};
 
@@ -208,7 +208,9 @@ pub struct ExplorerState {
     /// Sort column and whether ascending.
     pub sort: (usize, bool),
     /// The comparison plot's axes (column indices).
-    pub x_column: usize,
+    /// The runs plot's axes: along x a column or the runs in the order of
+    /// their y values, up y any column.
+    pub x_axis: XAxis,
     pub y_column: usize,
     /// Run ids of the plotted points, in plot order, with their coordinates.
     points: Option<Vec<(String, [f64; 2])>>,
@@ -294,7 +296,7 @@ impl Default for ExplorerState {
             filters: Filters::default(),
             pivot: false,
             sort: (0, true),
-            x_column: CONTROL_POINTS_COLUMN,
+            x_axis: XAxis::Column(CONTROL_POINTS_COLUMN),
             y_column: RMS_DEVIATION_COLUMN,
             points: None,
             anchor: None,
@@ -826,37 +828,78 @@ impl App {
 
     /// Redraws the comparison plot from the visible runs.
     pub fn refresh_comparison(&mut self) {
-        let (xc, yc) = (self.explorer.x_column, self.explorer.y_column);
+        let (x_axis, yc) = (self.explorer.x_axis, self.explorer.y_column);
         // Every run, also those of searches not open in the table.
         let rows = self.filtered_runs();
-        let mut points: Vec<(String, Cell, String, f64)> = rows
-            .into_iter()
-            .filter_map(|(id, cells)| {
-                let (x, xt) = cells[xc].clone();
-                let y = cells[yc].0.number()?;
-                (x != Cell::Empty).then_some((id, x, xt, y))
+        // A run with nothing in a column plotted is left out.
+        let plotted = |cells: &[(Cell, String)]| {
+            let x = match x_axis {
+                XAxis::Column(c) => Some(cells[c].clone()).filter(|x| x.0 != Cell::Empty)?,
+                XAxis::Sorted => (Cell::Empty, String::new()),
+            };
+            let y = Some(cells[yc].clone()).filter(|y| y.0 != Cell::Empty)?;
+            Some((x, y))
+        };
+        let points: Vec<(String, (Cell, String), (Cell, String))> =
+            rows.into_iter().filter_map(|(id, cells)| plotted(&cells).map(|(x, y)| (id, x, y))).collect();
+        // A column's values along an axis: its numbers, or, where it holds
+        // text (yes and no too), the place of each text in their sorted
+        // list, with the texts as the axis' labels.
+        let along = |values: Vec<&(Cell, String)>| -> (Vec<f64>, Option<Vec<(f64, String)>>) {
+            if values.iter().all(|v| v.0.is_number()) {
+                return (values.iter().map(|v| v.0.number().unwrap()).collect(), None);
+            }
+            let mut labels: Vec<&str> = values.iter().map(|v| v.1.as_str()).collect::<BTreeSet<_>>().into_iter().collect();
+            labels.sort_by_key(|l| l.to_lowercase());
+            let place: std::collections::HashMap<&str, usize> = labels.iter().enumerate().map(|(i, l)| (*l, i)).collect();
+            let ticks = labels.iter().enumerate().map(|(i, l)| (i as f64, l.to_string())).collect();
+            (values.iter().map(|v| place[v.1.as_str()] as f64).collect(), Some(ticks))
+        };
+        let (ys, y_ticks) = along(points.iter().map(|p| &p.2).collect());
+        let (xs, ticks) = match x_axis {
+            XAxis::Column(_) => along(points.iter().map(|p| &p.1).collect()),
+            // Sorted: each run's place among the y values, from 1; runs of
+            // one value in the table's order.
+            XAxis::Sorted => {
+                let mut order: Vec<usize> = (0..ys.len()).collect();
+                order.sort_by(|&a, &b| ys[a].total_cmp(&ys[b]));
+                let mut place = vec![0.0; ys.len()];
+                for (rank, &i) in order.iter().enumerate() {
+                    place[i] = (rank + 1) as f64;
+                }
+                (place, None)
+            }
+        };
+        // What each point says of its y value: the cell's text for text,
+        // the number as a readout shows it.
+        let said: Vec<String> = points
+            .iter()
+            .zip(&ys)
+            .map(|(p, &y)| match (&y_ticks, y.fract() == 0.0) {
+                (Some(_), _) => p.2 .1.clone(),
+                (None, true) => format!("{y}"),
+                (None, false) => spline_fitter::formatting::format_error(y),
             })
             .collect();
-        let categorical = points.iter().any(|(_, x, _, _)| !x.is_number());
-        let mut ticks = None;
-        let mut xy: Vec<(String, [f64; 2])> = if categorical {
-            let mut labels: Vec<String> = points.iter().map(|(_, _, t, _)| t.clone()).collect::<BTreeSet<_>>().into_iter().collect();
-            labels.sort_by_key(|l| l.to_lowercase());
-            ticks = Some(labels.iter().enumerate().map(|(i, l)| (i as f64, l.clone())).collect::<Vec<_>>());
-            points.drain(..).map(|(id, _, t, y)| (id, [labels.iter().position(|l| *l == t).unwrap() as f64, y])).collect()
-        } else {
-            points.drain(..).map(|(id, x, _, y)| (id, [x.number().unwrap(), y])).collect()
-        };
+        let mut xy: Vec<(String, [f64; 2], String)> = points.into_iter().zip(xs.iter().zip(&ys)).zip(said).map(|(((id, _, _), (&x, &y)), said)| (id, [x, y], said)).collect();
         xy.sort_by(|a, b| a.1[0].total_cmp(&b.1[0]).then(a.1[1].total_cmp(&b.1[1])));
+        // "max deviation", but "RMS deviation".
+        let lower = |name: &str| if name.starts_with("RMS") { name.to_string() } else { name.to_lowercase() };
+        let y_name = COLUMNS[yc].name;
         let c = &mut self.comparison;
-        c.x_label = COLUMNS[xc].name.into();
-        c.y_label = COLUMNS[yc].name.into();
-        c.log_x = COLUMNS[xc].log && ticks.is_none() && xy.iter().all(|p| p.1[0] > 0.0);
-        c.log_y = COLUMNS[yc].log && xy.iter().all(|p| p.1[1] > 0.0);
+        c.x_label = match x_axis {
+            XAxis::Column(xc) => COLUMNS[xc].name.into(),
+            XAxis::Sorted => format!("Runs sorted by {}", lower(y_name)),
+        };
+        c.y_label = y_name.into();
+        let x_log = matches!(x_axis, XAxis::Column(xc) if COLUMNS[xc].log);
+        c.log_x = x_log && ticks.is_none() && xy.iter().all(|p| p.1[0] > 0.0);
+        c.log_y = COLUMNS[yc].log && y_ticks.is_none() && xy.iter().all(|p| p.1[1] > 0.0);
         c.ticks = ticks;
+        c.y_ticks = y_ticks;
         // The runs' shared tolerance (of their search), where the y axis is
         // the metric it limits.
-        let y = COLUMNS[yc].name;
+        let y = y_name;
         let runs = self.projects.runs_by_id();
         let tolerance_of = |id: &str| {
             let run = *runs.get(id)?;
@@ -868,22 +911,17 @@ impl App {
                 None => run.optimization_config.tolerance.filter(|_| y == "Max deviation"),
             }
         };
-        let tolerances: BTreeSet<u64> = xy.iter().map(|(id, _)| tolerance_of(id).map_or(u64::MAX, f64::to_bits)).collect();
+        let tolerances: BTreeSet<u64> = xy.iter().map(|(id, ..)| tolerance_of(id).map_or(u64::MAX, f64::to_bits)).collect();
         c.tolerance = match tolerances.into_iter().collect::<Vec<_>>()[..] {
             [bits] if bits != u64::MAX => Some(f64::from_bits(bits)),
             _ => None,
         };
         // "Run 12: 30 control points, max deviation 8.71e-06"
-        let label = |id: &str, y: f64| {
-            let value = if y.fract() == 0.0 { format!("{y}") } else { spline_fitter::formatting::format_error(y) };
-            runs.get(id).map_or_else(String::new, |r| {
-                // "max deviation", but "RMS deviation".
-                let name = COLUMNS[yc].name;
-                let name = if name.starts_with("RMS") { name.to_string() } else { name.to_lowercase() };
-                format!("Run {}: {} control points, {name} {value}", r.number, r.control_points_per_section())
-            })
+        let label = |id: &str, said: &str| {
+            runs.get(id).map_or_else(String::new, |r| format!("Run {}: {} control points, {} {said}", r.number, r.control_points_per_section(), lower(y_name)))
         };
-        c.labels = xy.iter().map(|(id, q)| label(id, q[1])).collect();
+        c.labels = xy.iter().map(|(id, _, said)| label(id, said)).collect();
+        let xy: Vec<(String, [f64; 2])> = xy.into_iter().map(|(id, q, _)| (id, q)).collect();
         let unique = xy.windows(2).all(|w| w[0].1[0] != w[1].1[0]);
         c.set(xy.iter().map(|p| p.1).collect(), unique);
         self.explorer.points = Some(xy);
@@ -1168,11 +1206,11 @@ impl App {
         }
         response.context_menu(|ui| {
             if ui.button("Plot as x axis").clicked() {
-                self.explorer.x_column = column;
+                self.explorer.x_axis = XAxis::Column(column);
                 self.explorer.forget_points();
                 self.refresh_comparison();
             }
-            if col.metric && ui.button("Plot as y axis").clicked() {
+            if ui.button("Plot as y axis").clicked() {
                 self.explorer.y_column = column;
                 self.explorer.forget_points();
                 self.refresh_comparison();

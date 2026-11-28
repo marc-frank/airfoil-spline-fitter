@@ -424,6 +424,11 @@ Python results), and differs on purpose where the behaviour was a defect:
   curve's count, each junction point once, as the status text and the runs
   plot do; Python added the sections' counts, so it read 13 where the status
   said 12.
+- The runs plot plots any column against any other (only the result
+  columns were offered for y): its Y axis choice stands first and lists
+  every column, and a column of text is drawn by its values as labels. Along x
+  there is also Sorted: the runs one after the other in the order of their
+  y values, which shows how a result is spread over a project's runs.
 - A point in the runs plot names its run on hover, and a click selects that
   run, shows its fit and scrolls its row into view (in Python the points
   did nothing): after a tolerance search, click any count to see that fit

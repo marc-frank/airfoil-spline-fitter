@@ -12,7 +12,7 @@ use spline_fitter::io::{Finding, ParsedAirfoil};
 use crate::app::{App, DEFAULT_SCROLL_MS, DEFAULT_ZOOM_MS};
 use crate::overlays::QUANTITIES;
 use crate::plots::{shape_plot, View};
-use crate::runs::COLUMNS;
+use crate::runs::{XAxis, COLUMNS};
 use crate::store::Store;
 use crate::theme::{size, Glyph, Palette, ThemeMode};
 use crate::widgets::{self, form_row, muted, Field, IntOptions};
@@ -702,24 +702,29 @@ impl App {
             ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
                 widgets::caption(ui, &p, "Runs");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let metrics: Vec<usize> = (0..COLUMNS.len()).filter(|&c| COLUMNS[c].metric).collect();
-                    let names: Vec<&str> = metrics.iter().map(|&c| COLUMNS[c].name).collect();
-                    let mut y = metrics.iter().position(|&c| c == self.explorer.y_column).unwrap_or(0);
-                    if widgets::combo(ui, &p, "cmp_y", &mut y, &names, 0.0, "The fit metric plotted for each run") {
-                        self.explorer.y_column = metrics[y];
-                        self.explorer.forget_points();
-                        self.refresh_comparison();
-                    }
-                    widgets::toolbar_label(ui, &p, "Y axis");
-                    let all: Vec<&str> = COLUMNS.iter().map(|c| c.name).collect();
-                    let mut x = self.explorer.x_column;
-                    let tip = "The explorer column the runs are plotted along.\nOnly the runs that pass the explorer's filter are shown.";
-                    if widgets::combo(ui, &p, "cmp_x", &mut x, &all, 0.0, tip) {
-                        self.explorer.x_column = x;
+                    // Laid out from the right: the y axis first, then the x
+                    // axis. Any column up either; along x also the runs in
+                    // the order of their y values.
+                    let columns: Vec<&str> = COLUMNS.iter().map(|c| c.name).collect();
+                    let along: Vec<&str> = std::iter::once(crate::runs::SORTED).chain(columns.iter().copied()).collect();
+                    let mut x = match self.explorer.x_axis {
+                        XAxis::Sorted => 0,
+                        XAxis::Column(c) => c + 1,
+                    };
+                    let tip = "The column the runs are plotted along, or Sorted: the runs one after\nthe other, in the order of their y values.\nOnly the runs that pass the explorer's filter are shown.";
+                    if widgets::combo(ui, &p, "cmp_x", &mut x, &along, 0.0, tip) {
+                        self.explorer.x_axis = x.checked_sub(1).map_or(XAxis::Sorted, XAxis::Column);
                         self.explorer.forget_points();
                         self.refresh_comparison();
                     }
                     widgets::toolbar_label(ui, &p, "X axis");
+                    let mut y = self.explorer.y_column;
+                    if widgets::combo(ui, &p, "cmp_y", &mut y, &columns, 0.0, "The column plotted for each run") {
+                        self.explorer.y_column = y;
+                        self.explorer.forget_points();
+                        self.refresh_comparison();
+                    }
+                    widgets::toolbar_label(ui, &p, "Y axis");
                 });
             });
             if let Some(i) = self.comparison.show(ui, &p, self.zoom_ms) {
@@ -1059,6 +1064,8 @@ fn read_report_content(ui: &mut Ui, p: &Palette, report: &mut ReadReport, motion
         log_y: false,
         x_ticks: None,
         whole_x: false,
+        y_ticks: None,
+        whole_y: false,
         equal_aspect: true,
         marker_pad: crate::plots::marker_pad(size::MARKER_SIZE, 1.5),
     };

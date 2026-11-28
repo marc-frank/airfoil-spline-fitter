@@ -183,7 +183,7 @@ impl App {
             live: self.live_mode as usize,
             loss_x: self.loss.x_axis,
             loss_log: self.loss.log_mode,
-            runs_x: crate::runs::COLUMNS[self.explorer.x_column].name,
+            runs_x: self.explorer.x_axis.name(),
             runs_y: crate::runs::COLUMNS[self.explorer.y_column].name,
         }
     }
@@ -208,11 +208,8 @@ impl App {
         self.loss.x_axis = s.int("display/loss_x", d.loss_x as i64).clamp(0, 1) as usize;
         self.loss.log_mode = s.int("display/loss_log", d.loss_log as i64).clamp(0, 3) as usize;
         let column = |name: String, default: usize| crate::runs::COLUMNS.iter().position(|c| c.name == name).unwrap_or(default);
-        self.explorer.x_column = column(s.string("display/runs_x", d.runs_x), self.explorer.x_column);
-        let y = column(s.string("display/runs_y", d.runs_y), self.explorer.y_column);
-        if crate::runs::COLUMNS[y].metric {
-            self.explorer.y_column = y;
-        }
+        self.explorer.x_axis = crate::runs::XAxis::named(&s.string("display/runs_x", d.runs_x)).unwrap_or(self.explorer.x_axis);
+        self.explorer.y_column = column(s.string("display/runs_y", d.runs_y), self.explorer.y_column);
         self.saved_display = Some(self.display());
     }
 

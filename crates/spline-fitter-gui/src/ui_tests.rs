@@ -1873,3 +1873,98 @@ fn the_pivoted_table_scrolls_through_its_runs() {
     h.run_steps(4);
     assert_eq!(wheel(&mut h, egui::vec2(0.0, -1.0)), 0.0);
 }
+
+/// The runs plot plots any column against any other, text columns by their
+/// values as labels; along x also the runs sorted by their y value.
+#[test]
+fn the_runs_plot_plots_any_column_and_sorted() {
+    use crate::runs::{XAxis, COLUMNS};
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(2);
+    // A VarPro run, then a sweep of Direct LSQ runs.
+    h.state_mut().settings.control_points.value.set(12);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    {
+        let app = h.state_mut();
+        app.settings.optimizer = OptimizerType::DirectLsq;
+        app.settings.control_points.value.set(10);
+        app.settings.control_points.toggle(true);
+        app.settings.control_points.end.set(15);
+    }
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    assert_eq!(h.state().projects.runs().len(), 7);
+    let column = |name: &str| COLUMNS.iter().position(|c| c.name == name).unwrap();
+    let plot = |h: &mut Harness<'static, App>, x: XAxis, y: &str| {
+        let app = h.state_mut();
+        (app.explorer.x_axis, app.explorer.y_column) = (x, column(y));
+        app.explorer.forget_points();
+        app.refresh_comparison();
+        h.run_steps(2);
+    };
+    // A column that is no result, up the y axis: whole numbers.
+    plot(&mut h, XAxis::Column(column("Run")), "Degree");
+    {
+        let c = &h.state().comparison;
+        assert_eq!((c.x_label.as_str(), c.y_label.as_str()), ("Run", "Degree"));
+        assert_eq!(c.points, (1..=7).map(|run| [run as f64, 5.0]).collect::<Vec<_>>());
+        assert!(c.ticks.is_none() && c.y_ticks.is_none());
+        assert!(c.labels[0].ends_with(" control points, degree 5"), "{}", c.labels[0]);
+    }
+    // A column of text up the y axis: its values are the axis' labels.
+    plot(&mut h, XAxis::Column(column("Control points")), "Optimizer");
+    {
+        let c = &h.state().comparison;
+        let labels: Vec<(f64, &str)> = c.y_ticks.as_ref().unwrap().iter().map(|(at, l)| (*at, l.as_str())).collect();
+        assert_eq!(labels, [(0.0, "Direct LSQ"), (1.0, "VarPro LM")]);
+        // The six of the sweep at 0, the first run (12 control points) at 1.
+        assert_eq!(c.points.iter().filter(|q| q[1] == 0.0).count(), 6);
+        assert_eq!(c.points.iter().filter(|q| q[1] == 1.0).map(|q| q[0]).collect::<Vec<_>>(), [12.0]);
+        assert!(!c.log_y && c.labels.iter().any(|l| l.ends_with(", optimizer VarPro LM")), "{:?}", c.labels);
+    }
+    shot(&mut h, "y_text_column");
+    // Text along both axes.
+    plot(&mut h, XAxis::Column(column("Optimizer")), "Converged");
+    assert!(h.state().comparison.ticks.is_some() && h.state().comparison.y_ticks.is_some());
+    // Sorted: the runs one after the other from the smallest y value, as
+    // one line.
+    plot(&mut h, XAxis::Sorted, "RMS deviation");
+    {
+        let app = h.state();
+        let c = &app.comparison;
+        assert_eq!((c.x_label.as_str(), c.y_label.as_str()), ("Runs sorted by RMS deviation", "RMS deviation"));
+        assert_eq!(c.points.iter().map(|q| q[0]).collect::<Vec<_>>(), (1..=7).map(f64::from).collect::<Vec<_>>());
+        assert!(c.points.windows(2).all(|w| w[0][1] <= w[1][1]), "{:?}", c.points);
+        assert!(c.connected && c.log_y && !c.log_x && c.ticks.is_none());
+        let mut values: Vec<f64> = app.projects.runs().iter().map(|r| r.result.rms_deviation()).collect();
+        values.sort_by(f64::total_cmp);
+        assert_eq!(c.points.iter().map(|q| q[1]).collect::<Vec<_>>(), values);
+    }
+    shot(&mut h, "y_sorted");
+    // A click on its first point selects the run of the smallest value.
+    h.state_mut().click_plotted_run(0);
+    h.run_steps(2);
+    {
+        let app = h.state();
+        let best = app.projects.runs().iter().min_by(|a, b| a.result.rms_deviation().total_cmp(&b.result.rms_deviation())).unwrap();
+        assert_eq!(app.projects.selected.iter().collect::<Vec<_>>(), [&best.run_id]);
+        assert_eq!(app.comparison.marked, [app.comparison.points[0]]);
+    }
+    // Sorted by a column of text: in the order of its labels.
+    plot(&mut h, XAxis::Sorted, "Optimizer");
+    assert_eq!(h.state().comparison.points.iter().map(|q| q[1]).collect::<Vec<_>>(), [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+    assert_eq!(h.state().comparison.x_label, "Runs sorted by optimizer");
+    // The choice is kept.
+    plot(&mut h, XAxis::Sorted, "Time");
+    assert_eq!(h.state().store.string("display/runs_x", ""), "Sorted");
+    assert_eq!(h.state().store.string("display/runs_y", ""), "Time");
+    {
+        let app = h.state_mut();
+        (app.explorer.x_axis, app.explorer.y_column) = (XAxis::Column(0), 0);
+        app.load_display();
+        assert_eq!((app.explorer.x_axis, COLUMNS[app.explorer.y_column].name), (XAxis::Sorted, "Time"));
+    }
+}
