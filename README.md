@@ -43,19 +43,20 @@ where sections meet, written exactly to STEP, IGES or DXF.
   check box (all checked), with a preview of the points the checked
   corrections remove; batch conversion makes every correction and counts
   the files.
-- Joins sections with G0 at the corners of the data (a sharp leading
-  edge, a ridge, a flap kink): where the points turn at one point far more
-  than beside it. Corners are read from the points alone, of any curve,
-  and cut the outline on top of the Sections setting, whose other
-  junctions keep their Continuity: one smooth curve squeezes a corner into
-  a curvature spike. A section that ends at a corner gets the control
-  points its own points determine. Where the points are over 1 % of the
-  chord apart, a corner counts only when its sides, extended, meet at it
-  (a sparsely sampled round nose passes the turn test but its sides meet
-  well ahead). A turn counts only by as much as the coordinates' rounding
-  cannot explain, so a round nose written with three decimals shows no
-  corner. The Corners row of the sidebar says where they are; clearing
-  its Join with G0 box leaves the outline to the Sections setting alone.
+- Joins sections with G0 at a junction that sits on a corner of the data:
+  a point where the points turn far more than beside it. With two
+  sections that is a sharp nose. One smooth curve squeezes a corner into
+  a curvature spike. The Sections setting alone places the junctions, and
+  the others keep their Continuity; a corner without a junction on it (a
+  ridge, a flap's hinge) is fitted like the rest of its side. Corners are
+  read from the points alone, of any curve (`bspline_varpro::corners`).
+  Where the points are over 1 % of the chord apart, a corner counts only
+  when its sides, extended, meet at it (a sparsely sampled round nose
+  passes the turn test but its sides meet well ahead). A turn counts only
+  by as much as the coordinates' rounding cannot explain, so a round nose
+  written with three decimals shows no corner. The Corners row of the
+  sidebar says where a junction sits on one; clearing its Join with G0
+  box gives every junction the Continuity set.
 
 ## Building and running
 
@@ -152,12 +153,12 @@ fit.export("naca2412.step", scale=100.0, units="mm", merge=True)
 |---|---|
 | `read_airfoil(path)` | `(name, points, decimals)` of a Selig or Lednicer file |
 | `naca4(code, n_per_side=81)` | Points of a NACA 4-digit section |
-| `split_sections(points, count=2, corners=False, degree=5)` | Sections sharing their junction points; with `corners`, cut at the corners too |
+| `split_sections(points, count=2)` | Sections sharing their junction points, as the app cuts an airfoil |
 | `corners(points)` | `(index, turn, clear)` of every corner of any ordered points |
 | `split_at_corners(points)` | Any ordered points cut at their clear corners, for a `"G0"` fit |
 | `smoothest_through(points, count)` | `count` points on the smoothest curve through a few |
 | `default_tolerance(points, decimals=None)` | The tolerance the data support |
-| `fit_airfoil(points, tolerance=None, ...)` | The app's tolerance search with its defaults (`corners=True`: G0 at the corners of the data) |
+| `fit_airfoil(points, tolerance=None, ...)` | The app's tolerance search with its defaults (`corners=True`: G0 at a junction on a corner of the data) |
 | `fit(sections, control_points, ...)` | A fit with fixed control-point counts |
 | `fit_to_tolerance(sections, tolerance, ...)` | The library's free-knot tolerance search |
 
@@ -212,37 +213,55 @@ Python results), and differs on purpose where the behaviour was a defect:
 
 - The application starts its own version numbering at 0.1.0 (the Python
   version was 2.0.0); project files record it as `app_version`.
-- The outline is also cut at the clear corners of the data
-  (`bspline_varpro::corners`) and the sections are joined there with G0,
-  whatever the continuity of the junctions the section count places
-  (`SplineConfig.split_at_corners`, on in a new window;
-  `geometry::cut_into_sections`). Python joined every junction alike: of
-  12,407 library files 1,010 have a corner (at the nose in all but one
-  airfoil, which has a ridge). Round the sharp nose of a 401-point wedge a
-  smooth curve took a minute to fit; two sections joined there with G0
+- A junction that sits on a corner of the data is joined with G0 (C0 by
+  Direct LSQ and with parametric continuity), whatever continuity is set
+  for it (`SplineConfig.split_at_corners`, on in a new window;
+  `geometry::cut_into_sections`): with two sections, a sharp nose. Python
+  joined every junction alike. Round the sharp nose of a 401-point wedge
+  a smooth curve took a minute to fit; two sections joined there with G0
   take a quarter of a second.
-  - A junction of the section count gives way to a corner within two
-    points of it, or so near that the section between them would have
-    too few points to fit (fewer than its fewest control points and one:
-    seven at degree 5). So a corner at the nose is one G0 junction (a
-    sharp leading edge, or GOE 777 refitted, whose corner is four points
-    below its nose point), and a corner elsewhere one section more.
-    Without corners in the data nothing changes.
+  - The section count alone places the junctions; a corner only decides
+    how the junction on it is joined. A corner is a clear one of
+    `bspline_varpro::corners`, and the junction has to sit on that very
+    point. So the setting is one thing, the continuity of a junction, and
+    a corner without a junction on it (a ridge, a flap's hinge, a sharp
+    nose under one section or an odd count) is fitted like the rest of its
+    side. The library still finds and cuts at the corners of any curve
+    (`corners`, `split_at_corners`).
+  - Of 12,407 library files 1,010 have a clear corner. In 987 it is the
+    nose point, where the junction of two sections sits: joined. In the
+    other 23 no junction of two sections sits on it: 17 with the corner a
+    point or two beside the nose point, and two files each of GOE 777
+    (four points behind a round nose), rc0864c (a nose cut off straight,
+    a corner a point each side of it) and Saratov (a ridge at 40 % of the
+    chord).
+  - A run saves the continuity it was fitted with
+    (`SplineConfig::as_fitted`), not the one set: G0 for two sections at a
+    sharp nose, per junction with more (`G3, G0, G3` for four), beside
+    `split_at_corners`, which says that corners were looked for. So the
+    table's Continuity column says and filters what a curve is, and the
+    sidebar keeps what was set for the next airfoil; loading such a run's
+    settings (also by opening a project, whose last run's settings show)
+    sets the sidebar to what the run saved. Runs of projects written
+    before saved their settings: they are brought to this when read, from
+    the cut their airfoil is kept with.
   - A section that ends at a corner takes of the control-point count what
     its points determine: one fewer than it has, and at least what its
     ends need. With fewer points than that needs, it is fitted to its
     points and more on the smoothest curve through them
-    (`corners::smoothest_through`), so a face of three points between two
-    corners follows its points whatever the smoothing. A tolerance search
-    raises the count as far as the other sections' points allow.
-  - Direct LSQ joins a corner with C0. Spline files name every junction
-    (`G3 G0`), and batch file names say `no-corners` when corners are left
-    alone.
+    (`corners::smoothest_through`). A tolerance search raises the count as
+    far as the other sections' points allow.
+  - Spline files name every junction as it is joined (`G0`), and batch
+    file names say `no-corners` when corners are left alone.
   - Project files and settings written without `split_at_corners` are
-    read as they were made, without it; an airfoil cut at corners also
-    stores which junctions are corners (`corner_junctions`), which are
-    the section count's (`layout_junctions`, `layout_sections`) and the
-    points a section beside a corner had to have (`section_points`).
+    read as they were made, without it; an airfoil with corners looked
+    for also stores which junctions are corners (`corner_junctions`) and
+    which junction of the section count each is (`layout_junctions`,
+    `layout_sections`). Earlier versions of this application cut the
+    outline at every corner themselves, one section more for each beside
+    the count's junctions (`section_points` then held the points a section
+    beside a corner had to have): an airfoil of such a project keeps its
+    cut and shows its runs as they were fitted, until it is fitted again.
 - A geometric junction is written so that neither section is the
   reference (`constraints.rs`): both are reparameterized towards each
   other by the same amounts. They are the same junctions, but listing the
@@ -361,6 +380,15 @@ Python results), and differs on purpose where the behaviour was a defect:
   the facts of the selected run, each with its label (the optimizer too,
   which was the details' title). The empty table's hint stands beside the
   row names when pivoted, not over them.
+- The facts of a run say what its curve is, where they said its settings:
+  Continuity is the continuity at each junction of the fitted curve, G0
+  where a junction sat on a corner (the setting, G3, was shown there,
+  beside "Corners G0" whether a corner was found or not), and is left out
+  for a curve of one section; G0 at corners says whether corners were
+  looked for; Control points reads as in the sidebar ("2 × 7"); a
+  tolerance has its target beside it; and the solver's RMS error shows
+  only for a run without a report, not as a second number beside the RMS
+  deviation.
 - The run table has one Control points column: per section, of the fit
   (a search: of the fit it ended on). Python showed the count as set (for
   a tolerance run, its start count) and the fitted count of the whole

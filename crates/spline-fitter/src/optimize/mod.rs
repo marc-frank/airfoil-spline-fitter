@@ -240,8 +240,15 @@ pub(crate) mod tests {
             .collect()
     }
 
+    /// Cut at every corner of the points, as an airfoil of a project
+    /// written before only the nose was cut at: the fit joins whatever
+    /// corners an airfoil is cut at.
     fn cut(points: Vec<Vec2>, config: &SplineConfig) -> AirfoilData {
-        AirfoilData::new(points, config.split(), "", "", 5).unwrap()
+        if config.split_at_corners {
+            crate::geometry::tests::cut_at_every_corner(points, config.split(), "", "")
+        } else {
+            AirfoilData::new(points, config.split(), "", "", 5).unwrap()
+        }
     }
 
     fn counts(r: &RawResult) -> Vec<usize> {

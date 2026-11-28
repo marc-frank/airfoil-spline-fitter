@@ -178,9 +178,10 @@ impl Projects {
     }
 }
 
-/// Whether a run of its own has the settings of a new fit (19.16.4): with
-/// free knots also the knot spacing. The fits of a tolerance search belong
-/// to it and are replaced with it.
+/// Whether a run of its own has the settings of a new fit (19.16.4), both
+/// as runs save them (the continuity as fitted): with free knots also the
+/// knot spacing. The fits of a tolerance search belong to it and are
+/// replaced with it.
 fn same_settings(run: &OptimizationRun, config: &SplineConfig, opt: &OptimizationConfig, fit: &FitResult) -> bool {
     let (c, o) = (&run.spline_config, &run.optimization_config);
     run.search.is_none()
@@ -540,7 +541,8 @@ impl App {
 
     /// Adds a fit of an airfoil of the project as a run (replacing that
     /// airfoil's run of the same settings); false when a cancelled fit
-    /// would replace a finished run.
+    /// would replace a finished run. The run saves the settings with the
+    /// continuity it was fitted with: G0 at a junction on a corner.
     pub fn add_run(
         &mut self,
         airfoil: &str,
@@ -551,6 +553,8 @@ impl App {
         replot: bool,
     ) -> bool {
         let Some(file) = self.projects.file.as_mut() else { return false };
+        let saved = file.config_as_fitted(airfoil, config, fit.section_control_points.len().saturating_sub(1));
+        let config = &saved;
         let existing = file.runs.iter().position(|r| r.airfoil == airfoil && same_settings(r, config, opt, &fit));
         if fit.cancelled && existing.is_some_and(|i| !file.runs[i].result.cancelled) {
             return false;
@@ -1503,12 +1507,14 @@ impl App {
             } else {
                 "tolerance not reached"
             };
+            // Of the fit it ended on, written as the sidebar's readout.
+            let ended_on = self.projects.search_result(search).map(|r| crate::sidebar::count_text(&r.result.section_counts()));
             let mut pairs = vec![
                 ("Tolerance search".to_string(), search.number.to_string()),
                 ("Target".to_string(), o.tolerance_metric.name().to_string()),
                 ("Tolerance".to_string(), number(search.tolerance(), ".3e")),
                 ("Start count".to_string(), start),
-                ("Control points".to_string(), search.control_points.to_string()),
+                ("Control points".to_string(), ended_on.unwrap_or_else(|| search.control_points.to_string())),
                 ("Max deviation".to_string(), number(search.max_deviation, ".3e")),
                 ("Result".to_string(), result.to_string()),
                 ("Fits".to_string(), search.fits.to_string()),
@@ -1525,30 +1531,41 @@ impl App {
             return Info { airfoil: of(&search.airfoil), note: None, pairs };
         }
         let Some(run) = self.projects.run(id) else { return Info { airfoil: shown, note: None, pairs: vec![] } };
+        // What the run did, under the names of the table's columns: the
+        // sections and their control points as the sidebar's readout writes
+        // them, the continuity its curve has at each junction (G0 where
+        // one sat on a corner, none for one section), and whether it
+        // looked for corners at all.
         let (c, o, r) = (&run.spline_config, &run.optimization_config, &run.result);
-        let count = run.control_points_per_section();
+        let yes_no = |b: bool| if b { "yes" } else { "no" }.to_string();
         let mut pairs = vec![
             ("Optimizer".to_string(), o.optimizer.display_name().to_string()),
             ("Degree".to_string(), c.degree.to_string()),
-            ("Control points".to_string(), count.to_string()),
-            ("Continuity".to_string(), c.continuity_label()),
+            ("Control points".to_string(), crate::sidebar::count_text(&r.section_counts())),
         ];
-        if c.split_at_corners {
-            pairs.push(("Corners".into(), "G0".into()));
+        let junctions = self.projects.file.as_ref().map(|f| f.junction_continuity(run)).unwrap_or_default();
+        if !junctions.is_empty() {
+            pairs.push(("Continuity".into(), junctions.join(", ")));
         }
+        pairs.push(("G0 at corners".into(), yes_no(c.split_at_corners)));
         if let Some(t) = o.tolerance {
+            pairs.push(("Target".into(), o.tolerance_metric.name().to_string()));
             pairs.push(("Tolerance".into(), number(t, ".3e")));
         }
-        pairs.push(("RMS error".into(), number(r.final_error, ".3e")));
-        if let Some(rep) = &r.report {
-            pairs.push(("Max deviation".into(), number(rep.max_deviation, ".3e")));
-            pairs.push(("RMS deviation".into(), number(rep.rms_deviation, ".3e")));
+        // The deviations of the report; the solver's error only for a run
+        // without one (as the sidebar's readout).
+        match &r.report {
+            Some(rep) => {
+                pairs.push(("Max deviation".into(), number(rep.max_deviation, ".3e")));
+                pairs.push(("RMS deviation".into(), number(rep.rms_deviation, ".3e")));
+            }
+            None => pairs.push(("RMS error".into(), number(r.final_error, ".3e"))),
         }
         pairs.extend([
             ("Iterations".into(), r.num_iterations.to_string()),
             ("Evaluations".into(), r.num_evaluations.to_string()),
             ("Time".into(), format_duration(r.elapsed_seconds)),
-            ("Converged".into(), if r.converged { "yes" } else { "no" }.into()),
+            ("Converged".into(), yes_no(r.converged)),
         ]);
         Info { airfoil: of(&run.airfoil), note: None, pairs }
     }

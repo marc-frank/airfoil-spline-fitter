@@ -231,8 +231,9 @@ pub const COLUMNS: [Column; 26] = [
         applies: varpro,
     },
     Column {
-        name: "Join corners",
-        tooltip: "Sections joined with G0 at the corners of the data",
+        name: "G0 at corners",
+        tooltip: "A junction that sits on a corner of the data is joined with G0:
+the Continuity of a run that had one says so",
         log: false,
         metric: false,
         format: Format::Plain,

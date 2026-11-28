@@ -126,9 +126,11 @@ pub struct SplineConfig {
     pub geometric_continuity: bool,
     /// Per-junction continuity (`G2`, `C1`, ...), overriding the above.
     pub junction_continuity: Vec<String>,
-    /// Cut the outline at the clear corners of the data too and join the
-    /// sections there with G0, whatever the continuity of the junctions the
-    /// section count places.
+    /// Join with G0 (C0) a junction that sits on a corner of the data,
+    /// whatever continuity is set for it: for two sections, a sharp nose.
+    /// The section count alone places the junctions. In a run it says the
+    /// corners were looked at; the run's continuity is then the one fitted
+    /// ([`Self::as_fitted`]).
     pub split_at_corners: bool,
 }
 
@@ -178,18 +180,12 @@ impl SplineConfig {
 
     /// How an outline is cut into sections for these settings.
     pub fn split(&self) -> Split {
-        if !self.split_at_corners {
-            return Split::from(self.num_sections);
-        }
-        // A section from a layout junction to a corner needs one point more
-        // than its fewest control points (5.2 with order 0 at the corner).
-        let order = self.junction_orders().into_iter().max().unwrap_or(0);
-        Split::at_corners(self.num_sections, (self.degree + 1).max(order + 2) + 1)
+        Split { sections: self.num_sections, corners: self.split_at_corners, least: 0 }
     }
 
-    /// The continuity of every junction of the layout (the `num_sections
-    /// - 1` the section count places; a corner of the data is G0): `G2`,
-    /// `C1`, ...
+    /// The continuity set for every junction (the `num_sections - 1` the
+    /// section count places): `G2`, `C1`, ... One that sits on a corner is
+    /// joined with G0 whatever this says ([`Self::seam_specs`]).
     pub fn junction_specs(&self) -> Vec<String> {
         if !self.junction_continuity.is_empty() {
             return self.junction_continuity.clone();
@@ -205,6 +201,41 @@ impl SplineConfig {
         let layout = self.junction_specs();
         let corner = format!("{}0", if self.geometric_continuity { 'G' } else { 'C' });
         seams.iter().map(|s| s.layout.filter(|_| !s.corner).and_then(|k| layout.get(k)).cloned().unwrap_or_else(|| corner.clone())).collect()
+    }
+
+    /// The settings as a run that fitted an outline cut for them saves
+    /// them: with the continuity the curve has. A junction on a corner is
+    /// joined with G0 whatever the settings say, and the run says so:
+    /// - junctions that all have one continuity: that is its `continuity`,
+    ///   and it has no list (two sections at a sharp nose: `G0`);
+    /// - else every junction has in `junction_continuity` what the curve
+    ///   has there (`G3, G0, G3` for four sections at a sharp nose).
+    ///
+    /// Without a corner they are the settings as they are. Fitting the same
+    /// outline with the result gives the same curve, and the result of the
+    /// result is the same. (A corner beside the layout's junctions, of an
+    /// airfoil of a project written while corners cut the outline
+    /// themselves, has no place in the list: the settings then stay.)
+    pub fn as_fitted(&self, seams: &[Seam]) -> SplineConfig {
+        if !seams.iter().any(|s| s.corner) {
+            return self.clone();
+        }
+        let specs = self.seam_specs(seams);
+        let mode = |spec: &str| ContinuityMode::from_order(spec[1..].parse().unwrap_or(0));
+        if let Some(one) = specs.first().filter(|first| specs.iter().all(|s| s == *first)) {
+            return SplineConfig { continuity: mode(one), geometric_continuity: one.starts_with('G'), junction_continuity: vec![], ..self.clone() };
+        }
+        // Per junction of the layout: what the seam that stands for it has.
+        let mut layout = self.junction_specs();
+        for (seam, spec) in seams.iter().zip(&specs) {
+            if let Some(slot) = seam.layout.and_then(|k| layout.get_mut(k)) {
+                *slot = spec.clone();
+            }
+        }
+        if layout == self.junction_specs() {
+            return self.clone();
+        }
+        SplineConfig { junction_continuity: layout, ..self.clone() }
     }
 
     /// Orders of the junctions.
@@ -442,6 +473,51 @@ pub struct IterationRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The settings a run saves have the continuity of its curve: G0 at
+    /// a junction on a corner.
+    #[test]
+    fn settings_as_fitted() {
+        let (corner, layout) = (|k| Seam { corner: true, layout: k }, |k| Seam { corner: false, layout: Some(k) });
+        let list = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let set = SplineConfig::default();
+        assert_eq!((set.continuity, set.geometric_continuity, set.split_at_corners), (ContinuityMode::G3, true, true));
+        // No corner: the settings.
+        assert_eq!(set.as_fitted(&[layout(0)]), set);
+        assert_eq!(set.as_fitted(&[]), set);
+        // Two sections at a sharp nose: G0. (One section cut there, of a
+        // project written while corners cut the outline themselves, too.)
+        let g0 = SplineConfig { continuity: ContinuityMode::G0, ..set.clone() };
+        assert_eq!(set.as_fitted(&[corner(Some(0))]), g0);
+        let one = SplineConfig { num_sections: 1, ..set.clone() };
+        assert_eq!(one.as_fitted(&[corner(None)]), SplineConfig { continuity: ContinuityMode::G0, ..one.clone() });
+        // Parametric: C0.
+        let c3 = SplineConfig { geometric_continuity: false, ..set.clone() };
+        let c0 = c3.as_fitted(&[corner(Some(0))]);
+        assert_eq!((c0.continuity, c0.geometric_continuity, c0.junction_specs()), (ContinuityMode::G0, false, list(&["C0"])));
+        // Four sections: the list of the layout's junctions, the nose G0.
+        let four = SplineConfig { num_sections: 4, ..set.clone() };
+        let seams = [layout(0), corner(Some(1)), layout(2)];
+        let fitted = four.as_fitted(&seams);
+        assert_eq!(fitted, SplineConfig { junction_continuity: list(&["G3", "G0", "G3"]), ..four.clone() });
+        let listed = SplineConfig { junction_continuity: list(&["G2", "C3", "G1"]), ..four.clone() };
+        assert_eq!(listed.as_fitted(&seams).junction_continuity, list(&["G2", "G0", "G1"]));
+        // A corner that stands for two junctions of the layout: both.
+        assert_eq!(four.as_fitted(&[layout(0), corner(Some(1))]).junction_continuity, list(&["G3", "G0", "G3"]));
+        // Of a project written while corners cut the outline themselves: a
+        // corner beside the layout's junctions, which the settings cannot
+        // name.
+        let three = SplineConfig { num_sections: 3, ..set.clone() };
+        assert_eq!(three.as_fitted(&[layout(0), corner(None), layout(1)]), three);
+        // Fitted again with what was saved: the same junctions, and saved
+        // the same.
+        for (config, seams) in [(&set, &[corner(Some(0))][..]), (&one, &[corner(None)]), (&c3, &[corner(Some(0))]), (&four, &seams), (&listed, &seams), (&three, &[layout(0), corner(None), layout(1)])] {
+            let saved = config.as_fitted(seams);
+            assert_eq!(saved.seam_specs(seams), config.seam_specs(seams), "{config:?}");
+            assert_eq!(saved.as_fitted(seams), saved, "{config:?}");
+            assert!(saved.clone().validated().is_ok(), "{saved:?}");
+        }
+    }
 
     #[test]
     fn spline_config_rules() {

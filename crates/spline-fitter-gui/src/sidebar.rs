@@ -3,8 +3,8 @@
 use eframe::egui::{self, Align, Layout, RichText, Ui};
 use spline_fitter::bspline_varpro::KnotPlacement;
 use spline_fitter::formatting::{format_duration, format_error, number};
-use spline_fitter::geometry::{corners, find_leading_edge_index, Corner, Split};
-use spline_fitter::models::{OptimizerType, Parameterization, SplineConfig, ToleranceMetric};
+use spline_fitter::geometry::{corners, find_leading_edge_index, split_into_sections, Corner};
+use spline_fitter::models::{OptimizerType, Parameterization, ToleranceMetric};
 use spline_fitter::Vec2;
 
 use crate::app::App;
@@ -33,53 +33,64 @@ fn field_width(ui: &Ui) -> f32 {
     (ui.available_width() - size::LABEL_WIDTH - size::GROUP).max(size::FIELD_MIN_WIDTH)
 }
 
-/// Where the corners of the outline are, as the points show them: the
-/// text beside the Corners check box, and what it says on hover. Empty
-/// without any. A corner the leading-edge junction gives way to (`split`
-/// says how near that is) is the leading edge.
-fn corners_found(coords: &[Vec2], split: Split) -> (String, &'static str) {
+/// Where the junctions of `sections` sections sit on a corner of the
+/// outline, as the points show them: the text beside the Corners check
+/// box, and what it says on hover. Empty without any corner. Read from the
+/// points alone, no fit.
+fn corners_found(coords: &[Vec2], sections: usize) -> (String, String) {
     let found = corners(coords);
-    if found.is_empty() {
-        return (String::new(), "");
+    let junctions = split_into_sections(coords, sections).map(|s| s.1).unwrap_or_default();
+    let le = find_leading_edge_index(coords).unwrap_or(0);
+    let places = |corners: &[&Corner]| {
+        let mut places: Vec<String> = vec![];
+        for c in corners {
+            let place = if c.index == le { "the leading edge".to_string() } else { format!("x {}", number(coords[c.index].x, ".3f")) };
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+        match places.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => places.concat(),
+        }
+    };
+    let (clear, sparse): (Vec<&Corner>, Vec<&Corner>) = found.iter().partition(|c| !c.sparse);
+    let joined: Vec<&Corner> = clear.iter().copied().filter(|c| junctions.contains(&c.index)).collect();
+    if !joined.is_empty() {
+        return (format!("At {}", places(&joined)), "A junction sits on a point where the points bend sharply, far more than beside it.".into());
     }
-    let clear: Vec<&Corner> = found.iter().filter(|c| !c.sparse).collect();
-    if clear.is_empty() {
+    if sparse.iter().any(|c| junctions.contains(&c.index)) {
         return (
             "Unclear, sparse points".into(),
-            "The points bend sharply at one point, but they are more than 1 % of
+            "The points bend sharply at a junction, but they are more than 1 % of
 the chord apart there, and the sides do not meet at the point: too
-few to tell a corner from a tight bend. Not joined with G0.",
+few to tell a corner from a tight bend. Not joined with G0."
+                .into(),
         );
     }
-    let le = find_leading_edge_index(coords).unwrap_or(0);
-    let mut places: Vec<String> = vec![];
-    for c in clear {
-        let place = if split.gives_way(c.index.abs_diff(le)) { "the leading edge".to_string() } else { format!("x {}", number(coords[c.index].x, ".3f")) };
-        if !places.contains(&place) {
-            places.push(place);
-        }
+    if clear.is_empty() {
+        return (String::new(), String::new());
     }
-    let list = match places.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => places.concat(),
-    };
-    (format!("At {list}"), "Where the points bend sharply at one point, far more than beside it.")
+    (
+        "No junction on a corner".into(),
+        format!("The points have a corner at {}, where the Sections setting places
+no junction: it is fitted like the rest of its side.", places(&clear)),
+    )
 }
 
-/// The Corners row: whether sections are joined with G0 at the corners of
-/// the data, and where the open airfoil has them. Read from the points
-/// alone, no fit.
+/// The Corners row: whether a junction that sits on a corner of the data
+/// is joined with G0, and where the open airfoil has such junctions with
+/// the Sections setting.
 fn corners_row(ui: &mut Ui, p: &Palette, s: &mut crate::settings::Settings, airfoil: Option<&spline_fitter::geometry::AirfoilData>) {
-    // As near as the settings' fit lets a junction be to a corner.
-    let split = s.spline_config().map_or(Split::at_corners(2, 0), |c| Split { corners: true, ..SplineConfig { split_at_corners: true, ..c }.split() });
-    let (found, found_tip) = airfoil.map_or((String::new(), ""), |a| corners_found(&a.coordinates, split));
-    let tip = "Cut the outline at the corners of the data too, and join the sections
-there with G0, whatever the Continuity of the other junctions. One smooth
-curve squeezes a corner into a curvature spike. A junction of the
-Sections setting gives way to a corner too near to leave a section
-between them that can be fitted; a section that ends at a corner gets
-the control points its own points determine. Off: only the Sections
-setting cuts the outline.";
+    let sections = s.sections.value.value.max(1) as usize;
+    let (found, found_tip) = airfoil.map_or((String::new(), String::new()), |a| corners_found(&a.coordinates, sections));
+    let tip = "Join the sections with G0 (C0 with parametric continuity) at a junction
+that sits on a corner of the data, whatever Continuity is set for it:
+one smooth curve squeezes a corner into a curvature spike. With two
+sections that is a sharp nose. The Sections setting alone places the
+junctions; a corner without a junction on it is fitted like the rest
+of its side. The run has the continuity it was fitted with.
+Off: every junction has the Continuity set.";
     widgets::check_row(ui, p, "Corners", true, |ui| {
         ui.spacing_mut().item_spacing.x = size::GROUP;
         widgets::checkbox(ui, p, &mut s.corners, "Join with G0").on_hover_text(tip);

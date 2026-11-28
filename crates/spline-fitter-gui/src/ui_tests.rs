@@ -1197,7 +1197,7 @@ fn file_mistakes_are_reported_before_loading() {
 /// row says where they are. Switched off, only the settings cut the
 /// outline. A NACA outline has none.
 #[test]
-fn corners_are_joined_with_g0() {
+fn a_junction_on_a_corner_is_joined_with_g0() {
     use egui_kittest::kittest::Queryable;
     // How far the fitted curve turns at each junction, in degrees.
     fn breaks(app: &App) -> Vec<f64> {
@@ -1214,7 +1214,8 @@ fn corners_are_joined_with_g0() {
     h.state_mut().new_naca_airfoil("2412", 81, true);
     h.run_steps(3);
     assert!(h.state().settings.corners, "joined unless switched off");
-    assert!(h.query_by_label_contains("At the leading edge").is_none(), "a NACA nose is round");
+    const SHARP: &str = "At the leading edge";
+    assert!(h.query_by_label(SHARP).is_none(), "a NACA nose is round");
     // A wedge: straight sides meeting at a point, finely sampled.
     let xs: Vec<f64> = (0..=200).map(|i| 1.0 - i as f64 * 0.005).collect();
     let half = |x: f64| 0.1 * x.min(1.0 - x) + 0.02 * x;
@@ -1226,8 +1227,16 @@ fn corners_are_joined_with_g0() {
     h.state_mut().paste_text(&outline("wedge", &|x| -half(x)));
     h.run_steps(3);
     assert_eq!(h.state().airfoil.as_ref().unwrap().name, "wedge");
-    assert!(h.query_by_label("At the leading edge").is_some());
+    assert!(h.query_by_label(SHARP).is_some());
     shot(&mut h, "n_sharp_nose");
+    // The Sections setting alone places the junctions: one section has
+    // none to sit on the nose, and the row says so.
+    h.state_mut().settings.sections.value.set(1);
+    h.run_steps(3);
+    assert!(h.query_by_label(SHARP).is_none() && h.query_by_label("No junction on a corner").is_some());
+    h.state_mut().settings.sections.value.set(2);
+    h.run_steps(3);
+    assert!(h.query_by_label(SHARP).is_some());
     h.state_mut().settings.control_points.value.set(8);
     h.state_mut().on_fit();
     assert_eq!(h.state().status, "Preparing 8 control points, degree 5, G0 continuity...");
@@ -1238,8 +1247,16 @@ fn corners_are_joined_with_g0() {
         // The settings are the user's: two sections, G3 where they join smoothly.
         assert_eq!((s.sections.value.value, s.continuity, a.num_sections()), (2, 3, 2));
         assert!(a.seams[0].corner && breaks(app)[0] > 150.0, "{:?}", breaks(app));
+        // The run has the continuity it was fitted with, and says that the
+        // nose was looked at.
+        let saved = &app.projects.runs()[0].spline_config;
+        assert_eq!((saved.continuity.name(), saved.split_at_corners, saved.junction_continuity.len()), ("G0", true, 0));
     }
     shot(&mut h, "n_sharp_nose_fit");
+    // Fitted again with the same settings: the run is replaced, not added.
+    h.state_mut().on_fit();
+    finish(&mut h);
+    assert_eq!((h.state().projects.runs().len(), h.state().settings.continuity), (1, 3));
     // Switched off: the nose is a junction of the settings, G3. (A smooth
     // curve round a point takes a minute to fit, so this one is stopped.)
     h.state_mut().settings.corners = false;
@@ -1253,8 +1270,8 @@ fn corners_are_joined_with_g0() {
         let a = h.state().airfoil.as_ref().unwrap();
         assert_eq!((a.num_sections(), a.seams[0].corner, a.split.corners), (2, false, false));
     }
-    // A flap-like kink on the lower side, 3/4 of the chord back: a second
-    // corner, and a third section for it.
+    // A flap-like kink on the lower side, 3/4 of the chord back: a corner
+    // the library finds, and not one an airfoil is cut at. Only the nose.
     h.state_mut().settings.corners = true;
     h.state_mut().paste_text(&outline("flapped", &|x| -half(x) - 0.5 * (x - 0.75).max(0.0)));
     h.run_steps(3);
@@ -1263,23 +1280,54 @@ fn corners_are_joined_with_g0() {
     let names: Vec<&str> = h.state().projects.airfoils().iter().map(|a| a.data.name.as_str()).collect();
     assert_eq!(names[names.len() - 2..], ["wedge", "flapped"]);
     assert_eq!(h.state().airfoil.as_ref().unwrap().name, "flapped");
-    assert!(h.query_by_label("At the leading edge and x 0.750").is_some());
+    assert_eq!(spline_fitter::bspline_varpro::corners::clear_corners(&h.state().airfoil.as_ref().unwrap().coordinates).len(), 2);
+    assert!(h.query_by_label(SHARP).is_some());
     shot(&mut h, "n_flap_corner");
+    // (The curve has to round the kink: stopped, as the smooth nose.)
     h.state_mut().on_fit();
-    assert_eq!(h.state().status, "Preparing 8 control points, degree 5, G0, G0 continuity...");
+    assert_eq!(h.state().status, "Preparing 8 control points, degree 5, G0 continuity...");
+    h.run_steps(3);
+    h.state_mut().on_cancel();
     finish(&mut h);
-    let app = h.state();
-    let a = app.airfoil.as_ref().unwrap();
-    let at: Vec<f64> = a.junction_indices.iter().map(|&j| a.coordinates[j].x).collect();
-    assert!(at.len() == 2 && at[0].abs() < 1e-9 && (at[1] - 0.75).abs() < 1e-9, "{at:?}");
-    assert_eq!((app.settings.sections.value.value, app.settings.continuity), (2, 3));
-    let turns = breaks(app);
-    assert!(turns[0] > 150.0 && (20.0..30.0).contains(&turns[1]), "{turns:?}");
-    // The run says so, and its count is the setting's.
-    let run = app.projects.runs().last().unwrap();
-    assert!(run.spline_config.split_at_corners);
-    assert_eq!(run.control_points_per_section(), 8);
+    {
+        let app = h.state();
+        let a = app.airfoil.as_ref().unwrap();
+        let at: Vec<f64> = a.junction_indices.iter().map(|&j| a.coordinates[j].x).collect();
+        assert!(at.len() == 1 && at[0].abs() < 1e-9 && a.seams[0].corner, "{at:?}");
+        assert_eq!((app.settings.sections.value.value, app.settings.continuity), (2, 3));
+        let run = app.projects.runs().last().unwrap();
+        assert!(run.spline_config.split_at_corners && run.result.cancelled);
+        assert_eq!(run.control_points_per_section(), 8);
+    }
     shot(&mut h, "n_flap_corner_fit");
+    // The info box and the table say what each run's curve is: G0 where
+    // it joined a sharp nose.
+    let runs: Vec<(String, String)> = h.state().projects.runs().iter().map(|r| (h.state().projects.airfoil_name(&r.airfoil).to_string(), r.run_id.clone())).collect();
+    let mut said = Vec::new();
+    for (airfoil, id) in &runs {
+        h.state_mut().projects.selected = [id.clone()].into();
+        let info = h.state().info();
+        let fact = |label: &str| info.pairs.iter().find(|(l, _)| l == label).map(|(_, v)| v.clone());
+        said.push((airfoil.clone(), fact("Continuity"), fact("G0 at corners"), fact("Control points")));
+    }
+    let some = |text: &str| Some(text.to_string());
+    assert_eq!(
+        said,
+        vec![
+            ("wedge".to_string(), some("G0"), some("yes"), some("2 × 8")),
+            // The fit with Corners switched off: its nose is G3.
+            ("wedge".to_string(), some("G3"), some("no"), some("2 × 8")),
+            ("flapped".to_string(), some("G0"), some("yes"), some("2 × 8")),
+        ]
+    );
+    let continuity = crate::runs::COLUMNS.iter().position(|c| c.name == "Continuity").unwrap();
+    let cells: Vec<String> = h.state().visible_rows().iter().map(|(_, cells)| cells[continuity].1.clone()).collect();
+    assert_eq!(cells, ["G0", "G3", "G0"]);
+    // Loading such a run's settings sets the sidebar to what it saved.
+    let first = runs[0].1.clone();
+    h.state_mut().load_settings(&first);
+    h.run_steps(2);
+    assert_eq!((h.state().settings.continuity, h.state().settings.corners), (0, true));
 }
 
 /// A project holds several airfoils: opening another adds it, every run
@@ -1557,9 +1605,15 @@ fn the_explorer_fits_its_table_and_has_one_info_box() {
         assert_eq!(info.airfoil, Some(("as5045".to_string(), Some(said.to_string()))));
         assert_eq!(info.note, None);
         let labels: Vec<&str> = info.pairs.iter().map(|(label, _)| label.as_str()).collect();
-        assert_eq!(labels[..4], ["Optimizer", "Degree", "Control points", "Continuity"]);
+        assert_eq!(labels[..5], ["Optimizer", "Degree", "Control points", "Continuity", "G0 at corners"]);
         assert_eq!(info.pairs[0].1, "VarPro LM");
         assert!(!labels.contains(&"Airfoil"));
+        // A round nose: it was looked at and is no corner, so the
+        // junction has the continuity of the settings. The sections and
+        // their control points as the sidebar writes them; the deviations
+        // of the report, not the solver's error beside them.
+        assert_eq!(info.pairs[2..5], [("Control points".to_string(), "2 × 25".to_string()), ("Continuity".to_string(), "G3".to_string()), ("G0 at corners".to_string(), "yes".to_string())]);
+        assert!(labels.contains(&"RMS deviation") && !labels.contains(&"RMS error") && !labels.contains(&"Corners"));
     }
     // An airfoil without a file has no description: its name, then the rest.
     let text: String = points.iter().map(|p| format!("{:.6} {:.6}\n", p.x, p.y)).collect();

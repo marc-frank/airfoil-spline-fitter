@@ -213,11 +213,12 @@ pub fn result_text(item: &BatchItem, config: &SplineConfig, result: &RawResult) 
 mod tests {
     use super::*;
 
-    /// A batch has one section count for every file; each file is cut at
-    /// its own corners on top of it, unless the settings leave corners
-    /// alone.
+    /// A batch has one section count for every file, which alone places
+    /// the junctions; a file whose junction sits on a corner (a sharp nose
+    /// under two sections) is joined there with G0, unless the settings
+    /// leave corners alone. A corner without a junction on it is not cut at.
     #[test]
-    fn files_are_cut_at_their_own_corners() {
+    fn files_are_joined_at_their_own_corners() {
         let dir = tempfile::tempdir().unwrap();
         let write = |name: &str, points: &[crate::Vec2]| {
             let rows: String = points.iter().map(|p| format!("{:.6} {:.6}
@@ -225,19 +226,32 @@ mod tests {
             std::fs::write(dir.path().join(name), format!("{name}
 {rows}")).unwrap();
         };
+        write("sharp.dat", &crate::geometry::tests::wedge(0.02, None));
         write("ridge.dat", &crate::geometry::tests::saratov());
         write("round.dat", &bspline_varpro::airfoil::Naca4::new("2412", true).unwrap().points(41));
-        let (config, opt) = (SplineConfig { num_control_points: 8, ..SplineConfig::default() }, OptimizationConfig::default());
-        let sizes = |name: &str, config: &SplineConfig| prepare(&dir.path().join(name), dir.path(), config, &opt, false).unwrap().airfoil.section_sizes();
-        assert_eq!((sizes("ridge.dat", &config), sizes("round.dat", &config)), ("[15, 9, 7]".to_string(), "[41, 41]".to_string()));
+        let opt = OptimizationConfig::default();
+        let config = SplineConfig { num_control_points: 8, ..SplineConfig::default() };
+        let cut = |config: &SplineConfig| {
+            ["sharp.dat", "ridge.dat", "round.dat"].map(|name| {
+                let a = prepare(&dir.path().join(name), dir.path(), config, &opt, false).unwrap().airfoil;
+                (a.section_sizes(), a.seams.iter().map(|s| s.corner).collect::<Vec<_>>())
+            })
+        };
+        let sizes = ["[51, 51]", "[15, 15]", "[41, 41]"].map(String::from);
+        assert_eq!(cut(&config), [(sizes[0].clone(), vec![true]), (sizes[1].clone(), vec![false]), (sizes[2].clone(), vec![false])]);
         let plain = SplineConfig { split_at_corners: false, ..config.clone() };
-        assert_eq!((sizes("ridge.dat", &plain), sizes("round.dat", &plain)), ("[15, 15]".to_string(), "[41, 41]".to_string()));
-        let item = prepare(&dir.path().join("ridge.dat"), dir.path(), &config, &opt, false).unwrap();
+        assert_eq!(cut(&plain), sizes.clone().map(|s| (s, vec![false])));
+        // One section has no junction to sit on the sharp nose.
+        let one = SplineConfig { num_sections: 1, ..config.clone() };
+        assert_eq!(cut(&one).map(|c| c.0), ["[101]", "[29]", "[81]"]);
+        let item = prepare(&dir.path().join("sharp.dat"), dir.path(), &config, &opt, false).unwrap();
         let Outcome::Done(result) = convert(&item, &config, &opt, false, &mut crate::optimize::Unmonitored, || false).unwrap() else {
             panic!("not fitted");
         };
-        assert_eq!(result.section_control_points.iter().map(Vec::len).collect::<Vec<_>>(), [8, 8, 6]);
-        assert!(dir.path().join("ridge.deg5.n8.spline.dat").exists());
+        assert_eq!(result.section_control_points.iter().map(Vec::len).collect::<Vec<_>>(), [8, 8]);
+        // The file names the junction as it is joined.
+        assert!(result_text(&item, &config, &result).unwrap().contains("G0"));
+        assert!(dir.path().join("sharp.deg5.n8.spline.dat").exists());
     }
 
     #[test]

@@ -243,10 +243,9 @@ impl App {
     /// finished one (then false).
     fn add_search(&mut self, airfoil: &str, job: &FitJob, outcome: &Outcome, history: &[IterationRecord], replot: bool) -> bool {
         let (Some(found), Some(file)) = (outcome.raw.search.clone(), self.projects.file.as_mut()) else { return false };
-        let existing = file
-            .searches
-            .iter()
-            .position(|s| s.airfoil == airfoil && s.spline_config == job.config && s.optimization_config == job.options);
+        // Saved, as its runs, with the continuity it was fitted with.
+        let saved = file.config_as_fitted(airfoil, &job.config, outcome.fit.section_control_points.len().saturating_sub(1));
+        let existing = file.searches.iter().position(|s| s.airfoil == airfoil && s.spline_config == saved && s.optimization_config == job.options);
         if outcome.cancelled && existing.is_some_and(|i| !file.searches[i].cancelled) {
             return false;
         }
@@ -283,7 +282,7 @@ impl App {
             since = seconds;
             // The count that makes this fit: a section at a corner may
             // take fewer.
-            let mut config = job.config.clone();
+            let mut config = saved.clone();
             config.num_control_points = fit.section_control_points.iter().map(Vec::len).max().unwrap_or(0);
             let opt = OptimizationConfig { tolerance: None, grow_control_points: false, ..job.options.clone() };
             let mut run = OptimizationRun::new(airfoil, config, opt, fit, own);
@@ -300,7 +299,7 @@ impl App {
             number,
             airfoil: airfoil.to_string(),
             timestamp: spline_fitter::project::now_iso(),
-            spline_config: job.config.clone(),
+            spline_config: saved,
             optimization_config: job.options.clone(),
             result_run: result_run.clone(),
             control_points: found.count,
@@ -554,6 +553,14 @@ impl App {
         self.comparison.marked = best.map(|(c, f)| vec![[x_of(c), f.rms_deviation()]]).unwrap_or_default();
     }
 
+    /// `config` as a run that fits the airfoil on screen with it saves it:
+    /// with the continuity as fitted (G0 at a junction on a corner).
+    fn as_saved(&self, config: &SplineConfig) -> SplineConfig {
+        let Some(a) = &self.airfoil else { return config.clone() };
+        let seams = if a.split == config.split() { Some(a.seams.clone()) } else { a.resplit(config.split()).ok().map(|a| a.seams) };
+        seams.map_or_else(|| config.clone(), |seams| config.as_fitted(&seams))
+    }
+
     /// `(axis value, comparison error)` of the runs of the airfoil on screen
     /// that match the configuration in everything but the swept settings,
     /// sorted; of runs at the same swept values the latest counts.
@@ -576,8 +583,20 @@ impl App {
         } else {
             self.projects.runs().to_vec()
         };
+        // What a run of the configuration saves, at a section count and a
+        // degree (the cut is of both): its continuity is the fitted one.
+        let mut saved: std::collections::BTreeMap<(usize, usize), SplineConfig> = Default::default();
         for run in candidates.iter().filter(|r| self.projects.of_current(&r.airfoil)) {
             let (c, o) = (&run.spline_config, &run.optimization_config);
+            let base = saved.entry((c.num_sections, c.degree)).or_insert_with(|| {
+                let mut at = SplineConfig { num_sections: c.num_sections, degree: c.degree, ..base.clone() };
+                // A list per junction is of one section count.
+                if at.num_sections != base.num_sections {
+                    at.junction_continuity.clear();
+                }
+                self.as_saved(&at)
+            });
+            let base: &SplineConfig = base;
             // Along the sections axis the junction count changes: compare the
             // continuity setting instead of the junctions themselves.
             let same_junctions = c.split_at_corners == base.split_at_corners

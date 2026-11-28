@@ -87,18 +87,19 @@ def test_corners_are_read_from_any_points(naca2412):
     assert [i for i, _, _ in bv.corners(turned)] == [200, 350]
 
 
-def test_fit_airfoil_joins_corners_with_g0():
-    points = wedge(kink=0.75)
+def test_fit_airfoil_joins_a_junction_on_a_corner_with_g0():
+    points = wedge()
     fit = bv.fit_airfoil(points, 1e-4)
-    assert fit.max_deviation <= 1e-4 and len(fit.control_points) == 3
-    # The curve turns at the nose and at the kink as the points do.
+    assert fit.max_deviation <= 1e-4 and len(fit.control_points) == 2
+    # The curve turns at the nose as the points do: the junction of two
+    # sections sits on that corner.
     turns = [math.degrees(abs(j["tangent_angle"])) for j in fit.measure()["junctions"]]
-    assert turns[0] > 150 and 20 < turns[1] < 30
-    # Cut the same way by hand, and by the section count alone.
-    assert [len(s) for s in bv.split_sections(points, 2, corners=True)] == [201, 151, 51]
-    assert [len(s) for s in bv.split_sections(points, 2)] == [201, 201]
-    # Left alone, the kink is no junction.
-    assert len(bv.split_sections(points, 2, corners=False)) == 2
+    assert turns[0] > 150
+    # The count alone places the junctions: a kink behind the nose is a
+    # corner of the points (corners, split_at_corners) without a junction.
+    kinked = wedge(kink=0.75)
+    assert [len(s) for s in bv.split_sections(kinked, 2)] == [201, 201]
+    assert [len(s) for s in bv.split_sections(kinked, 1)] == [401]
 
 
 def test_few_points_get_company_on_their_smoothest_curve():

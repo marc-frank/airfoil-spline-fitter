@@ -1,7 +1,5 @@
 //! Airfoil data and its split into sections.
 
-use std::collections::BTreeMap;
-
 use bspline_varpro::centripetal_parameters;
 use bspline_varpro::corners::{clear_corners, split_at};
 pub use bspline_varpro::corners::{corners, Corner};
@@ -48,7 +46,7 @@ fn junctions(u: &[f64], count: usize) -> Vec<usize> {
 /// The layout of a section count, whatever the data: two sections split at
 /// the leading edge; an odd count splits evenly by arc length; an even
 /// count splits each side of the leading edge evenly. [`cut_into_sections`]
-/// adds the corners of the data.
+/// says which of the junctions sit on a corner of the data.
 pub fn split_into_sections(coords: &[Vec2], count: usize) -> Result<(Vec<Vec<Vec2>>, Vec<usize>)> {
     if count < 1 {
         bail!("num_sections must be >= 1, got {count}");
@@ -81,36 +79,25 @@ pub fn split_into_sections(coords: &[Vec2], count: usize) -> Result<(Vec<Vec<Vec
     Ok((split_at(coords, &indices), indices))
 }
 
-/// A junction of the layout this many points or fewer from a corner lies
-/// on a side the corner is read from (two points each way): it gives way to
-/// the corner.
-pub const CORNER_SIDE: usize = 2;
-
 /// How an outline is cut into sections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Split {
     /// Sections of the layout ([`split_into_sections`]).
     pub sections: usize,
-    /// Cut at the clear corners of the data too.
+    /// A junction that sits on a corner of the data is a corner: joined
+    /// with G0.
     pub corners: bool,
-    /// Points a section between a layout junction and a corner must have
-    /// (what the fit of one needs: one more than its fewest control
-    /// points); 0 for any.
+    /// Of an airfoil of a project written while corners cut the outline
+    /// themselves: the points a section beside a corner had to have. 0 for
+    /// a cut of now, which this does not change.
     pub least: usize,
 }
 
 impl Split {
-    /// The layout of a section count and the corners of the data, with the
-    /// points a section beside a corner must have.
+    /// The layout of a section count, its junctions on corners of the data
+    /// as corners. (`least`: of projects written before, else 0.)
     pub fn at_corners(sections: usize, least: usize) -> Self {
         Split { sections, corners: true, least }
-    }
-
-    /// Whether a layout junction this many points from a corner gives way
-    /// to it: on a side the corner is read from, or too near to leave a
-    /// section that can be fitted.
-    pub fn gives_way(&self, distance: usize) -> bool {
-        distance <= CORNER_SIDE || distance + 1 < self.least
     }
 }
 
@@ -121,49 +108,34 @@ impl From<usize> for Split {
     }
 }
 
-/// What a junction between two sections is: one of the layout, a corner of
-/// the data, or both.
+/// What a junction between two sections is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seam {
-    /// A corner of the data: the sections meet there with G0, whatever the
-    /// continuity of the layout's junctions.
+    /// It sits on a corner of the data: the sections meet there with G0
+    /// (C0), whatever the continuity set for the junction.
     pub corner: bool,
-    /// The junction of the layout it is (counted from 0), if it is one: its
-    /// continuity is that junction's, unless it is a corner.
+    /// The junction of the layout it is (counted from 0): its continuity
+    /// is that junction's, unless it is a corner. None only in an airfoil
+    /// of a project written while corners cut the outline themselves: a
+    /// corner beside the layout's junctions.
     pub layout: Option<usize>,
 }
 
 /// Cuts Selig-ordered coordinates into sections sharing their end points;
 /// returns the sections, the junction indices and what each junction is.
 ///
-/// The junctions are those of the layout ([`split_into_sections`]) and,
-/// with `split.corners`, every clear corner of the data ([`corners`]). A
-/// layout junction gives way to the nearest corner (the first of two as
-/// near) when it is within [`CORNER_SIDE`] points of it, or so near that
-/// the section between them would have fewer than `split.least` points: a
-/// corner at the nose is one junction, not a corner and a leading-edge
-/// junction a few points apart with a sliver between them. So only
-/// sections between two corners (or a corner and an end) can be too short
-/// to fit by their own points, and there is one section more for every
-/// corner away from the layout's junctions.
+/// The junctions are those of the layout ([`split_into_sections`]): the
+/// section count alone places them. With `split.corners`, a junction that
+/// sits on a point that is a clear corner of the data ([`corners`]) is a
+/// corner, to be joined with G0: for two sections, the nose when it is
+/// sharp. A corner without a junction on it (a ridge, a flap's hinge, a
+/// sharp nose under one section or an odd count) is not cut at, and is
+/// fitted like the rest of its side.
 pub fn cut_into_sections(coords: &[Vec2], split: Split) -> Result<(Vec<Vec<Vec2>>, Vec<usize>, Vec<Seam>)> {
-    let (_, layout) = split_into_sections(coords, split.sections)?;
+    let (sections, indices) = split_into_sections(coords, split.sections)?;
     let found = if split.corners { clear_corners(coords) } else { vec![] };
-    let mut seams: BTreeMap<usize, Seam> = found.iter().map(|&c| (c, Seam { corner: true, layout: None })).collect();
-    for (k, &j) in layout.iter().enumerate() {
-        match found.iter().copied().filter(|c| split.gives_way(c.abs_diff(j))).min_by_key(|c| c.abs_diff(j)) {
-            // The corner stands for the first layout junction it replaces.
-            Some(corner) => {
-                let seam = seams.get_mut(&corner).expect("every corner is a seam");
-                seam.layout.get_or_insert(k);
-            }
-            None => {
-                seams.insert(j, Seam { corner: false, layout: Some(k) });
-            }
-        }
-    }
-    let indices: Vec<usize> = seams.keys().copied().collect();
-    Ok((split_at(coords, &indices), indices, seams.into_values().collect()))
+    let seams = indices.iter().enumerate().map(|(k, j)| Seam { corner: found.contains(j), layout: Some(k) }).collect();
+    Ok((sections, indices, seams))
 }
 
 /// Airfoil coordinates with their split into sections.
@@ -172,7 +144,7 @@ pub struct AirfoilData {
     pub coordinates: Vec<Vec2>,
     pub sections: Vec<Vec<Vec2>>,
     pub junction_indices: Vec<usize>,
-    /// What each junction is: of the layout, a corner, or both.
+    /// What each junction is: whether it sits on a corner.
     pub seams: Vec<Seam>,
     /// How the sections were cut.
     pub split: Split,
@@ -192,8 +164,9 @@ impl AirfoilData {
         Ok(AirfoilData { coordinates, sections, junction_indices, seams, split, filename: filename.into(), name: name.into(), precision })
     }
 
-    /// Sections of the airfoil: those of the layout, and one more for every
-    /// corner away from the layout's junctions.
+    /// Sections of the airfoil: those of the layout (in an airfoil of a
+    /// project written while corners cut the outline themselves, one more
+    /// for every corner beside the layout's junctions).
     pub fn num_sections(&self) -> usize {
         self.sections.len()
     }
@@ -261,6 +234,42 @@ pub(crate) mod tests {
     }
     use bspline_varpro::airfoil::Naca4;
 
+    /// An airfoil cut at every clear corner of its points, wherever it is:
+    /// as projects written while corners cut the outline themselves keep
+    /// theirs. A layout junction gave way to the nearest corner (the first
+    /// of two as near) within two points of it, or so near that the section
+    /// between them would have had fewer than `split.least` points; every
+    /// other corner was one section more.
+    pub fn cut_at_every_corner(points: Vec<Vec2>, split: Split, filename: &str, name: &str) -> AirfoilData {
+        let found = clear_corners(&points);
+        let (_, layout) = split_into_sections(&points, split.sections).unwrap();
+        let gives_way = |distance: usize| distance <= 2 || distance + 1 < split.least;
+        let mut seams: std::collections::BTreeMap<usize, Seam> = found.iter().map(|&c| (c, Seam { corner: true, layout: None })).collect();
+        for (k, &j) in layout.iter().enumerate() {
+            match found.iter().copied().filter(|c| gives_way(c.abs_diff(j))).min_by_key(|c| c.abs_diff(j)) {
+                Some(corner) => {
+                    seams.get_mut(&corner).unwrap().layout.get_or_insert(k);
+                }
+                None => {
+                    seams.insert(j, Seam { corner: false, layout: Some(k) });
+                }
+            }
+        }
+        let junction_indices: Vec<usize> = seams.keys().copied().collect();
+        let sections = split_at(&points, &junction_indices);
+        let seams = seams.into_values().collect();
+        AirfoilData { coordinates: points, sections, junction_indices, seams, split, filename: filename.into(), name: name.into(), precision: 5 }
+    }
+
+    /// A diamond: four straight sides, a corner at the nose and one in the
+    /// middle of each side of it (x 0.5). (Its heights have decimals enough
+    /// to show the corners: rounding explains none of the turn.)
+    pub fn diamond() -> Vec<Vec2> {
+        let xs: Vec<f64> = (0..=200).map(|i| 1.0 - i as f64 * 0.005).collect();
+        let half = |x: f64| 0.2071 * x.min(1.0 - x);
+        xs.iter().map(|&x| Vec2::new(x, half(x))).chain(xs.iter().rev().skip(1).map(|&x| Vec2::new(x, -half(x)))).collect()
+    }
+
     /// A wedge outline: straight sides meeting at the nose, `step` apart in x,
     /// with a flap-like kink at x = `kink` on the lower side when given.
     pub fn wedge(step: f64, kink: Option<f64>) -> Vec<Vec2> {
@@ -306,85 +315,68 @@ pub(crate) mod tests {
         assert_eq!(split_into_sections(&pts[..3], 3).unwrap_err().0, "Need at least 4 points for 3 sections, got 3");
     }
 
-    /// With corners, every clear corner of the data is a junction; the
-    /// layout's junctions stay, except within two points of a corner.
+    /// The section count alone places the junctions. With corners, a
+    /// junction that sits on a corner of the data is a corner; a corner
+    /// without a junction on it changes nothing.
     #[test]
-    fn corners_cut_sections() {
+    fn a_junction_on_a_corner_is_a_corner() {
         let cut = |pts: &[Vec2], sections: usize| {
             let (s, j, seams) = cut_into_sections(pts, Split::at_corners(sections, 0)).unwrap();
-            assert_eq!((s.len(), seams.len()), (j.len() + 1, j.len()));
+            assert_eq!((s.len(), seams.len()), (sections, sections - 1));
             assert!(s.windows(2).all(|w| w[0].last() == w[1].first()));
-            (j, seams)
+            // The junctions of the count, each the layout's own.
+            assert_eq!(j, split_into_sections(pts, sections).unwrap().1);
+            assert!(seams.iter().enumerate().all(|(k, s)| s.layout == Some(k)));
+            (j, seams.iter().map(|s| s.corner).collect::<Vec<bool>>())
         };
-        let (corner, layout) = (|k| Seam { corner: true, layout: k }, |k| Seam { corner: false, layout: Some(k) });
-        // A sharp nose: the leading-edge junction is the corner, also as
-        // the only junction of one section.
+        // A sharp nose: the leading-edge junction of two sections sits on
+        // it. One section has no junction, three have none there.
         let sharp = wedge(0.005, None);
         let le = sharp.iter().position(|p| p.x == 0.0).unwrap();
-        assert_eq!(cut(&sharp, 2), (vec![le], vec![corner(Some(0))]));
-        assert_eq!(cut(&sharp, 1), (vec![le], vec![corner(None)]));
-        // A round nose and a ridge behind it (Saratov): the leading-edge
-        // junction stays and the ridge is one more. With four sections the
-        // layout's junction on the lower side, a point from the ridge,
-        // gives way to it.
+        assert_eq!((find_leading_edge_index(&sharp).unwrap(), clear_corners(&sharp)), (le, vec![le]));
+        assert_eq!(cut(&sharp, 2), (vec![le], vec![true]));
+        assert_eq!(cut(&sharp, 1), (vec![], vec![]));
+        assert_eq!(cut(&sharp, 3).1, [false, false]);
+        assert_eq!(cut(&sharp, 4).1, [false, true, false]);
+        // Any corner a junction sits on, not the nose alone: a diamond's
+        // four sections meet at its three corners.
+        let diamond = diamond();
+        assert_eq!(clear_corners(&diamond), [100, 200, 300]);
+        assert_eq!(cut(&diamond, 4), (vec![100, 200, 300], vec![true, true, true]));
+        assert_eq!(cut(&diamond, 2), (vec![200], vec![true]));
+        assert_eq!(cut(&diamond, 3).1, [false, false]);
+        // A corner without a junction on it: a flap's kink and a step
+        // behind a sharp nose, a ridge behind a round one (Saratov; with
+        // four sections a junction is a point from the ridge, not on it), a
+        // nose cut off straight (a corner a point each side of the nose).
+        for kink in [0.75, 0.02] {
+            let kinked = wedge(0.005, Some(kink));
+            assert_eq!(clear_corners(&kinked).len(), 2, "{kink}");
+            assert_eq!(cut(&kinked, 2), (vec![le], vec![true]), "{kink}");
+        }
         let saratov = saratov();
         let (nose, ridge) = (14, 22);
         assert_eq!(clear_corners(&saratov), [ridge]);
-        assert_eq!(cut(&saratov, 2), (vec![nose, ridge], vec![layout(0), corner(None)]));
-        assert_eq!(cut(&saratov, 1), (vec![ridge], vec![corner(None)]));
-        let four = split_into_sections(&saratov, 4).unwrap().1;
-        assert_eq!((four[1], four[2].abs_diff(ridge)), (nose, 1), "{four:?}");
-        assert_eq!(cut(&saratov, 4), (vec![four[0], nose, ridge], vec![layout(0), layout(1), corner(Some(2))]));
-        // A nose cut off straight: the leading-edge junction, between the
-        // two corners of the cut, gives way to the first; the face is a
-        // section of three points.
+        assert_eq!(cut(&saratov, 2), (vec![nose], vec![false]));
+        let four = cut(&saratov, 4);
+        assert_eq!((four.0[1], four.0[2].abs_diff(ridge), four.1), (nose, 1, vec![false, false, false]));
         let blunt = cut_nose();
         let le = find_leading_edge_index(&blunt).unwrap();
         assert_eq!((blunt[le].x, clear_corners(&blunt)), (-0.0002, vec![le - 1, le + 1]));
-        assert_eq!(cut(&blunt, 2), (vec![le - 1, le + 1], vec![corner(Some(0)), corner(None)]));
-        // A corner four points behind a round nose (GOE 777 refitted): a
-        // junction of its own only if five points are enough for a section.
-        // A degree 5 section needs seven, so there the leading-edge
-        // junction gives way and the corner is the one junction.
-        let xs: Vec<f64> = (0..=60).map(|i| 0.5 * (1.0 + (std::f64::consts::PI * i as f64 / 60.0).cos())).collect();
-        let upper = xs.iter().map(|&x| Vec2::new(x, 0.004 * (1.0 - x) + 0.1 * x.sqrt() * (1.0 - x)));
-        let face = [0.002, 0.0, -0.002].map(|y| Vec2::new(0.0, y));
-        let lower = xs.iter().rev().map(|&x| Vec2::new(x, -0.0039 * (1.0 - x) - 0.1 * x * (1.0 - x)));
-        let near: Vec<Vec2> = upper.chain(face).chain(lower).collect();
-        let le = find_leading_edge_index(&near).unwrap();
-        assert_eq!(clear_corners(&near), [le + 4]);
-        let at = |pts: &[Vec2], least| cut_into_sections(pts, Split::at_corners(2, least)).unwrap();
-        assert_eq!((at(&near, 5).1, at(&near, 5).2), (vec![le, le + 4], vec![layout(0), corner(None)]));
-        assert_eq!((at(&near, 7).1, at(&near, 7).2), (vec![le + 4], vec![corner(Some(0))]));
-        // Saratov's ridge leaves nine points to its nose: both stay while
-        // nine are enough for a section.
-        assert_eq!((at(&saratov, 9).1, at(&saratov, 10).1), (vec![nose, ridge], vec![ridge]));
-        // A corner four points behind a sharp nose is a junction of its own.
-        let stepped = wedge(0.005, Some(0.02));
-        let le = stepped.iter().position(|p| p.x == 0.0).unwrap();
-        assert_eq!(cut(&stepped, 2), (vec![le, le + 4], vec![corner(Some(0)), corner(None)]));
-        // Any count: every corner is a junction, and every layout junction
-        // is one or has a corner within two points.
-        for pts in [&sharp, &saratov, &blunt, &stepped, &wedge(0.005, Some(0.75))] {
+        assert_eq!(cut(&blunt, 2), (vec![le], vec![false]));
+        // Any count: a junction is a corner exactly when it sits on one.
+        for pts in [&sharp, &diamond, &saratov, &blunt, &wedge(0.005, Some(0.02)), &wedge(0.005, Some(0.75))] {
             let found = clear_corners(pts);
-            for sections in 1..=6 {
-                let plain = split_into_sections(pts, sections).unwrap().1;
-                let (j, seams) = cut(pts, sections);
-                assert!(found.iter().all(|c| j.contains(c)), "{sections}: {j:?} {found:?}");
-                assert!(plain.iter().all(|p| j.contains(p) || found.iter().any(|c| c.abs_diff(*p) <= CORNER_SIDE)), "{sections}: {j:?} {plain:?}");
-                assert!(j.iter().zip(&seams).all(|(i, s)| s.corner == found.contains(i) && (s.corner || s.layout.is_some())), "{seams:?}");
-                let kept: Vec<usize> = seams.iter().filter_map(|s| s.layout).collect();
-                assert!(kept.windows(2).all(|w| w[0] < w[1]) && kept.iter().all(|&k| k + 1 < sections), "{sections}: {kept:?}");
+            for sections in 1..=8 {
+                let (j, corner) = cut(pts, sections);
+                assert!(j.iter().zip(&corner).all(|(i, c)| *c == found.contains(i)), "{sections}: {j:?} {found:?}");
             }
         }
-        // Without corners in the data, or without asking for them: the layout.
-        let naca = Naca4::new("2412", true).unwrap().points(81);
+        // Without asking for corners: none is one.
         for sections in 1..=5 {
-            let plain = split_into_sections(&naca, sections).unwrap();
-            let seams: Vec<Seam> = (0..sections - 1).map(layout).collect();
-            assert_eq!(cut_into_sections(&naca, Split::at_corners(sections, 7)).unwrap(), (plain.0.clone(), plain.1.clone(), seams.clone()));
-            let off = cut_into_sections(&saratov, sections.into()).unwrap();
-            assert_eq!((off.1, off.2), (split_into_sections(&saratov, sections).unwrap().1, seams));
+            let plain = split_into_sections(&sharp, sections).unwrap();
+            let seams: Vec<Seam> = (0..sections - 1).map(|k| Seam { corner: false, layout: Some(k) }).collect();
+            assert_eq!(cut_into_sections(&sharp, sections.into()).unwrap(), (plain.0, plain.1, seams));
         }
     }
 
@@ -392,11 +384,12 @@ pub(crate) mod tests {
     /// corner.
     #[test]
     fn airfoils_keep_their_cut() {
-        let a = AirfoilData::new(saratov(), Split::at_corners(2, 7), "saratov", "Saratov", 5).unwrap();
-        assert_eq!((a.num_sections(), a.split, &a.junction_indices), (3, Split::at_corners(2, 7), &vec![14, 22]));
-        assert_eq!(a.at_corner(), [false, true, true]);
-        assert_eq!(a.section_sizes(), "[15, 9, 7]");
-        let plain = a.resplit(2).unwrap();
-        assert_eq!((plain.num_sections(), plain.split, plain.at_corner()), (2, Split::from(2), vec![false, false]));
+        let a = AirfoilData::new(wedge(0.005, None), Split::at_corners(4, 0), "wedge", "Wedge", 5).unwrap();
+        assert_eq!((a.num_sections(), a.split), (4, Split::at_corners(4, 0)));
+        assert_eq!(a.at_corner(), [false, true, true, false]);
+        assert_eq!(a.sections.iter().map(Vec::len).sum::<usize>(), 401 + 3);
+        let plain = a.resplit(4).unwrap();
+        assert_eq!((plain.num_sections(), plain.split, plain.at_corner()), (4, Split::from(4), vec![false; 4]));
+        assert_eq!(a.resplit(Split::at_corners(1, 0)).unwrap().num_sections(), 1);
     }
 }

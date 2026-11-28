@@ -180,6 +180,79 @@ impl ProjectFile {
         self.airfoils.iter().find(|a| a.id == id).map(|a| &a.data)
     }
 
+    /// The junctions of an airfoil of the project cut for `config`, when
+    /// that gives `junctions` of them: as the airfoil is kept, when it is
+    /// cut for that section count and with or without corners as `config`
+    /// says (in a project written while corners cut the outline themselves,
+    /// also at corners beside the layout's junctions), else cut anew.
+    fn seams_of(&self, airfoil: &str, config: &SplineConfig, junctions: usize) -> Option<Vec<Seam>> {
+        let kept = self.airfoil(airfoil)?;
+        let as_kept = kept.split.sections == config.num_sections && kept.split.corners == config.split_at_corners && kept.seams.len() == junctions;
+        if as_kept {
+            return Some(kept.seams.clone());
+        }
+        let seams = kept.resplit(config.split()).ok()?.seams;
+        (seams.len() == junctions).then_some(seams)
+    }
+
+    /// The settings as a run that fitted an airfoil of the project with
+    /// them, into a curve of `junctions` junctions, saves them: with the
+    /// continuity as fitted ([`SplineConfig::as_fitted`]). As they are
+    /// where the project does not tell how the airfoil was cut.
+    pub fn config_as_fitted(&self, airfoil: &str, config: &SplineConfig, junctions: usize) -> SplineConfig {
+        self.seams_of(airfoil, config, junctions).map_or_else(|| config.clone(), |seams| config.as_fitted(&seams))
+    }
+
+    /// The continuity at each junction of a run's curve, from the start of
+    /// the outline on: `G0` (`C0`) at the corner the run joined, else what
+    /// its settings give that junction. Nothing for a curve of one section.
+    /// Where the project does not tell how the run's airfoil was cut, the
+    /// junctions are those of the settings alone.
+    pub fn junction_continuity(&self, run: &OptimizationRun) -> Vec<String> {
+        let config = &run.spline_config;
+        let junctions = run.result.section_control_points.len().saturating_sub(1);
+        let specs = match self.seams_of(&run.airfoil, config, junctions) {
+            Some(seams) => config.seam_specs(&seams),
+            None => config.junction_specs(),
+        };
+        if specs.len() == junctions {
+            specs
+        } else {
+            vec![]
+        }
+    }
+
+    /// Brings the runs and searches to the continuity they were fitted
+    /// with: those of projects written before runs saved it. Nothing
+    /// changes for one that has it.
+    fn save_continuity_as_fitted(&mut self) {
+        let junctions_of = |run: &OptimizationRun| run.result.section_control_points.len().saturating_sub(1);
+        let runs: Vec<Option<SplineConfig>> = self
+            .runs
+            .iter()
+            .map(|r| r.spline_config.split_at_corners.then(|| self.config_as_fitted(&r.airfoil, &r.spline_config, junctions_of(r))))
+            .collect();
+        // A search: of the fit it ended on.
+        let searches: Vec<Option<SplineConfig>> = self
+            .searches
+            .iter()
+            .map(|s| {
+                let ended_on = self.runs.iter().find(|r| r.run_id == s.result_run)?;
+                s.spline_config.split_at_corners.then(|| self.config_as_fitted(&s.airfoil, &s.spline_config, junctions_of(ended_on)))
+            })
+            .collect();
+        for (run, config) in self.runs.iter_mut().zip(runs) {
+            if let Some(config) = config {
+                run.spline_config = config;
+            }
+        }
+        for (search, config) in self.searches.iter_mut().zip(searches) {
+            if let Some(config) = config {
+                search.spline_config = config;
+            }
+        }
+    }
+
     pub fn airfoil_mut(&mut self, id: &str) -> Option<&mut AirfoilData> {
         self.airfoils.iter_mut().find(|a| a.id == id).map(|a| &mut a.data)
     }
@@ -1541,7 +1614,9 @@ impl ProjectReader {
                 return Err(e);
             }
         }
-        Ok(LoadedProject { project: ProjectFile { metadata, airfoils, runs, searches }, warnings })
+        let mut project = ProjectFile { metadata, airfoils, runs, searches };
+        project.save_continuity_as_fitted();
+        Ok(LoadedProject { project, warnings })
     }
 }
 
@@ -1735,7 +1810,7 @@ pub mod wire {
             let (c, o, a) = parse_request(&request(&config, &options, &airfoil)).unwrap();
             assert_eq!((&c, &o, &a), (&config, &options, &airfoil));
             // Cut at a corner: the worker fits the same sections and junctions.
-            let ridged = AirfoilData::new(crate::geometry::tests::saratov(), SplineConfig::default().split(), "saratov", "Saratov", 5).unwrap();
+            let ridged = crate::geometry::tests::cut_at_every_corner(crate::geometry::tests::saratov(), SplineConfig::default().split(), "saratov", "Saratov");
             let (c, _, a) = parse_request(&request(&SplineConfig::default(), &options, &ridged)).unwrap();
             assert_eq!((a.num_sections(), &a, c.split_at_corners), (3, &ridged, true));
             let (c, o, a) = parse_request(&request(&config, &options, &airfoil)).unwrap();
@@ -1974,7 +2049,9 @@ mod tests {
         use crate::geometry::{Seam, Split};
         let config = SplineConfig { num_sections: 4, ..SplineConfig::default() };
         assert!(config.split_at_corners);
-        let cut = AirfoilData::new(crate::geometry::tests::saratov(), config.split(), "saratov", "Saratov", 5).unwrap();
+        // An airfoil cut at a corner behind its nose, as projects of before
+        // keep theirs: it stays as it is kept.
+        let cut = crate::geometry::tests::cut_at_every_corner(crate::geometry::tests::saratov(), Split::at_corners(4, 7), "saratov", "Saratov");
         assert_eq!(cut.seams[2], Seam { corner: true, layout: Some(2) });
         let mut p = project();
         p.airfoils[0].data = cut.clone();
@@ -2100,6 +2177,92 @@ mod tests {
         let old = parse_project(&format_1(&p, "1.2.0", |_| {})).unwrap().project;
         assert_eq!(old.searches[0].airfoil, old.airfoils[0].id);
         assert_eq!(old.runs.iter().filter(|r| r.airfoil == old.airfoils[0].id).count(), 2);
+    }
+
+    /// The continuity of a run's junctions is that of its curve: the
+    /// settings' where the outline has no corner there, none for one section.
+    #[test]
+    fn a_run_has_the_continuity_of_its_curve() {
+        let mut p = project();
+        let run = p.runs[0].clone();
+        assert!(run.spline_config.split_at_corners);
+        assert_eq!(p.junction_continuity(&run), ["G3"]);
+        // Per junction, and parametric.
+        let mut listed = run.clone();
+        listed.spline_config.junction_continuity = vec!["C1".into()];
+        assert_eq!(p.junction_continuity(&listed), ["C1"]);
+        // One section: no junction, whatever the settings say.
+        let mut one = run.clone();
+        one.result.section_control_points.truncate(1);
+        assert!(p.junction_continuity(&one).is_empty());
+        // Sections the airfoil is not cut into (a corner the run found in
+        // an airfoil that is another now): not told.
+        let mut three = run.clone();
+        three.result.section_control_points.push(three.result.section_control_points[0].clone());
+        assert!(p.junction_continuity(&three).is_empty());
+        // Without its airfoil: what the settings give.
+        p.airfoils.clear();
+        assert_eq!(p.junction_continuity(&run), ["G3"]);
+    }
+
+    /// A run saves the continuity it was fitted with: G0 where its airfoil
+    /// has a sharp nose. Runs of projects written before, which saved their
+    /// settings, are brought to it when they are read.
+    #[test]
+    fn runs_have_the_continuity_they_were_fitted_with() {
+        use crate::geometry::tests::{cut_at_every_corner, cut_nose, saratov, wedge};
+        let settings = SplineConfig::default();
+        assert!(settings.split_at_corners && settings.continuity == ContinuityMode::G3);
+        let section = |n: usize| vec![vec![Vec2::new(1.0, 0.0), Vec2::new(0.1, 0.06)]; n];
+        // (the airfoil as the project keeps it, the sections of its run)
+        let kept = [
+            ("sharp", AirfoilData::new(wedge(0.005, None), settings.split(), "sharp", "", 5).unwrap(), 2),
+            ("round", AirfoilData::new(bspline_varpro::airfoil::Naca4::new("2412", true).unwrap().points(81), settings.split(), "round", "", 5).unwrap(), 2),
+            // Of before: a ridge behind a round nose, a nose cut off straight.
+            ("ridge", cut_at_every_corner(saratov(), settings.split(), "ridge", ""), 3),
+            ("blunt", cut_at_every_corner(cut_nose(), settings.split(), "blunt", ""), 3),
+        ];
+        let mut p = ProjectFile::default();
+        for (_, airfoil, sections) in &kept {
+            let id = p.add_airfoil(airfoil.clone());
+            let mut run = project().runs[0].clone();
+            (run.run_id, run.number, run.airfoil) = (new_id(), 0, id);
+            run.spline_config = settings.clone();
+            run.result.section_control_points = section(*sections);
+            run.result.section_knots = None;
+            run.result.degree = 1;
+            p.runs.push(run);
+        }
+        number_runs(&mut p.runs, 0);
+        let fitted = |p: &ProjectFile| -> Vec<(String, Vec<String>)> {
+            p.runs.iter().map(|r| (r.spline_config.continuity_label(), p.junction_continuity(r))).collect()
+        };
+        let specs = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // As written before: every run with its settings, G3.
+        assert_eq!(fitted(&p).iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["G3", "G3", "G3", "G3"]);
+        let read = parse_project(&project_text(&p)).unwrap().project;
+        assert_eq!(
+            fitted(&read),
+            [
+                ("G0".to_string(), specs(&["G0"])),
+                ("G3".to_string(), specs(&["G3"])),
+                // A corner beside the layout's junction has no place in the
+                // settings; the curve has it.
+                ("G3".to_string(), specs(&["G3", "G0"])),
+                ("G0".to_string(), specs(&["G0", "G0"])),
+            ]
+        );
+        assert!(read.runs.iter().all(|r| r.spline_config.split_at_corners && r.spline_config.junction_continuity.is_empty()));
+        assert_eq!(read.airfoils, p.airfoils);
+        // Read again, nothing changes; and a new fit of these settings
+        // saves the same.
+        let again = parse_project(&project_text(&read)).unwrap().project;
+        assert_eq!(again, read);
+        for (run, saved) in p.runs.iter().zip(&read.runs) {
+            let junctions = run.result.section_control_points.len() - 1;
+            assert_eq!(read.config_as_fitted(&run.airfoil, &settings, junctions), saved.spline_config);
+            assert_eq!(read.config_as_fitted(&run.airfoil, &saved.spline_config, junctions), saved.spline_config);
+        }
     }
 
     /// The project of `text` read whole, not in steps.

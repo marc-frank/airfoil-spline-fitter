@@ -183,7 +183,7 @@ pub struct Settings {
     pub degree: IntSweep,
     pub continuity: usize,
     pub geometric: bool,
-    /// Join the sections at the corners of the data with G0.
+    /// Join with G0 a junction that sits on a corner of the data.
     pub corners: bool,
     pub control_points: IntSweep,
     pub per_junction: String,

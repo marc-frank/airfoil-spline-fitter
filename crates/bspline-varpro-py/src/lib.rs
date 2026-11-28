@@ -261,17 +261,15 @@ fn naca4<'py>(py: Python<'py>, code: &str, n_per_side: usize, closed_te: bool) -
 }
 
 /// Splits Selig-ordered points into `count` sections that share their
-/// junction points: two split at the leading edge. With `corners`, also at
-/// the clear corners of the data (`corners` says where they are), as the
-/// application cuts an airfoil: one more section for every corner away
-/// from those junctions, to be joined there with G0. A junction of the
-/// count gives way to a corner too near to leave a section a fit of
-/// `degree` can determine (`degree + 2` points).
+/// junction points, as the application cuts an airfoil: two split at the
+/// leading edge, an odd count evenly by arc length, an even count each
+/// side of the leading edge evenly. The count alone places the junctions;
+/// `fit_airfoil` joins with G0 those that sit on a corner of the points
+/// (`corners` says where the corners are).
 #[pyfunction]
-#[pyo3(signature = (points, count = 2, corners = false, degree = 5))]
-fn split_sections<'py>(py: Python<'py>, points: Vec<[f64; 2]>, count: usize, corners: bool, degree: usize) -> PyResult<Vec<Bound<'py, PyAny>>> {
-    let split = if corners { app::geometry::Split::at_corners(count, degree + 2) } else { count.into() };
-    let (sections, _, _) = app::geometry::cut_into_sections(&to_points(points), split).map_err(value_error)?;
+#[pyo3(signature = (points, count = 2))]
+fn split_sections<'py>(py: Python<'py>, points: Vec<[f64; 2]>, count: usize) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    let (sections, _, _) = app::geometry::cut_into_sections(&to_points(points), count.into()).map_err(value_error)?;
     sections.iter().map(|s| point_array(py, s)).collect()
 }
 
@@ -420,12 +418,13 @@ impl ContinuityArg {
 /// until it does). Without a `tolerance`, the one the data support
 /// (`default_tolerance`, with the data's `decimals` when given).
 ///
-/// With `corners` (the default) the outline is also cut at the clear
-/// corners of the data and joined there with G0, whatever `continuity`
-/// says of the other junctions (one entry per junction of `sections`): a
-/// sharp leading edge is a G0 junction, a ridge behind a round nose one
-/// more section. A section that ends at a corner takes of the count what
-/// its points determine.
+/// With `corners` (the default) a junction that sits on a point that is
+/// a clear corner of the data is joined with G0, whatever `continuity`
+/// says of it (one entry per junction of `sections`): with two sections,
+/// a sharp nose. `sections` alone places the junctions: a corner without
+/// a junction on it (a ridge behind a round nose, a flap's hinge) is
+/// fitted like the rest of its side. A section that ends at a corner
+/// takes of the count what its points determine.
 #[pyfunction]
 #[pyo3(signature = (
     points, tolerance = None, degree = 5, sections = 2, continuity = ContinuityArg::All("G3".into()),
