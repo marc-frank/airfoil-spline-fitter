@@ -338,8 +338,11 @@ Python results), and differs on purpose where the behaviour was a defect:
   New project starts an empty one, and Edit > Remove airfoil from project
   removes the one on screen with its runs (Restore deleted runs brings them
   back). Every run and search names its airfoil: the run table has an
-  Airfoil column, selecting a run shows its airfoil, and the Data section
-  lists the airfoils once there are several. A fit replaces the run of the
+  Airfoil column, and selecting a run shows its airfoil (the Data section
+  names the airfoil on screen; there is no list of them beside the
+  table). Opening a project selects the first run of the table, so the
+  table, the plots and the info box are of one run, with the sidebar set
+  to the last run's settings. A fit replaces the run of the
   same settings of its own airfoil only, and a sweep compares the runs of
   the airfoil on screen. The table and the runs plot show the runs of every
   airfoil; the Airfoil column's filter narrows them to one.

@@ -1069,11 +1069,21 @@ impl App {
         }
     }
 
-    /// Selects a run by a click with the modifiers held.
-    /// Selects one run, as a plain click on it does.
-    #[cfg(test)]
+    /// Selects one run (or a search's row), as a plain click on it does:
+    /// it shows in the plots, on its airfoil, and in the info box.
     pub fn select_run(&mut self, id: &str) {
         self.click_run(id, &[id.to_string()], egui::Modifiers::NONE);
+    }
+
+    /// The first row of the run table and the run it shows (a search's
+    /// row: the fit it ended on); none for a table without rows.
+    pub(crate) fn first_row(&mut self) -> Option<(String, OptimizationRun)> {
+        let row = self.table().order.first()?.clone();
+        let run = match row_search(&row).and_then(|s| self.projects.search(s)) {
+            Some(search) => self.projects.search_result(search).cloned(),
+            None => self.projects.run(&row).cloned(),
+        }?;
+        Some((row, run))
     }
 
     fn click_run(&mut self, id: &str, order: &[String], modifiers: egui::Modifiers) {

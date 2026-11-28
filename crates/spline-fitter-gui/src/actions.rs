@@ -245,7 +245,7 @@ impl App {
     }
 
     /// Puts another airfoil of the project on screen, with its latest fit
-    /// (the sidebar's list of airfoils).
+    /// (the one that takes the place of a removed airfoil, a restored one).
     pub fn switch_airfoil(&mut self, id: &str) {
         if self.fitting() {
             return self.set_status("Cancel the running fit to show another airfoil");
@@ -673,29 +673,32 @@ impl App {
         let project = loaded.project;
         let (airfoil_count, run_count) = (project.airfoils.len(), project.runs.len());
         let last = project.runs.last().cloned();
-        // The airfoil of the last run shows, else the first.
-        let shown = last.as_ref().map(|r| r.airfoil.clone()).or_else(|| project.airfoils.first().map(|a| a.id.clone()));
+        let first_airfoil = project.airfoils.first().map(|a| a.id.clone());
         self.clear_airfoil();
         self.projects = crate::explorer::Projects::default();
         self.projects.last_number = project.runs.iter().map(|r| r.number).max().unwrap_or(0);
         self.projects.file = Some(project);
         self.projects.path = Some(path.to_path_buf());
         self.projects.touch();
+        // The table's first run is selected, as by a click on it: it shows
+        // in the plots, on its airfoil, and in the info box. A project
+        // without runs shows its first airfoil.
+        let first = self.first_row();
+        let shown = first.as_ref().map(|(_, run)| run.airfoil.clone()).or(first_airfoil);
         if shown.is_some_and(|id| self.show_airfoil(&id)) {
             let sections = self.airfoil.as_ref().map_or(1, |a| a.split.sections);
             self.quiet = true;
             self.settings.sections.value.set(sections);
             self.accept_settings_quietly();
         }
-        if let Some(last) = last {
-            self.apply_run_settings(&last);
-            self.show_run(&last);
+        // The sidebar has the settings of the last run: the work as it was left.
+        if let Some(last) = &last {
+            self.apply_run_settings(last);
+        }
+        if run_count > 0 {
             let airfoils = if airfoil_count == 1 { String::new() } else { format!("{airfoil_count} airfoils and ") };
-            self.set_status(format!(
-                "Loaded project with {airfoils}{run_count} run{}, showing {}",
-                plural(run_count),
-                last.optimization_config.optimizer.display_name()
-            ));
+            let showing = first.as_ref().map_or(String::new(), |(_, run)| format!(", showing {}", run.optimization_config.optimizer.display_name()));
+            self.set_status(format!("Loaded project with {airfoils}{run_count} run{}{showing}", plural(run_count)));
         } else {
             self.set_status(format!("Loaded project: {}", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
         }
@@ -704,6 +707,9 @@ impl App {
         }
         self.explorer.forget_points();
         self.refresh_comparison();
+        if let Some((row, _)) = &first {
+            self.select_run(row);
+        }
         if recent {
             self.store.add_recent(path);
         }

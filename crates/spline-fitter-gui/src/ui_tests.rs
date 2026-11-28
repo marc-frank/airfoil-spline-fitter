@@ -1372,8 +1372,10 @@ fn a_project_holds_several_airfoils() {
         assert_eq!(cells, vec!["naca2412", "naca0012", "naca0012"]);
     }
     shot(&mut h, "s_two_airfoils");
-    // The sidebar lists the airfoils once there are several.
-    assert!(h.query_all_by_label("naca0012").next().is_some());
+    // The Data section names the airfoil on screen; another is picked in
+    // the table, by one of its runs.
+    assert_eq!(h.state().airfoil.as_ref().unwrap().display_name(), "naca0012");
+    assert_eq!(h.query_all_by_label("naca0012").count(), 4, "its two runs in the table, the Data section and the info box");
     // Selecting a run of the other airfoil shows that airfoil and the fit.
     let first = h.state().projects.runs()[0].run_id.clone();
     h.state_mut().select_run(&first);
@@ -1413,17 +1415,29 @@ fn a_project_holds_several_airfoils() {
         let app = again.state();
         assert_eq!(app.status, "Loaded project with 2 airfoils and 4 runs, showing VarPro LM");
         assert_eq!(app.projects.label(), "two.asfproj\n2 airfoils, 4 optimization runs");
-        // The airfoil of the last run shows, with that run.
-        assert_eq!(app.airfoil.as_ref().unwrap().name, "NACA 2412");
         assert_eq!(app.projects.file.as_ref().unwrap().airfoil_runs(&ids[1]).count(), 2);
+        // The table's first run is selected, as by a click on it: it shows
+        // in the plots, on its airfoil, and in the info box.
+        let runs = app.projects.runs();
+        assert_eq!(app.projects.selected.iter().collect::<Vec<_>>(), [&runs[0].run_id]);
+        assert_eq!(app.projects.shown_run.as_deref(), Some(runs[0].run_id.as_str()));
+        assert_eq!(app.airfoil.as_ref().unwrap().name, "NACA 2412");
+        assert_eq!(app.fit.as_ref().unwrap().section_counts(), runs[0].result.section_counts());
+        let info = app.info();
+        assert_eq!((info.airfoil.unwrap().0.as_str(), info.note, info.pairs[0].1.as_str()), ("naca2412", None, "VarPro LM"));
+        // The sidebar has the settings of the last run, as the work was left.
+        assert_eq!(app.settings.control_points.value.value as usize, runs[3].spline_config.num_control_points);
+        assert_ne!(runs[0].spline_config.num_control_points, runs[3].spline_config.num_control_points);
     }
+    // No list of the airfoils in the Data section: its name, as a label.
+    assert_eq!(again.query_all_by_label("naca2412").count(), 4, "two runs in the table, the Data section and the info box");
 
     // Removing an airfoil takes its runs along; restoring brings both back.
     h.state_mut().switch_airfoil(&ids[1]);
     h.run_steps(3);
     // (The info box stays with the selected run, one of the other airfoil.)
     assert_eq!(h.state().info().airfoil.unwrap().0, "naca2412");
-    assert_eq!(h.query_all_by_label("naca0012").count(), 2, "its two runs in the table");
+    assert_eq!(h.query_all_by_label("naca0012").count(), 3, "its two runs in the table, and the Data section");
     h.state_mut().confirm_remove_airfoil();
     h.run_steps(3);
     assert!(matches!(h.state().dialog, Some(crate::dialogs::Dialog::Confirm(_))), "it has runs: asked first");
@@ -1440,7 +1454,7 @@ fn a_project_holds_several_airfoils() {
     assert!(h.query_all_by_label("naca0012").next().is_none());
     h.state_mut().restore_deleted_runs();
     h.run_steps(3);
-    assert_eq!(h.query_all_by_label("naca0012").count(), 3);
+    assert_eq!(h.query_all_by_label("naca0012").count(), 4, "its two runs in the table, the Data section and the info box");
     {
         let app = h.state();
         assert_eq!(app.status, "Restored naca0012 and its 2 runs");
