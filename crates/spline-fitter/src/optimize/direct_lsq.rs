@@ -63,6 +63,7 @@ pub fn fit(config: &SplineConfig, options: &OptimizationConfig, chain: &Chain, m
     });
     Ok(RawResult {
         section_control_points,
+        degree: p,
         section_knots: None,
         error,
         rms_error: error,

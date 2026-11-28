@@ -422,10 +422,17 @@ impl ContinuityArg {
 /// a junction on it (a ridge behind a round nose, a flap's hinge) is
 /// fitted like the rest of its side. A section that ends at a corner
 /// takes of the count what its points determine.
+///
+/// With `bezier`, every section is one Bezier curve: the search starts at
+/// `degree` (with `degree + 1` control points, whatever
+/// `start_control_points` says) and raises and lowers the degree with the
+/// count, to the lowest degree within the tolerance. The result's `degree`
+/// is the one it ended on.
 #[pyfunction]
 #[pyo3(signature = (
     points, tolerance = None, degree = 5, sections = 2, continuity = ContinuityArg::All("G3".into()),
     smoothing = 1e-3, knots = "uniform", start_control_points = 25, decimals = None, corners = true,
+    bezier = false,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn fit_airfoil(
@@ -440,12 +447,14 @@ fn fit_airfoil(
     start_control_points: usize,
     decimals: Option<i32>,
     corners: bool,
+    bezier: bool,
 ) -> PyResult<Fit> {
     let points = to_points(points);
     let tolerance = tolerance.unwrap_or_else(|| airfoil::default_tolerance(&points, decimals));
     let config = app::models::SplineConfig {
         degree,
-        num_control_points: start_control_points,
+        num_control_points: if bezier { degree + 1 } else { start_control_points },
+        bezier,
         num_sections: sections,
         junction_continuity: continuity.per_junction(sections),
         split_at_corners: corners,
@@ -464,6 +473,8 @@ fn fit_airfoil(
     let raw = py
         .detach(|| app::optimize::run_optimization(&config, &options, &data, &mut app::optimize::Unmonitored))
         .map_err(value_error)?;
+    // The degree of the curves: of a Bezier search, the one it ended on.
+    let degree = raw.degree;
     let knots = match raw.section_knots {
         Some(knots) => knots,
         None => raw

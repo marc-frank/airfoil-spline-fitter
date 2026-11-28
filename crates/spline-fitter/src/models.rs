@@ -126,6 +126,11 @@ pub struct SplineConfig {
     pub geometric_continuity: bool,
     /// Per-junction continuity (`G2`, `C1`, ...), overriding the above.
     pub junction_continuity: Vec<String>,
+    /// Every section is one Bezier curve: a single span, its control points
+    /// one more than its degree. The two are set together, and a tolerance
+    /// search raises and lowers the degree with the count, so each of its
+    /// fits is Bezier too.
+    pub bezier: bool,
     /// Join with G0 (C0) a junction that sits on a corner of the data,
     /// whatever continuity is set for it: for two sections, a sharp nose.
     /// The section count alone places the junctions. In a run it says the
@@ -143,6 +148,7 @@ impl Default for SplineConfig {
             continuity: ContinuityMode::G3,
             geometric_continuity: true,
             junction_continuity: vec![],
+            bezier: false,
             split_at_corners: true,
         }
     }
@@ -154,6 +160,9 @@ impl SplineConfig {
         let s = self.num_sections;
         if s < 1 {
             bail!("num_sections must be >= 1, got {s}");
+        }
+        if self.bezier && self.num_control_points != self.degree + 1 {
+            bail!("A Bezier curve of degree {} has {} control points, got {}", self.degree, self.degree + 1, self.num_control_points);
         }
         self.junction_continuity = self.junction_continuity.iter().map(|j| j.trim().to_uppercase()).collect();
         let minimum = self.continuity.minimum_degree();

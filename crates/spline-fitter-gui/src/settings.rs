@@ -180,6 +180,9 @@ pub struct Settings {
     pub parameterization: Parameterization,
     pub sections: IntSweep,
     pub degree: IntSweep,
+    /// Every section is one Bezier curve: the control points are one more
+    /// than the degree, and either sets the other.
+    pub bezier: bool,
     pub continuity: usize,
     pub geometric: bool,
     /// Join with G0 a junction that sits on a corner of the data.
@@ -206,6 +209,7 @@ impl Default for Settings {
             parameterization: o.parameterization,
             sections: IntSweep::new(c.num_sections, 1, UNLIMITED),
             degree: IntSweep::new(c.degree, 1, UNLIMITED),
+            bezier: c.bezier,
             continuity: c.continuity.order(),
             geometric: c.geometric_continuity,
             corners: c.split_at_corners,
@@ -232,6 +236,7 @@ pub struct Values {
     parameterization: Parameterization,
     sections: usize,
     degree: usize,
+    bezier: bool,
     continuity: usize,
     geometric: bool,
     corners: bool,
@@ -260,6 +265,7 @@ impl Values {
             "parameterization": self.parameterization.value(),
             "sections": self.sections,
             "degree": self.degree,
+            "bezier": self.bezier,
             "continuity": self.continuity,
             "geometric": self.geometric,
             "corners": self.corners,
@@ -290,6 +296,7 @@ impl Values {
             parameterization: text("parameterization").and_then(|t| Parameterization::from_value(t).ok()).unwrap_or(d.parameterization),
             sections: count("sections", d.sections),
             degree: count("degree", d.degree),
+            bezier: flag("bezier", d.bezier),
             continuity: count("continuity", d.continuity).min(3),
             geometric: flag("geometric", d.geometric),
             corners: flag("corners", d.corners),
@@ -364,9 +371,10 @@ impl Settings {
         }
     }
 
-    /// Runs after the optimizer, goal, Auto or section count
+    /// Runs after the optimizer, goal, Auto, Bezier or section count
     /// change, after undo and redo, and after applying a run: a sweep of the
-    /// count stops in tolerance mode, then the curve rule runs.
+    /// count stops in tolerance mode (with Bezier the degree's too: the
+    /// search goes through the degrees itself), then the curve rule runs.
     pub fn optimizer_changed(&mut self) {
         let tolerance_mode = self.tolerance_mode();
         if tolerance_mode && self.control_points.active {
@@ -374,7 +382,56 @@ impl Settings {
             self.keep_curve_valid(Change::Count);
         }
         self.control_points.set_allowed(!tolerance_mode);
+        self.degree.set_allowed(!(tolerance_mode && self.bezier));
         self.keep_curve_valid(Change::Other);
+    }
+
+    /// Bezier: the control points are one more than the degree, and a sweep
+    /// of the one is a sweep of the other. The count follows the degree, or
+    /// with `count_leads` the degree the count.
+    fn pair_bezier(&mut self, count_leads: bool) {
+        fn follow(leader: IntSweep, follower: &mut IntSweep, offset: isize) {
+            let moved = |v: usize| (v as isize + offset).max(0) as usize;
+            follower.value.set(moved(leader.value.value));
+            follower.toggle(leader.active);
+            if follower.active {
+                follower.end.set(moved(leader.end.value));
+            }
+        }
+        if count_leads {
+            follow(self.control_points, &mut self.degree, -1);
+        }
+        // What the degree's limits made of it is the count's too.
+        follow(self.degree, &mut self.control_points, 1);
+    }
+
+    /// Bezier: the degree (and with it the count) that the junctions allow.
+    /// A degree or count just set gives way in the continuity, as without
+    /// Bezier; otherwise the degree goes up to the lowest that has room for
+    /// the junctions' conditions.
+    fn keep_bezier_valid(&mut self, changed: Change) {
+        self.pair_bezier(changed == Change::Count);
+        let sections = *self.sections.ends().iter().max().unwrap();
+        let from_text = self.junction_orders(sections).1;
+        let fits = |s: &Settings, degree: usize| {
+            let orders = s.junction_orders(sections).0;
+            degree >= orders.iter().copied().max().unwrap_or(0) && degree + 1 >= minimum_control_points(&orders, degree)
+        };
+        let lowest = *self.degree.ends().iter().min().unwrap();
+        if matches!(changed, Change::Degree | Change::Count) && !from_text {
+            while !fits(self, lowest) && self.continuity > 0 {
+                self.continuity -= 1;
+            }
+        }
+        if !fits(self, lowest) {
+            let enough = (lowest..=lowest + 64).find(|&d| fits(self, d)).unwrap_or(lowest);
+            for end in self.degree.ends_mut() {
+                if end.value < enough {
+                    end.set(enough);
+                }
+            }
+        }
+        self.pair_bezier(false);
     }
 
     /// Per-junction orders from the Per junction text for `sections`
@@ -394,6 +451,18 @@ impl Settings {
 
     /// Keeps degree, control points, sections and continuity fittable (19.7).
     pub fn keep_curve_valid(&mut self, changed: Change) {
+        if self.bezier {
+            self.keep_bezier_valid(changed);
+        }
+        self.keep_counts_valid(if self.bezier { Change::Other } else { changed });
+        if self.bezier {
+            // A minimum the rules raised: the pair again, from the count.
+            let raised = self.control_points.value.value > self.degree.value.value + 1;
+            self.pair_bezier(raised);
+        }
+    }
+
+    fn keep_counts_valid(&mut self, changed: Change) {
         let open_sweep = self.control_points.active && (self.degree.active || self.sections.active);
         let low = |w: &IntSweep| -> Vec<usize> { pick_end(w, open_sweep, |a, b| a < b) };
         let high = |w: &IntSweep| -> Vec<usize> { pick_end(w, open_sweep, |a, b| a > b) };
@@ -458,7 +527,8 @@ impl Settings {
         // 4. Sweep caps.
         let mut degree_cap = self.degree.value.max;
         let mut sections_cap = self.sections.value.max;
-        if !self.control_points.active {
+        // (Bezier: the count goes with the degree, and caps neither.)
+        if !self.control_points.active && !self.bezier {
             let have = self.control_points.value.value;
             degree_cap = have.saturating_sub(1).max(degree_min);
             let order = self.continuity;
@@ -490,6 +560,7 @@ impl Settings {
             self.keep_curve_valid(Change::Continuity);
         }
         if self.optimizer != before.optimizer
+            || self.bezier != before.bezier
             || self.tolerance_goal != before.tolerance_goal
             || self.auto_tolerance != before.auto_tolerance
             || self.sections.value.value != before.sections.value.value
@@ -508,6 +579,7 @@ impl Settings {
             continuity: ContinuityMode::from_order(self.continuity),
             geometric_continuity: self.varpro() && self.geometric,
             junction_continuity: junctions,
+            bezier: self.bezier,
             split_at_corners: self.corners,
         }
         .validated()
@@ -544,6 +616,7 @@ impl Settings {
         self.parameterization = o.parameterization;
         self.sections.value.set(c.num_sections);
         self.continuity = c.continuity.order();
+        self.bezier = c.bezier;
         self.degree.value.set(c.degree);
         self.geometric = c.geometric_continuity;
         self.corners = c.split_at_corners;
@@ -566,6 +639,7 @@ impl Settings {
             parameterization: self.parameterization,
             sections: self.sections.value.value,
             degree: self.degree.value.value,
+            bezier: self.bezier,
             continuity: self.continuity,
             geometric: self.geometric,
             corners: self.corners,
@@ -591,6 +665,7 @@ impl Settings {
         self.knot_placement = v.knot_placement;
         self.parameterization = v.parameterization;
         self.sections.value.set(v.sections);
+        self.bezier = v.bezier;
         self.degree.value.set(v.degree);
         self.continuity = v.continuity;
         self.geometric = v.geometric;
@@ -745,7 +820,8 @@ pub fn sweep_axes(s: &Settings) -> Vec<(Axis, Vec<AxisValue>)> {
     if s.degree.active {
         axes.push((Axis::Degree, ints(&s.degree)));
     }
-    if s.control_points.active {
+    // Bezier: the count goes with the degree, one axis for both.
+    if s.control_points.active && !s.bezier {
         axes.push((Axis::ControlPoints, ints(&s.control_points)));
     }
     if s.sections.active {
@@ -778,6 +854,9 @@ pub fn combination_configs(
             (Axis::Smoothing, AxisValue::Float(v)) => o.smoothing_weight = v,
             _ => unreachable!("axis and value kinds match"),
         }
+    }
+    if c.bezier {
+        c.num_control_points = c.degree + 1;
     }
     (c, o)
 }
@@ -921,5 +1000,108 @@ mod tests {
         s.control_points.end.set(26);
         let axes = sweep_axes(&s);
         assert_eq!(combinations(&axes).len(), 4);
+    }
+}
+
+#[cfg(test)]
+mod bezier_tests {
+    use super::*;
+
+    /// A change made as the sidebar makes it: the rules run for what changed.
+    fn change(s: &mut Settings, f: impl FnOnce(&mut Settings)) {
+        let before = s.clone();
+        f(s);
+        s.settle(&before);
+    }
+
+    fn pair(s: &Settings) -> (usize, usize) {
+        (s.degree.value.value, s.control_points.value.value)
+    }
+
+    /// Bezier: the control points are one more than the degree, whichever
+    /// of the two is set, and the settings stay fittable.
+    #[test]
+    fn bezier_keeps_degree_and_count_together() {
+        let mut s = Settings::default();
+        assert_eq!((pair(&s), s.bezier), ((5, 25), false));
+        // Switched on, the count follows the degree.
+        change(&mut s, |s| s.bezier = true);
+        assert_eq!(pair(&s), (5, 6));
+        change(&mut s, |s| s.degree.value.set(7));
+        assert_eq!(pair(&s), (7, 8));
+        change(&mut s, |s| s.control_points.value.set(10));
+        assert_eq!(pair(&s), (9, 10));
+        let config = s.spline_config().unwrap();
+        assert!(config.bezier && config.num_control_points == config.degree + 1 && config.minimum_control_points() <= 10);
+        // A degree too low for the continuity lowers the continuity, as
+        // without Bezier; a continuity set higher raises the degree.
+        // (Three control points have room for a tangent at the junction.)
+        change(&mut s, |s| s.degree.value.set(2));
+        assert_eq!((pair(&s), s.continuity), ((2, 3), 1));
+        assert!(s.spline_config().is_ok());
+        change(&mut s, |s| s.continuity = 3);
+        let (degree, count) = pair(&s);
+        assert!(degree >= 3 && count == degree + 1 && s.continuity == 3, "{degree} {count}");
+        assert!(s.spline_config().unwrap().minimum_control_points() <= count);
+        // More sections with their junctions: still one more than the degree.
+        change(&mut s, |s| s.sections.value.set(4));
+        assert_eq!(pair(&s).1, pair(&s).0 + 1);
+        assert!(s.spline_config().is_ok());
+        // Switched off, both stay as they are and are set apart again.
+        change(&mut s, |s| s.bezier = false);
+        let kept = pair(&s);
+        change(&mut s, |s| s.control_points.value.set(30));
+        assert_eq!(pair(&s), (kept.0, 30));
+    }
+
+    /// A sweep of the degree is a sweep of the count: one axis, each of its
+    /// fits Bezier. A tolerance search goes through the degrees itself.
+    #[test]
+    fn bezier_sweeps_degree_and_count_as_one() {
+        let mut s = Settings::default();
+        change(&mut s, |s| s.bezier = true);
+        change(&mut s, |s| {
+            s.degree.toggle(true);
+            s.degree.end.set(9);
+        });
+        assert!(s.control_points.active);
+        assert_eq!((s.degree.values(), s.control_points.values()), ((5..=9).collect::<Vec<_>>(), (6..=10).collect::<Vec<_>>()));
+        let axes = sweep_axes(&s);
+        assert_eq!(axes.iter().map(|a| a.0).collect::<Vec<_>>(), [Axis::Degree]);
+        let (base, opt) = (s.spline_config().unwrap(), s.optimization_config().unwrap());
+        for combo in combinations(&axes) {
+            let (c, _) = combination_configs(&base, &opt, &combo);
+            assert!(c.bezier && c.num_control_points == c.degree + 1 && c.clone().validated().is_ok(), "{c:?}");
+        }
+        // Swept from the count's side: the same.
+        change(&mut s, |s| s.control_points.end.set(12));
+        assert_eq!(s.degree.end.value, 11);
+        change(&mut s, |s| s.control_points.toggle(false));
+        assert!(!s.degree.active && !s.sweeping());
+        // In tolerance mode neither sweeps.
+        change(&mut s, |s| s.tolerance_goal = true);
+        assert!(!s.degree.allowed && !s.control_points.allowed);
+        change(&mut s, |s| s.bezier = false);
+        assert!(s.degree.allowed && !s.control_points.allowed);
+    }
+
+    /// The choice is kept between sessions, undone and redone, and comes
+    /// back with a run's settings.
+    #[test]
+    fn bezier_is_kept_and_applied() {
+        let mut s = Settings::default();
+        change(&mut s, |s| s.bezier = true);
+        let values = s.values();
+        let kept = Values::from_json(&values.to_json(), &Settings::default().values());
+        let mut again = Settings::default();
+        again.restore(&kept);
+        assert_eq!((again.bezier, pair(&again)), (true, (5, 6)));
+        // A file from before the setting: off.
+        let mut old = values.to_json();
+        old.as_object_mut().unwrap().remove("bezier");
+        assert!(!Values::from_json(&old, &Settings::default().values()).bezier);
+        let mut plain = Settings::default();
+        plain.restore(&Settings::default().values());
+        assert_eq!((plain.bezier, pair(&plain)), (false, (5, 25)));
     }
 }

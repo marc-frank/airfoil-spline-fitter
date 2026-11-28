@@ -11,6 +11,7 @@ use bspline_varpro::chain::{chain_data, chain_deviations, evaluate_chain};
 use bspline_varpro::{ChainOptions, Continuity, FitOptions, FitResult, Observer, Progress, STOPPED};
 
 use super::{Chain, Monitor, RawResult, SearchOutcome, Update, UpdateKind};
+use crate::geometry::AirfoilData;
 use crate::models::{OptimizationConfig, SplineConfig};
 use crate::{bail, Result, Vec2};
 
@@ -83,6 +84,7 @@ fn raw(chain: &Chain, result: FitResult, evaluations: usize) -> RawResult {
         success: result.success,
         message: result.message,
         section_control_points: result.control_points,
+        degree: result.degree,
         section_knots: Some(result.knots),
         seconds: None,
         earlier: vec![],
@@ -124,10 +126,27 @@ struct Fitted {
     stopped: bool,
 }
 
+/// The fixed-count fit of `count` control points a section, as a fit of a
+/// search: with the tolerance's metric of its deviations, and timed from
+/// the search's start.
+fn one_fit(chain: &Chain, degree: usize, count: usize, options: &OptimizationConfig, relay: &mut Relay, began: Instant) -> Result<Fitted> {
+    relay.degree = degree;
+    let before = relay.evaluations;
+    let data = chain.own(&chain_data(&chain.sections));
+    let result = bspline_varpro::fit(&chain.sections, &chain.counts(count), degree, &fit_options(chain, options), relay)?;
+    let deviations = chain_deviations(&data, &result.curves());
+    let worst = (0..deviations.len()).fold(0, |b, i| if deviations[i] > deviations[b] { i } else { b });
+    let max_deviation = deviations.get(worst).copied().unwrap_or(0.0);
+    let deviation = options.tolerance_metric.of(&deviations);
+    let stopped = result.stopped || relay.refit(&result, deviation);
+    let mut fit = raw(chain, result, relay.evaluations - before);
+    fit.seconds = Some(began.elapsed().as_secs_f64());
+    Ok(Fitted { raw: fit, count, deviation, max_deviation, worst: data[worst], stopped })
+}
+
 /// The fewest control points (the same count for every section; a section
 /// at a corner takes of it what its points determine) whose fixed-count fit
-/// keeps every point within `tolerance`: from the start count, one more at
-/// a time until a fit meets it, or one fewer at a time while they do.
+/// keeps every point within `tolerance`, at the settings' degree.
 fn search(
     config: &SplineConfig,
     options: &OptimizationConfig,
@@ -138,8 +157,6 @@ fn search(
     if !tolerance.is_finite() || tolerance <= 0.0 {
         bail!("Tolerance must be positive.");
     }
-    let degree = config.degree;
-    let fit_options = fit_options(chain, options);
     // Name the section and the counts, so the user sees what to change.
     if let Some((s, points, n)) = chain.too_short() {
         bail!(
@@ -148,24 +165,58 @@ fn search(
             n + 1
         );
     }
-    let low = chain.fewest();
-    let limit = chain.most();
-    let start = config.num_control_points.clamp(low, limit);
-    let data = chain.own(&chain_data(&chain.sections));
+    let (low, limit) = (chain.fewest(), chain.most());
     let began = Instant::now();
-    let mut fits: Vec<Fitted> = Vec::new();
-    let one = |count: usize, relay: &mut Relay| -> Result<Fitted> {
-        let before = relay.evaluations;
-        let result = bspline_varpro::fit(&chain.sections, &chain.counts(count), degree, &fit_options, relay)?;
-        let deviations = chain_deviations(&data, &result.curves());
-        let worst = (0..deviations.len()).fold(0, |b, i| if deviations[i] > deviations[b] { i } else { b });
-        let max_deviation = deviations.get(worst).copied().unwrap_or(0.0);
-        let deviation = options.tolerance_metric.of(&deviations);
-        let stopped = result.stopped || relay.refit(&result, deviation);
-        let mut fit = raw(chain, result, relay.evaluations - before);
-        fit.seconds = Some(began.elapsed().as_secs_f64());
-        Ok(Fitted { raw: fit, count, deviation, max_deviation, worst: data[worst], stopped })
+    search_counts(low, limit, config.num_control_points, tolerance, relay, began, |count, relay| {
+        one_fit(chain, config.degree, count, options, relay, began)
+    })
+}
+
+/// The tolerance search for Bezier sections: the fewest control points, and
+/// with them the lowest degree, whose Bezier fit keeps every point within
+/// the tolerance. A fit of `count` control points a section has the degree
+/// `count - 1`, and its own chain: what the end conditions need and what a
+/// section's points determine are of the degree. The counts it can try are
+/// those from the fewest on for which every section takes exactly the
+/// count.
+pub fn bezier_search(config: &SplineConfig, options: &OptimizationConfig, airfoil: &AirfoilData, monitor: &mut dyn Monitor) -> Result<RawResult> {
+    let tolerance = options.tolerance.unwrap_or(0.0);
+    if !tolerance.is_finite() || tolerance <= 0.0 {
+        bail!("Tolerance must be positive.");
+    }
+    let at = |count: usize| -> Option<Chain> {
+        let bezier = SplineConfig { degree: count.checked_sub(1)?, num_control_points: count, ..config.clone() }.validated().ok()?;
+        let chain = Chain::new(&bezier, options, airfoil).ok()?;
+        let fits = chain.too_short().is_none() && chain.fewest() <= count && count <= chain.most() && chain.counts(count).iter().all(|&n| n == count);
+        fits.then_some(chain)
     };
+    let most = airfoil.sections.iter().map(Vec::len).max().unwrap_or(0);
+    let Some(low) = (2..=most).find(|&count| at(count).is_some()) else {
+        bail!("The sections have too few points for Bezier curves that meet their end conditions.");
+    };
+    let limit = (low..=most).take_while(|&count| at(count).is_some()).last().unwrap_or(low);
+    let mut relay = Relay { monitor, degree: config.degree, evaluations: 0 };
+    let began = Instant::now();
+    search_counts(low, limit, config.num_control_points, tolerance, &mut relay, began, |count, relay| {
+        let chain = at(count).expect("a count between the fewest and the most");
+        one_fit(&chain, count - 1, count, options, relay, began)
+    })
+}
+
+/// The search over the counts `low..=limit`: from the start count, one more
+/// at a time until a fit meets the tolerance, or one fewer at a time while
+/// they do. `one` makes the fit of a count.
+fn search_counts(
+    low: usize,
+    limit: usize,
+    start: usize,
+    tolerance: f64,
+    relay: &mut Relay,
+    began: Instant,
+    mut one: impl FnMut(usize, &mut Relay) -> Result<Fitted>,
+) -> Result<RawResult> {
+    let start = start.clamp(low, limit);
+    let mut fits: Vec<Fitted> = Vec::new();
 
     // The fit the search ends on, with whether it met the tolerance and why.
     let (chosen, met, message) = 'search: {

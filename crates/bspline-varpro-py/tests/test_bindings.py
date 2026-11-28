@@ -27,6 +27,18 @@ def test_fit_airfoil_meets_the_tolerance_as_the_app_does(naca2412):
     assert fit.num_control_points[0] == fit.num_control_points[1]
 
 
+def test_fit_airfoil_searches_bezier_curves_by_degree(naca2412):
+    fit = bv.fit_airfoil(naca2412, 1e-4, degree=5, decimals=6, bezier=True)
+    assert fit.success and fit.max_deviation <= 1e-4
+    assert fit.degree > 5
+    assert fit.num_control_points == [fit.degree + 1] * 2
+    # A single span: the knots are the ends alone.
+    assert all(len(k) == 2 * (fit.degree + 1) for k in fit.knots)
+    # From above it ends on the same degree.
+    again = bv.fit_airfoil(naca2412, 1e-4, degree=fit.degree + 4, decimals=6, bezier=True)
+    assert again.degree == fit.degree
+
+
 def test_measure_reports_thickness_camber_and_junctions(naca2412):
     fit = bv.fit_airfoil(naca2412, 1e-5, decimals=6)
     m = fit.measure()

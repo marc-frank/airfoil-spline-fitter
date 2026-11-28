@@ -158,7 +158,7 @@ fit.export("naca2412.step", scale=100.0, units="mm", merge=True)
 | `split_at_corners(points)` | Any ordered points cut at their clear corners, for a `"G0"` fit |
 | `smoothest_through(points, count)` | `count` points on the smoothest curve through a few |
 | `default_tolerance(points, decimals=None)` | The tolerance the data support |
-| `fit_airfoil(points, tolerance=None, ...)` | The app's tolerance search with its defaults (`corners=True`: G0 at a junction on a corner of the data) |
+| `fit_airfoil(points, tolerance=None, ...)` | The app's tolerance search with its defaults (`corners=True`: G0 at a junction on a corner of the data; `bezier=True`: one Bézier curve a section, the search from `degree` to the lowest degree within the tolerance) |
 | `fit(sections, control_points, ...)` | A fit with fixed control-point counts |
 | `fit_to_tolerance(sections, tolerance, ...)` | The library's free-knot tolerance search |
 
@@ -213,6 +213,12 @@ Python results), and differs on purpose where the behaviour was a defect:
 
 - The application starts its own version numbering at 0.1.0 (the Python
   version was 2.0.0); project files record it as `app_version`.
+- Sections can be Bézier curves (Curve > Bézier, `SplineConfig.bezier`):
+  a single span each, the control points one more than the degree. The
+  window then sets degree and control points together, of the values and
+  of a sweep, and a tolerance search raises and lowers the degree with the
+  count, to the lowest degree within the tolerance; each fit of the search
+  is saved with its own degree. Python had no such option.
 - A junction that sits on a corner of the data is joined with G0 (C0 by
   Direct LSQ and with parametric continuity), whatever continuity is set
   for it (`SplineConfig.split_at_corners`, on in a new window;

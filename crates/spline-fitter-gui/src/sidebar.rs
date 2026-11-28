@@ -371,6 +371,11 @@ impl App {
                     );
                 });
             });
+            widgets::check_row(ui, &p, "Bézier", true, |ui| {
+                widgets::checkbox(ui, &p, &mut s.bezier, "Single span").on_hover_text(
+                    "On: every section is one Bézier curve, a single span whose control\npoints are one more than its degree. Setting the degree sets the\ncontrol points and the other way round, a sweep of one sweeps both,\nand a tolerance search raises and lowers the degree with the count.\nOff: degree and control points are set apart, and a section can have\nseveral spans.",
+                );
+            });
             form_row(ui, &p, "Sections", true, "", |ui| {
                 sweep_field(ui, &p, "sections", &mut s.sections, width, "Number of sections, each its own spline, joined at junctions.\n2 (default) splits upper and lower surface at the leading edge.");
             });

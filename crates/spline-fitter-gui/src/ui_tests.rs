@@ -2100,3 +2100,71 @@ fn the_plot_keeps_its_view_when_the_airfoil_changes() {
     h.state_mut().new_naca_airfoil("4412", 41, true);
     assert!(h.state().main_plot.view.fits_next() && h.state().main_plot.view.follow);
 }
+
+/// With Bezier on, every section is one Bezier curve: a fixed-count fit has
+/// one control point more than its degree, and a tolerance search goes
+/// through the degrees, each of its fits a run of its own degree.
+#[test]
+fn bezier_sections_are_fitted_and_searched() {
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 81, true);
+    h.run_steps(2);
+    h.state_mut().settings.bezier = true;
+    h.run_steps(2);
+    assert_eq!((h.state().settings.degree.value.value, h.state().settings.control_points.value.value), (5, 6));
+    shot(&mut h, "b_bezier_on");
+    h.state_mut().settings.degree.value.set(8);
+    h.run_steps(2);
+    assert_eq!(h.state().settings.control_points.value.value, 9);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    {
+        let app = h.state();
+        let run = &app.projects.runs()[0];
+        assert!(run.spline_config.bezier);
+        assert_eq!((run.spline_config.degree, run.spline_config.num_control_points, run.result.degree), (8, 9, 8));
+        assert_eq!(run.result.section_counts(), [9, 9]);
+        // No knot inside a section.
+        assert!(run.result.all_knots().iter().all(|k| k.len() == 18 && k[8] == 0.0 && k[9] == 1.0));
+    }
+    // A tolerance search from there: down and up through the degrees.
+    {
+        let app = h.state_mut();
+        app.settings.tolerance_goal = true;
+        app.settings.auto_tolerance = false;
+        app.settings.tolerance = 1e-4;
+    }
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    h.run_steps(2);
+    {
+        let app = h.state();
+        assert!(app.status.starts_with("Completed (VarPro LM): "), "{}", app.status);
+        let file = app.projects.file.as_ref().unwrap();
+        let search = &file.searches[0];
+        assert!(search.met && search.spline_config.bezier, "{}", search.message);
+        let fits: Vec<_> = app.projects.runs().iter().filter(|r| r.search.as_deref() == Some(search.search_id.as_str())).collect();
+        assert!(fits.len() >= 2, "{}", fits.len());
+        for run in &fits {
+            let c = &run.spline_config;
+            assert!(c.bezier && c.num_control_points == c.degree + 1 && run.result.degree == c.degree, "{c:?}");
+            assert_eq!(run.result.section_counts(), [c.degree + 1; 2]);
+        }
+        // It ended on the lowest degree within the tolerance.
+        let result = app.projects.search_result(search).unwrap();
+        let within = |r: &&&spline_fitter::project::OptimizationRun| r.result.report.as_ref().unwrap().max_deviation <= 1e-4;
+        assert_eq!(fits.iter().filter(within).map(|r| r.spline_config.degree).min(), Some(result.spline_config.degree));
+        assert_eq!(app.fit.as_ref().unwrap().degree, result.spline_config.degree);
+        assert_eq!(search.control_points, result.spline_config.degree + 1);
+    }
+    shot(&mut h, "b_bezier_search");
+    // A run's settings bring the option back.
+    h.state_mut().settings.bezier = false;
+    h.run_steps(2);
+    let first = h.state().projects.runs()[0].run_id.clone();
+    h.state_mut().load_settings(&first);
+    h.run_steps(2);
+    assert!(h.state().settings.bezier);
+    assert_eq!((h.state().settings.degree.value.value, h.state().settings.control_points.value.value), (8, 9));
+}

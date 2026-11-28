@@ -562,9 +562,12 @@ fn encode_spline_config(c: &SplineConfig) -> Json {
     ]);
     // Written only when set: settings without it keep the layout of format
     // 1.0, and are read as they were made, without it.
-    if c.split_at_corners {
-        if let Json::Object(fields) = &mut json {
+    if let Json::Object(fields) = &mut json {
+        if c.split_at_corners {
             fields.push(("split_at_corners".into(), Json::Bool(true)));
+        }
+        if c.bezier {
+            fields.push(("bezier".into(), Json::Bool(true)));
         }
     }
     json
@@ -975,6 +978,7 @@ fn decode_spline_config(json: &Json, place: &str) -> Result<SplineConfig> {
         continuity,
         geometric_continuity: geometric,
         junction_continuity: junctions,
+        bezier: part.bool_or("bezier", false)?,
         split_at_corners: part.bool_or("split_at_corners", false)?,
     }
     .validated()
@@ -1771,6 +1775,7 @@ pub mod wire {
         });
         obj(vec![
             ("control_points", Json::Array(r.section_control_points.iter().map(|s| points(s)).collect())),
+            ("degree", int(r.degree)),
             ("knots", r.section_knots.as_ref().map_or(Json::Null, |k| Json::Array(k.iter().map(|k| floats(k)).collect()))),
             ("error", float(r.error)),
             ("rms_error", float(r.rms_error)),
@@ -1804,6 +1809,7 @@ pub mod wire {
         };
         Ok(RawResult {
             section_control_points: part.sections("control_points")?,
+            degree: part.count("degree")?,
             section_knots: match part.optional("knots") {
                 None => None,
                 Some(_) => Some(knot_lists(&part, "knots")?),
@@ -2333,6 +2339,26 @@ mod tests {
         let old = |version: &str| format_1(&p, version, |j| j["optimization_runs"][0]["optimization_config"]["tolerance"] = 1e-4.into());
         assert_eq!(counts(&old("1.0.0")).1, [fewest, set]);
         assert_eq!(counts(&old("1.2.0")).1, [fewest, set]);
+    }
+
+    /// Bezier settings are kept: of a run and of a search, in a key written
+    /// only for them.
+    #[test]
+    fn bezier_settings_round_trip() {
+        let mut p = with_search(project());
+        let plain = project_text(&p);
+        assert!(!plain.contains("bezier"));
+        let bezier = SplineConfig { degree: 8, num_control_points: 9, bezier: true, ..SplineConfig::default() };
+        p.runs[1].spline_config = bezier.clone();
+        p.searches[0].spline_config = bezier.clone();
+        let text = project_text(&p);
+        assert_eq!(text.matches("\"bezier\": true").count(), 2, "{text}");
+        let read = parse_project(&text).unwrap().project;
+        assert_eq!((&read.runs[0].spline_config, &read.runs[1].spline_config, &read.searches[0].spline_config), (&p.runs[0].spline_config, &bezier, &bezier));
+        // A count that is not the degree's is no Bezier curve.
+        let wrong = text.replacen("\"num_control_points\": 9", "\"num_control_points\": 12", 1);
+        let said = parse_project(&wrong).unwrap_err().0;
+        assert!(said.ends_with("A Bezier curve of degree 8 has 9 control points, got 12."), "{said}");
     }
 
     /// The project of `text` read whole, not in steps.

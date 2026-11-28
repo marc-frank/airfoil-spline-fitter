@@ -417,6 +417,8 @@ Construction (in this order):
 `junction_specs()`: the entries if given; else `[("G" if geometric_continuity else "C") + str(order)] * (S - 1)`.
 `minimum_control_points` property: 5.2 over the digits of `junction_specs()`.
 
+[Rust: a field `bezier`, default `False`: every section is one Bezier curve, a single span whose control points are one more than its degree. Validation with it: `num_control_points != degree + 1` -> `ValueError("A Bezier curve of degree {degree} has {degree + 1} control points, got {num_control_points}")`. A fixed-count fit with it is the fit of that degree and count; a tolerance search with it is the Bezier search of 11.3.]
+
 [Rust: one more field, `split_at_corners`, default `True`: a junction that sits on a corner of the data is joined with G0, whatever is set for it (4.2, 11.2). `split()` = `Split(num_sections, split_at_corners, 0)`. `junction_specs()` and `minimum_control_points` describe the junctions as set, as above. `seam_specs(seams)` gives one spec per junction of a cut outline: `G0` (`C0` when `geometric_continuity` is false) for a corner, else `junction_specs()[seam.layout]`.
 
 `as_fitted(seams)` gives the settings as a run that fitted an outline cut for them saves them (19.16.4): with the continuity the curve has. Without a corner among the seams: the settings. Else with `specs = seam_specs(seams)`: when all specs are equal, `continuity` is their order, `geometric_continuity` whether they are `G`, and `junction_continuity` is empty (two sections at a sharp nose: `G0`; one section cut there too). Otherwise `junction_continuity` is `junction_specs()` with, for every seam that has a `layout` index, the seam's spec at that index (four sections at a sharp nose: `G3, G0, G3`), and `continuity` stays; when that list is `junction_specs()` (only a corner beside the layout's junctions, in an airfoil of a project of an earlier version, 4.2), the settings as they are. `as_fitted` of the result with the same seams is the result, and its `seam_specs` are those of the settings.]
@@ -835,7 +837,7 @@ where `(ce_r, cs_r) = end_derivative_coefficients(t, p, r)` (7.1/7.5). Orders ar
 
 ### 11.1 `RawOptimResult`
 
-`x` (flat control points), `fun` (error), `nit`, `section_control_points = None`, `parameters = None`, `success = True`, `message = ""`, `section_knots = None`, `rms_error` (defaults to `fun` when not given), `evaluations = None`, `seconds = None`, `fits = []` (the last three: tolerance mode, see there `[D23]`).
+`x` (flat control points), `fun` (error), `nit`, `section_control_points = None`, `parameters = None`, `success = True`, `message = ""`, `section_knots = None`, `rms_error` (defaults to `fun` when not given), `evaluations = None`, `seconds = None`, `fits = []` (the last three: tolerance mode, see there `[D23]`). [Rust: also `degree`, the degree of its curves: the configuration's, or, of a fit of a Bezier search (11.3), one less than its control points. The `FitResult` of 19.12 takes its `degree` from it.]
 
 ### 11.2 `run_optimization(config, opt_config, airfoil, callback=None, should_stop=None)`
 
@@ -860,6 +862,8 @@ Callback form `[D9]`: an application callback is always called as `callback(x, e
 Both modes return `RawOptimResult(x = flat control points, fun, nit, section_control_points as float tuples, parameters, success, message, section_knots as lists, rms_error)`.
 
 Tolerance mode never reads `smoothing_weight` (fixed 1e-7) and passes `fit_to_tolerance` defaults for `max_iterations` (40) [Rust: 200], `remove_knots`, `max_control_points`, `max_nfev`.
+
+[Rust: **Bezier search** (`config.bezier`, VarPro, tolerance given; `run_optimization` dispatches to it before it makes a chain). The search is the tolerance search over the control-point count `n`, each fit with the degree `n - 1`: a count is one it can try when the configuration of degree `n - 1` and count `n` is valid, its chain (11.2) has no section too short for its end conditions, `fewest <= n <= most` of that chain, and every section takes exactly `n` (a section at a corner whose points determine fewer does not). `low` = the first such count from 2, `limit` = the last of the counts that follow it without a gap; none: `ValueError("The sections have too few points for Bezier curves that meet their end conditions.")`. From `clamp(num_control_points, low, limit)` the search goes one count up at a time until a fit meets the tolerance, or one down while they do, as the plain search does, so it ends on the lowest degree within the tolerance; every fit in `fits` has its own `degree`, and its knots are those of a single span. A tolerance that is not finite and positive: `ValueError("Tolerance must be positive.")`.]
 
 ### 11.4 Counters (`optimization/tracking.py`)
 
@@ -1228,6 +1232,7 @@ Decoding rules:
 | `num_sections` | default 2 |
 | `junction_continuity` | default `()` (then validated by `SplineConfig`) |
 | `split_at_corners` [Rust] | default false; written only when true, so settings without it are read as they were made |
+| `bezier` [Rust] | default false; written only when true; with it a `num_control_points` other than `degree + 1` is the validation error of 5.4 |
 | `optimizer` | required; matches a value (lower-cased); retired names: `hierarchical-lsq` -> VarPro, `constrained-lsq` -> Direct LSQ, `orthogonal-lsq`, `param-opt`, `bfgs`, `slsqp`, `l-bfgs-b`, `cg`, `tnc`, `powell`, `nelder-mead`, `cobyla`, `de`, `da`, `bh` -> VarPro, logging warning `"Optimizer %r was retired; showing the run as %s."`; unknown -> VarPro with warning `"Unknown optimizer %r; showing the run as %s."` |
 | `smoothing_weight` | default `1e-3` |
 | `optimize_le_position` | default false |
@@ -1267,7 +1272,7 @@ Reference settings `[D7]`: the model defaults, `SplineConfig()` (degree 5, 25 co
 1. `stem`, `deg{p}`.
 2. `n{n}` when (`opt.tolerance is None` or not `opt.grow_control_points`) and `n != 25`. [Rust: when `n != 25`.]
 3. `s{S}` when `S != 2`.
-4. `specs = junction_specs()`; when non-empty and not all equal to `"G3"`: `"-".join(specs)` if they are not all equal, else the single spec. [Rust: then `no-corners` when `split_at_corners` is false (`corners` if it were true against a false default).]
+4. `specs = junction_specs()`; when non-empty and not all equal to `"G3"`: `"-".join(specs)` if they are not all equal, else the single spec. [Rust: then `bezier` when `bezier` is set and `opt.tolerance` is not `None` (a fixed-count Bezier fit is the fit its `deg` and `n` name), then `no-corners` when `split_at_corners` is false (`corners` if it were true against a false default).]
 5. When the optimizer differs from VarPro: `lsq` for Direct LSQ (else the value); then, still only in that case, the parameterization with `_` -> `-` when it is not `centripetal`.
 6. When `tolerance` is not `None`: `tol-auto` if `auto_tolerance` else `tol{num(tolerance)}`.
 7. `knots-{placement}` when not `uniform`; then `gap{num(min_knot_gap)}` when the placement is `free` and `min_knot_gap != 0.05` `[D22]`.
@@ -1400,6 +1405,7 @@ The tolerance spin box and Auto share one row (spin stretches, spacing 6).
 |---|---|---|---|---|
 | `Degree` | spin box with sweep (19.21 item 3) | 1 .. UNLIMITED | 5 | `Polynomial degree of B-spline basis functions.` / `Typical: 3 (cubic), 4, or 5 (quintic).` |
 | `Control points` (`Start count` in tolerance goal) | spin box with sweep | 2 .. UNLIMITED | 25 | `Control points per section.` / `More = more flexibility but more variables.` |
+| `Bézier` [Rust] | check box `Single span`, `bezier` | | off | `On: every section is one Bézier curve, a single span whose control` / `points are one more than its degree. Setting the degree sets the` / `control points and the other way round, a sweep of one sweeps both,` / `and a tolerance search raises and lowers the degree with the count.` / `Off: degree and control points are set apart, and a section can have` / `several spans.` |
 | `Sections` | spin box with sweep | 1 .. UNLIMITED, maximum reset to `max(1, N - 1)` for each airfoil | 2 | `Number of sections, each its own spline, joined at junctions.` / `2 (default) splits upper and lower surface at the leading edge.` |
 | `Continuity` | segmented, 4 items with data G0..G3; texts `C0..C3` or `G0..G3` (19.6) | | index 3 (G3) | item `i`: `{Position, Tangent, Curvature, Curvature rate}[i] matches across junctions` |
 | `Type` | segmented `Geometric` (true), `Parametric` (false) | | Geometric | `Geometric: tangent direction, curvature and curvature rate match` / `across the junction (what CAD calls G1/G2/G3).` / `Parametric: the derivative vectors themselves match (C1/C2/C3),` / `which is stricter and needs more control points.` / `Only VarPro LM supports geometric continuity; other optimizers` / `always use parametric.` |
@@ -1457,6 +1463,8 @@ Runs when the optimizer, goal, Knots, Grow points, Auto, or section count change
 5. Per junction label and field enabled iff `has_junctions`; Smoothing label and widget enabled iff not `tolerance_mode` [Rust: always enabled]; Junctions label and check box enabled iff `has_junctions`. While a fit runs, the whole Advanced content widget is disabled (`set_fitting_ui`), so every widget inside it then reports disabled regardless of these rules. [Rust: in the method section, below Goal, a Target row (enabled iff `tolerance_mode`) with a segmented choice Max deviation / RMS deviation; the tolerance row is labelled with the chosen one, its tooltip for it. Kept in undo, the sidebar settings and `apply_run`.]
 6. Update the Advanced badge (19.9) and run the curve rule (19.7) with `changed = ""`.
 
+[Rust: the rule also runs when `Bézier` changes. With it in tolerance mode the degree sweep is turned off and disallowed too (the search goes through the degrees itself); the degree is then the start degree as the count is the start count. The option is kept in undo, the sidebar settings and `apply_run`, and is disabled while a fit runs.]
+
 `set_fitting_ui(fitting)`: `is_fitting = fitting`; Fit hidden/disabled and Cancel shown/enabled while fitting (reverse otherwise); disabled while fitting: the Open button, Open airfoil, Open project, New NACA, Open recent, Paste airfoil, Batch convert, Undo/Redo, the explorer's Load settings and Delete (otherwise Load settings needs exactly one selected run and Delete at least one), Restore deleted runs, the degree and section sweep widgets, the control-point spin box, Continuity, Type, Optimizer, Goal, the tolerance row, Knots, Parameterization, Grow points and the whole Advanced content; then `on_optimizer_changed`; finally `set_save_enabled(not fitting and fit exists)`.
 
 ### 19.7 Curve validity rule (`keep_curve_valid(changed)`)
@@ -1471,6 +1479,12 @@ Definitions: for a sweep widget, `ends()` = `[value box]`, plus `[sweep end box]
    - else raise `high_end(count)` boxes to `need()`.
 3. Hard minimums: `(fixed_orders, fixed) = junction_orders(Sections value)`; degree minimum (value and sweep end) = `max(fixed_orders)` when `fixed` (so entries all of order 0 give a minimum of 0), else 1; control-point minimum = `minimum_control_points(fixed_orders, that degree minimum)` when `fixed`, else 2.
 4. Sweep caps: `degree_cap` = degree spin maximum, `sections_cap` = sections spin maximum. If `count_used` and control points are not sweeping: `have` = control points value; `degree_cap = max(have - 1, degree minimum)`; `fitting` = the section counts `k` in `1..min(sections_cap, 3)` with `minimum_control_points([order]*(k-1), 1) <= have` (order = Continuity order); if `fitting[-1] < 3`, `sections_cap = fitting[-1]`; `sections_cap = max(sections_cap, Sections value)`. The degree sweep end maximum becomes `degree_cap`, the sections sweep end maximum `sections_cap` (the value boxes keep their own maxima).
+
+[Rust: with `Bézier` the rule keeps `control points = degree + 1`, of the values, the sweeps (on or off together) and the sweep ends:
+- First the pair: with `changed == "count"` the degree takes `count - 1`, then in every case the count takes `degree + 1` (what the degree's limits made of it).
+- A degree `d` fits when `d >= max(orders)` and `d + 1 >= minimum_control_points(orders, d)`, for the orders of the largest section count. If the lowest degree end does not fit: with `changed` `"degree"` or `"count"` and orders that are not from Per junction, the Continuity order is lowered until it does (or is 0); if it still does not, every degree end below the lowest degree that fits is raised to it. Then the pair again from the degree.
+- Steps 1 to 4 then run with `changed = ""`, and the sweep caps of step 4 are not applied (a degree is never capped by its own count). If they raised the count above `degree + 1` (a hard minimum), the pair is made again from the count.
+- A sweep (19.12): the control points are not an axis of their own; every combination has `num_control_points = degree + 1`.]
 
 ### 19.8 Settings history (undo/redo)
 

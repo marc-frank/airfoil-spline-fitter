@@ -49,6 +49,11 @@ pub fn output_name(stem: &str, config: &SplineConfig, opt: &OptimizationConfig, 
         let all_equal = specs.iter().all(|s| *s == specs[0]);
         parts.push(if all_equal { specs[0].clone() } else { specs.join("-") });
     }
+    // A search for Bezier sections is another search; a fixed-count fit is
+    // the fit its degree and count name.
+    if config.bezier && opt.tolerance.is_some() {
+        parts.push("bezier".into());
+    }
     if config.split_at_corners != reference.split_at_corners {
         parts.push(if config.split_at_corners { "corners" } else { "no-corners" }.into());
     }
@@ -197,7 +202,7 @@ pub fn result_text(item: &BatchItem, config: &SplineConfig, result: &RawResult) 
     let a = &item.airfoil;
     let spline = SplineFile {
         name: if a.name.is_empty() { a.filename.clone() } else { a.name.clone() },
-        degree: Some(config.degree),
+        degree: Some(result.degree),
         control_points: result.section_control_points.clone(),
         knots: result.section_knots.clone(),
         continuity: Some(config.seam_specs(&a.seams)),

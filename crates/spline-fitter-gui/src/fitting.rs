@@ -283,8 +283,11 @@ impl App {
             since = seconds;
             // The count that makes this fit: a section at a corner may
             // take fewer.
+            // The count that makes this fit, and its degree (a Bezier
+            // search's fits each have their own).
             let mut config = saved.clone();
             config.num_control_points = fit.section_control_points.iter().map(Vec::len).max().unwrap_or(0);
+            config.degree = fit.degree;
             let opt = OptimizationConfig { tolerance: None, ..job.options.clone() };
             let mut run = OptimizationRun::new(airfoil, config, opt, fit, own);
             run.search = Some(search_id.clone());

@@ -51,6 +51,9 @@ impl Monitor for Unmonitored {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RawResult {
     pub section_control_points: Vec<Vec<Vec2>>,
+    /// The degree of its curves: the settings', or, of a fit of a Bezier
+    /// tolerance search, one less than its control points.
+    pub degree: usize,
     /// Knots of every section; open uniform when `None`.
     pub section_knots: Option<Vec<Vec<f64>>>,
     /// The error the run is judged by: the RMS error (Direct LSQ: of its
@@ -202,6 +205,10 @@ pub fn run_optimization(
     airfoil: &AirfoilData,
     monitor: &mut dyn Monitor,
 ) -> Result<RawResult> {
+    // A tolerance search for Bezier sections has a chain for every degree.
+    if config.bezier && options.optimizer == OptimizerType::VarPro && options.tolerance.is_some() {
+        return varpro::bezier_search(config, options, airfoil, monitor);
+    }
     let chain = Chain::new(config, options, airfoil)?;
     match options.optimizer {
         OptimizerType::VarPro => varpro::fit(config, options, &chain, monitor),
@@ -375,6 +382,63 @@ pub(crate) mod tests {
         assert_eq!(airfoil.section_sizes(), "[21, 17]");
         let chain = Chain::new(&config, &tolerance, &airfoil).unwrap();
         assert_eq!((chain.fewest(), chain.most(), chain.counts(18)), (6, 20, vec![18, 16]));
+    }
+
+    /// A tolerance search for Bezier sections raises and lowers the degree
+    /// with the count: every fit has one control point more than its degree
+    /// and no knot inside, and is the single Bezier fit of its degree. It
+    /// ends on the lowest degree within the tolerance.
+    #[test]
+    fn a_bezier_search_takes_the_degree_with_the_count() {
+        let airfoil = naca2412();
+        let bezier = |degree: usize| SplineConfig { degree, num_control_points: degree + 1, bezier: true, ..Default::default() };
+        let fixed = OptimizationConfig::default();
+        let tolerance = OptimizationConfig { tolerance: Some(1e-4), ..fixed.clone() };
+        // Up from a low degree, and down from a high one: the same end.
+        let up = run_optimization(&bezier(5), &tolerance, &airfoil, &mut Unmonitored).unwrap();
+        let down = run_optimization(&bezier(14), &tolerance, &airfoil, &mut Unmonitored).unwrap();
+        let found = up.search.clone().unwrap();
+        assert!(found.met && down.search.as_ref().unwrap().met, "{}", found.message);
+        assert_eq!((found.count, up.degree), (down.search.as_ref().unwrap().count, down.degree));
+        assert!(up.degree > 5 && up.degree < 14, "{}", up.degree);
+        for search in [&up, &down] {
+            let fits: Vec<&RawResult> = search.earlier.iter().chain([search]).collect();
+            assert_eq!(fits.len(), search.search.as_ref().unwrap().fits);
+            for fit in &fits {
+                let n = fit.degree + 1;
+                assert_eq!(counts(fit), [n, n], "degree {}", fit.degree);
+                // Bezier: the knots of an open curve without a span between.
+                let knots = fit.section_knots.as_ref().unwrap();
+                assert!(knots.iter().all(|k| k.len() == 2 * n && k[..n].iter().all(|v| *v == 0.0) && k[n..].iter().all(|v| *v == 1.0)), "{knots:?}");
+                let single = run_optimization(&bezier(fit.degree), &fixed, &airfoil, &mut Unmonitored).unwrap();
+                assert_eq!((single.degree, &single.section_control_points), (fit.degree, &fit.section_control_points));
+            }
+            // A degree after the other (the result stands last, whenever it ran).
+            let mut degrees: Vec<usize> = fits.iter().map(|f| f.degree).collect();
+            degrees.sort();
+            assert!(degrees.windows(2).all(|w| w[1] == w[0] + 1), "{degrees:?}");
+        }
+        // The lowest: one degree less is not within the tolerance.
+        let below = up.earlier.iter().chain(&down.earlier).find(|f| f.degree + 1 == up.degree).expect("the degree below was tried");
+        let deviation = |r: &RawResult| {
+            let curves: Vec<crate::BSpline> = r
+                .section_control_points
+                .iter()
+                .zip(r.section_knots.as_ref().unwrap())
+                .map(|(c, k)| crate::BSpline { degree: r.degree, knots: k.clone(), control_points: c.clone() })
+                .collect();
+            bspline_varpro::chain::chain_deviations(&airfoil.coordinates, &curves).into_iter().fold(0.0, f64::max)
+        };
+        assert!(deviation(below) > 1e-4 && deviation(&up) <= 1e-4, "{} {}", deviation(below), deviation(&up));
+        // Without a tolerance it is the fit its degree and count name.
+        let plain = SplineConfig { bezier: false, ..bezier(8) };
+        let (a, b) = (run_optimization(&bezier(8), &fixed, &airfoil, &mut Unmonitored).unwrap(), run_optimization(&plain, &fixed, &airfoil, &mut Unmonitored).unwrap());
+        assert_eq!(a, b);
+        // Bezier settings have the count of their degree.
+        let wrong = SplineConfig { num_control_points: 12, ..bezier(8) };
+        assert_eq!(wrong.validated().unwrap_err().0, "A Bezier curve of degree 8 has 9 control points, got 12");
+        // A degree too low for the junction is not tried: G3 needs room.
+        assert!(up.earlier.iter().chain([&up]).all(|f| f.degree >= 3));
     }
 
     /// Without corners in the data the setting changes nothing.

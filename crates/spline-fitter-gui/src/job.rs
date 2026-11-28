@@ -294,15 +294,16 @@ fn work(config: SplineConfig, options: OptimizationConfig, airfoil: AirfoilData,
     let start = Instant::now();
     let raw = run_optimization(&config, &options, &airfoil, &mut monitor)?;
     let cancelled = monitor.live.cancelled();
-    Ok(outcome(&config, &options, &airfoil, raw, start.elapsed().as_secs_f64(), cancelled))
+    Ok(outcome(&options, &airfoil, raw, start.elapsed().as_secs_f64(), cancelled))
 }
 
 /// A finished fit with its report (and its earlier fits' reports).
-fn outcome(config: &SplineConfig, options: &OptimizationConfig, airfoil: &AirfoilData, raw: RawResult, elapsed: f64, cancelled: bool) -> Outcome {
+fn outcome(options: &OptimizationConfig, airfoil: &AirfoilData, raw: RawResult, elapsed: f64, cancelled: bool) -> Outcome {
     let fit_of = |r: &RawResult, elapsed: f64, cancelled: bool| {
         let mut fit = FitResult {
             section_control_points: r.section_control_points.clone(),
-            degree: config.degree,
+            // Its own: a fit of a Bezier search has the degree of its count.
+            degree: r.degree,
             final_error: r.error,
             num_iterations: r.iterations,
             num_evaluations: r.evaluations,
@@ -341,7 +342,6 @@ mod browser {
 
     struct State {
         monitor: Progress,
-        config: SplineConfig,
         options: OptimizationConfig,
         airfoil: AirfoilData,
         last: Option<OwnedUpdate>,
@@ -385,7 +385,7 @@ mod browser {
                     None
                 }
             };
-            let state = State { monitor, config, options, airfoil, last: None, done: None };
+            let state = State { monitor, options, airfoil, last: None, done: None };
             WorkerFit { worker, inbox, _listeners: [onmessage, onerror], state: RefCell::new(state) }
         }
 
@@ -412,7 +412,7 @@ mod browser {
                     Ok(Message::Done(result)) => {
                         let elapsed = s.monitor.start.elapsed().as_secs_f64();
                         let done = result
-                            .map(|raw| outcome(&s.config, &s.options, &s.airfoil, raw, elapsed, false))
+                            .map(|raw| outcome(&s.options, &s.airfoil, raw, elapsed, false))
                             .map_err(spline_fitter::Error::new);
                         s.done = Some(done);
                     }
@@ -430,6 +430,7 @@ mod browser {
                     Some(u) => {
                         let raw = RawResult {
                             section_control_points: u.control_points.clone(),
+                            degree: u.degree,
                             section_knots: Some(u.knots.clone()),
                             error: u.error,
                             rms_error: u.error,
@@ -441,7 +442,7 @@ mod browser {
                             earlier: vec![],
                             search: None,
                         };
-                        Ok(outcome(&s.config, &s.options, &s.airfoil, raw, elapsed, true))
+                        Ok(outcome(&s.options, &s.airfoil, raw, elapsed, true))
                     }
                 };
                 s.done = Some(done);
