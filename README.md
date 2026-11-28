@@ -324,6 +324,13 @@ Python results), and differs on purpose where the behaviour was a defect:
   same settings of its own airfoil only, and a sweep compares the runs of
   the airfoil on screen. The table and the runs plot show the runs of every
   airfoil; the Airfoil column's filter narrows them to one.
+- An airfoil is called by its file, not by the first line of the file: a
+  file is named after its airfoil, while the first line says anything
+  about it (`as5045.dat` begins "AS5045 (15%) | Ref: http://..."). The file
+  name stands in the Data section, the Airfoil column, the statuses and the
+  report's title; the first line is in the Data section's tooltip and stays
+  the first line of the files written. An airfoil made by New NACA airfoil
+  is `naca2412`; a pasted one, without a file, is called by its first line.
 - Batch conversion keeps every finished fit in the project, on its
   airfoil, beside the file it writes (a fit that missed its tolerance writes
   no file and is kept too), so a batch can be sorted, filtered and looked

@@ -188,8 +188,12 @@ impl App {
                     Some(a) => (a.display_name().to_string(), format!("{} points, {} decimals", a.coordinates.len(), a.precision)),
                     None => ("No airfoil loaded".to_string(), "Open a .dat file or a project".to_string()),
                 };
+                // The tooltip: what the file says of its airfoil in its first
+                // line, and where the file is.
                 let source = self.airfoil_source();
-                let tip = crate::store::shown_path(&source).to_string();
+                let said = self.airfoil.as_ref().and_then(|a| a.description());
+                let tip = [said.unwrap_or(""), crate::store::shown_path(&source)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("
+");
                 // A project of several airfoils lists them, to show another.
                 let ids: Vec<String> = self.projects.airfoils().iter().map(|a| a.id.clone()).collect();
                 let several = ids.len() > 1;

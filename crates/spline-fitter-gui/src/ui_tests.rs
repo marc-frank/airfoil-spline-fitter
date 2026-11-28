@@ -55,7 +55,7 @@ fn reference_session() {
 
     h.state_mut().new_naca_airfoil("2412", 81, true);
     h.run_steps(3);
-    assert_eq!(h.state().status, "Created: NACA 2412 (161 points, 2 sections: [81, 81])");
+    assert_eq!(h.state().status, "Created: naca2412 (161 points, 2 sections: [81, 81])");
     assert_eq!(h.state().settings.tolerance, 1e-6);
     shot(&mut h, "2_naca");
 
@@ -171,7 +171,7 @@ fn light_theme_and_dialogs() {
     h.run_steps(3);
     shot(&mut h, "6a_light_settings");
     // The section count runs the rules only; the next fit splits.
-    assert_eq!(h.state().status, "Created: NACA 0012 (121 points, 2 sections: [61, 61])");
+    assert_eq!(h.state().status, "Created: naca0012 (121 points, 2 sections: [61, 61])");
     assert_eq!(h.state().airfoil.as_ref().unwrap().num_sections(), 2);
     h.state_mut().settings.sections.value.set(2);
     h.run_steps(3);
@@ -300,7 +300,7 @@ fn light_theme_and_dialogs() {
     h.run_steps(4);
     shot(&mut h, "6r_report");
     assert_eq!(h.state().bottom_view, 1);
-    assert!(h.state().report_panel.as_ref().is_some_and(|r| r.title == "NACA 0012"));
+    assert!(h.state().report_panel.as_ref().is_some_and(|r| r.title == "naca0012"));
     assert!(!h.state().modal_open(), "no window of its own");
     h.state_mut().set_bottom_view(2);
     h.run_steps(4);
@@ -1317,14 +1317,14 @@ fn a_project_holds_several_airfoils() {
         // A run names the airfoil it fitted; the same settings on another
         // airfoil are a run of their own.
         let of: Vec<(usize, &str)> = app.projects.runs().iter().map(|r| (r.number, app.projects.airfoil_name(&r.airfoil))).collect();
-        assert_eq!(of, vec![(1, "NACA 2412"), (2, "NACA 0012"), (3, "NACA 0012")]);
+        assert_eq!(of, vec![(1, "naca2412"), (2, "naca0012"), (3, "naca0012")]);
         let airfoil = COLUMNS.iter().position(|c| c.name == "Airfoil").unwrap();
         let cells: Vec<String> = app.visible_rows().iter().map(|(_, cells)| cells[airfoil].1.clone()).collect();
-        assert_eq!(cells, vec!["NACA 2412", "NACA 0012", "NACA 0012"]);
+        assert_eq!(cells, vec!["naca2412", "naca0012", "naca0012"]);
     }
     shot(&mut h, "s_two_airfoils");
     // The sidebar lists the airfoils once there are several.
-    assert!(h.query_all_by_label("NACA 0012").next().is_some());
+    assert!(h.query_all_by_label("naca0012").next().is_some());
     // Selecting a run of the other airfoil shows that airfoil and the fit.
     let first = h.state().projects.runs()[0].run_id.clone();
     h.state_mut().select_run(&first);
@@ -1339,7 +1339,7 @@ fn a_project_holds_several_airfoils() {
     // The list shows an airfoil with its latest fit.
     h.state_mut().switch_airfoil(&ids[1]);
     h.run_steps(3);
-    assert_eq!(h.state().status, "Showing NACA 0012 (81 points), run 3");
+    assert_eq!(h.state().status, "Showing naca0012 (81 points), run 3");
     assert_eq!(h.state().fit.as_ref().unwrap().section_counts(), vec![12, 12]);
     // The same airfoil opened again is the one the project holds.
     h.state_mut().new_naca_airfoil("2412", 41, true);
@@ -1372,7 +1372,7 @@ fn a_project_holds_several_airfoils() {
     // Removing an airfoil takes its runs along; restoring brings both back.
     h.state_mut().switch_airfoil(&ids[1]);
     h.run_steps(3);
-    assert_eq!(h.query_all_by_label("NACA 0012").count(), 2, "its two runs in the table");
+    assert_eq!(h.query_all_by_label("naca0012").count(), 2, "its two runs in the table");
     h.state_mut().confirm_remove_airfoil();
     h.run_steps(3);
     assert!(matches!(h.state().dialog, Some(crate::dialogs::Dialog::Confirm(_))), "it has runs: asked first");
@@ -1381,18 +1381,18 @@ fn a_project_holds_several_airfoils() {
     h.run_steps(3);
     {
         let app = h.state();
-        assert_eq!(app.status, "Removed NACA 0012 and its 2 runs from the project; Edit > Restore deleted runs brings them back");
+        assert_eq!(app.status, "Removed naca0012 and its 2 runs from the project; Edit > Restore deleted runs brings them back");
         assert_eq!((app.projects.airfoils().len(), app.projects.runs().len()), (1, 2));
         assert_eq!(app.airfoil.as_ref().unwrap().name, "NACA 2412");
     }
     // The table shows the runs that are left, and the restored ones again.
-    assert!(h.query_all_by_label("NACA 0012").next().is_none());
+    assert!(h.query_all_by_label("naca0012").next().is_none());
     h.state_mut().restore_deleted_runs();
     h.run_steps(3);
-    assert_eq!(h.query_all_by_label("NACA 0012").count(), 2);
+    assert_eq!(h.query_all_by_label("naca0012").count(), 2);
     {
         let app = h.state();
-        assert_eq!(app.status, "Restored NACA 0012 and its 2 runs");
+        assert_eq!(app.status, "Restored naca0012 and its 2 runs");
         assert_eq!(app.projects.airfoils().iter().map(|a| a.id.clone()).collect::<Vec<_>>(), ids);
         assert_eq!(app.projects.runs().iter().map(|r| r.number).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
         assert_eq!(app.airfoil.as_ref().unwrap().name, "NACA 0012");
@@ -1405,7 +1405,7 @@ fn a_project_holds_several_airfoils() {
     h.run_steps(3);
     assert!(h.state().dialog.is_none());
     assert_eq!(h.state().projects.airfoils().len(), 2);
-    assert_eq!(h.state().status, "Removed NACA 4415 from the project; Edit > Restore deleted runs brings them back");
+    assert_eq!(h.state().status, "Removed naca4415 from the project; Edit > Restore deleted runs brings them back");
 }
 
 /// A batch keeps every fit in the project, each on its own airfoil, beside
@@ -1435,10 +1435,12 @@ fn a_batch_adds_its_fits_to_the_project() {
         assert_eq!(std::fs::read_dir(&target).unwrap().count(), 3);
         assert_eq!(app.projects.label(), "Unsaved project*\n3 airfoils, 3 optimization runs");
         let of: Vec<&str> = app.projects.runs().iter().map(|r| app.projects.airfoil_name(&r.airfoil)).collect();
-        assert_eq!(of, vec!["NACA 0012", "NACA 2412", "NACA 4415"]);
+        assert_eq!(of, vec!["naca0012", "naca2412", "naca4415"]);
         assert!(app.projects.runs().iter().all(|r| !r.loss_history.is_empty() && r.result.report.is_some()));
         // No airfoil was on screen: the last one fitted shows, with its fit.
-        assert_eq!(app.airfoil.as_ref().unwrap().name, "NACA 4415");
+        // It is called by its file; the first line of the file says more.
+        let shown = app.airfoil.as_ref().unwrap();
+        assert_eq!((shown.display_name(), shown.description(), shown.name.as_str()), ("naca4415", Some("NACA 4415"), "NACA 4415"));
         assert_eq!(app.projects.shown_run.as_deref(), Some(app.projects.runs()[2].run_id.as_str()));
         assert_eq!(app.airfoil_source(), source.join("naca4415.dat").to_string_lossy());
     }

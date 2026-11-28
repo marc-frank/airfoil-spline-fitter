@@ -219,9 +219,17 @@ impl AirfoilData {
         }
     }
 
-    /// The name, else the file name, else `Airfoil`.
+    /// What the airfoil is called: its file name (a file is named after
+    /// its airfoil; its first line, the `name`, says anything about it),
+    /// else its name, else `Airfoil`.
     pub fn display_name(&self) -> &str {
-        [&self.name, &self.filename].into_iter().find(|s| !s.is_empty()).map_or("Airfoil", |s| s.as_str())
+        [&self.filename, &self.name].into_iter().find(|s| !s.is_empty()).map_or("Airfoil", |s| s.as_str())
+    }
+
+    /// The first line of its file, where that says more than its file
+    /// name does.
+    pub fn description(&self) -> Option<&str> {
+        Some(self.name.as_str()).filter(|n| !n.is_empty() && !self.filename.is_empty() && *n != self.filename)
     }
 
     /// Point counts per section in Python list form: `[81, 81]`.
@@ -234,6 +242,23 @@ impl AirfoilData {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// An airfoil is called by its file; the first line of the file is
+    /// what the file says of it, and the name of an airfoil without a file.
+    #[test]
+    fn an_airfoil_is_called_by_its_file() {
+        let points = bspline_varpro::airfoil::Naca4::new("0012", true).unwrap().points(11);
+        let named = |filename: &str, name: &str| AirfoilData::new(points.clone(), 2, filename, name, 6).unwrap();
+        let read = named("as5045", "AS5045 (15%) | Ref: http://www.krnet.org/as504x/");
+        assert_eq!((read.display_name(), read.description()), ("as5045", Some("AS5045 (15%) | Ref: http://www.krnet.org/as504x/")));
+        assert_eq!(read.file_base(), "as5045");
+        // A file without a first line of its own says nothing more.
+        assert_eq!((named("as5045", "as5045").display_name(), named("as5045", "as5045").description()), ("as5045", None));
+        assert_eq!((named("as5045", "").display_name(), named("as5045", "").description()), ("as5045", None));
+        // Pasted: no file.
+        assert_eq!((named("", "Pasted airfoil").display_name(), named("", "Pasted airfoil").description()), ("Pasted airfoil", None));
+        assert_eq!(named("", "").display_name(), "Airfoil");
+    }
     use bspline_varpro::airfoil::Naca4;
 
     /// A wedge outline: straight sides meeting at the nose, `step` apart in x,

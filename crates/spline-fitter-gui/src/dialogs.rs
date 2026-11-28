@@ -818,7 +818,7 @@ impl App {
         } else {
             fit.report = Some(spline_fitter::analysis::fit_report(&airfoil.sections, fit, Some(airfoil.precision), None));
         }
-        let title = [&airfoil.name, &airfoil.filename].into_iter().find(|s| !s.is_empty()).cloned().unwrap_or_else(|| "Fit report".into());
+        let title = [&airfoil.filename, &airfoil.name].into_iter().find(|s| !s.is_empty()).cloned().unwrap_or_else(|| "Fit report".into());
         let report = fit.report.clone().expect("made above");
         let shape = spline_fitter::bspline_varpro::airfoil::thickness_and_camber(&curves).ok();
         self.report_panel = Some(ReportPanel { key, title, report, shape, view: View::default() });

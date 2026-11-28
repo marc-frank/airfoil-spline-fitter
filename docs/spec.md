@@ -1376,7 +1376,7 @@ The paste shortcut reaches the action only when the focused widget does not cons
 
 ### 19.4 Sidebar controls
 
-**Data** (section caption `DATA`): a bold file name label (`FileName`, initially `No airfoil loaded`), below it a muted label (initially `Open a .dat file or a project`), and at the right a button `Open...` (tooltip `Open an airfoil coordinate file (Ctrl+O)`) that does File > Open airfoil. After loading, the name label shows `name or filename or "Airfoil"`, the muted label `"{N} points, {precision} decimals"`, and both have the file path as tooltip (empty for pasted or generated airfoils).
+**Data** (section caption `DATA`): a bold file name label (`FileName`, initially `No airfoil loaded`), below it a muted label (initially `Open a .dat file or a project`), and at the right a button `Open...` (tooltip `Open an airfoil coordinate file (Ctrl+O)`) that does File > Open airfoil. After loading, the name label shows `name or filename or "Airfoil"`, the muted label `"{N} points, {precision} decimals"`, and both have the file path as tooltip (empty for pasted or generated airfoils). [Rust: an airfoil is called by its file, `filename or name or "Airfoil"`: a file is named after its airfoil, and its first line (the `name`) says anything about it, often a description with a source. So it is called in the Data section, the list of airfoils, the Airfoil column, the statuses of 19.11 and 19.16, the fit report's title and the optimizer log; an airfoil made by New NACA airfoil is `naca{code}`, a pasted one its first line or `Pasted airfoil`. The first line, where the airfoil has a file name and it differs, is the first line of the tooltip, above the path. The `name` is kept as read, in the project and as the first line of the files written (19.15, 19.18).]
 
 **Method** (caption `METHOD`), rows in order:
 
@@ -1523,7 +1523,7 @@ Open dialog: title `Open airfoil`, home directory, filter `Airfoil data (*.dat)`
 3. Set the Sections maximum to `max(1, len(coords) - 1)` (which lowers the value to `S` when needed; a Sections change has no effect of its own, 19.11.6); the window's airfoil becomes `airfoil`.
 4. Clear the fit, `set_save_enabled(False)`, reset the project (19.16.1), show the file card, `plot_airfoil(coords)` (clears fit items and the loss trace, sets the data points, auto-ranges).
 5. Quietly (19.8) update the automatic tolerance (if Auto is checked).
-6. Status `"{verb}: {name or filename} ({len(coords)} points, {S} sections: {sizes})"`, where `sizes` is the Python list text of point counts per section (e.g. `[81, 81]`). Return true.
+6. Status `"{verb}: {name or filename} ({len(coords)} points, {S} sections: {sizes})"` [Rust: `{filename or name}`, 19.5], where `sizes` is the Python list text of point counts per section (e.g. `[81, 81]`). Return true.
 7. Any exception in 2-6: status `Failed to load: {e}`, error chime, return false.
 
 `open_path(path)`: while fitting: status `Cancel the running fit to open a file`. Path not a file: status `File not found: {path}`, remove it from recent files, error chime. Extension `.asfproj` (case-insensitive): open the project (19.16.2). Else `load_airfoil`.
