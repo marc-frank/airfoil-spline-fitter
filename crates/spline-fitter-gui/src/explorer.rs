@@ -227,18 +227,20 @@ pub struct ExplorerState {
     /// How far the runs were scrolled on the last frame, in points: rows
     /// down, or (pivoted) columns sideways.
     pub scrolled: f32,
+    /// The same of the settings: columns sideways, or (pivoted) rows down.
+    pub scrolled_across: f32,
     /// What the table's box holds beside its cells: the width of the row
     /// names (pivoted) and the height of the header (not pivoted).
     pub(crate) names: egui::Vec2,
     /// The columns in the order shown (header sections can be dragged).
     order: Vec<usize>,
     /// Where each header section was on the last frame, in shown order.
-    sections: Vec<(usize, egui::Rect)>,
+    pub(crate) sections: Vec<(usize, egui::Rect)>,
     /// Where the run table's own scroll bar moved its rows to.
     /// Offsets a scroll bar of the table asked for: sideways, down.
     scroll_to: [Option<f32>; 2],
     /// Bring the current run's row into view on the next frame.
-    reveal: bool,
+    pub(crate) reveal: bool,
     /// The tolerance searches shown open, their runs below them.
     pub expanded: BTreeSet<String>,
     /// The run table's rows, as last made.
@@ -255,9 +257,6 @@ struct Table {
     kinds: Vec<RowKind>,
     /// How far the runs of a search stand in.
     indent: f32,
-    /// Of the ids of the rows and the indent: other rows are another table
-    /// to its scroll state.
-    generation: u64,
     /// The column widths, for an order of the columns and a font scale.
     widths: std::cell::RefCell<Option<(Vec<usize>, u32, Vec<f32>)>>,
     /// Pivoted: where each run's column begins and, last, where the last
@@ -305,6 +304,7 @@ impl Default for ExplorerState {
             details_height: 15.0,
             table_rect: egui::Rect::NOTHING,
             scrolled: 0.0,
+            scrolled_across: 0.0,
             names: egui::Vec2::ZERO,
             order: (0..COLUMNS.len()).collect(),
             sections: Vec::new(),
@@ -538,14 +538,7 @@ impl App {
             })
             .collect();
         let indent = if kinds.iter().any(|k| *k != RowKind::Run) { size::GLYPH + size::TIGHT } else { 0.0 };
-        let generation = {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            order.hash(&mut h);
-            indent.to_bits().hash(&mut h);
-            h.finish()
-        };
-        let table = std::rc::Rc::new(Table { key, rows, order, kinds, indent, generation, widths: Default::default(), lefts: Default::default() });
+        let table = std::rc::Rc::new(Table { key, rows, order, kinds, indent, widths: Default::default(), lefts: Default::default() });
         self.explorer.table = Some(table.clone());
         table
     }
@@ -1324,9 +1317,11 @@ impl App {
             });
         }
         let grid = ui.scope_id().with(("run_grid", pivoted));
-        // Other rows are another table to its scroll state.
+        // The table stays where it is scrolled to when its rows change
+        // (sorted another way, filtered, a run added): the columns in view
+        // stay in view.
         let mut area = egui::ScrollArea::both()
-            .id_salt(("run_grid", pivoted, table.generation))
+            .id_salt(("run_grid", pivoted))
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
         if let Some(x) = self.explorer.scroll_to[0].take() {
@@ -1410,7 +1405,7 @@ impl App {
             }
         });
         let offset = scrolled.state.clamped_offset();
-        self.explorer.scrolled = if pivoted { offset.x } else { offset.y };
+        (self.explorer.scrolled, self.explorer.scrolled_across) = if pivoted { (offset.x, offset.y) } else { (offset.y, offset.x) };
         // The band: the settings in view, scrolled as the cells are drawn.
         let (along, start) = if pivoted { (viewport.y_range(), drawn.y) } else { (viewport.x_range(), drawn.x) };
         let band_view = if pivoted {

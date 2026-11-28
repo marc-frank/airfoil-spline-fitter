@@ -709,6 +709,9 @@ impl App {
         self.refresh_comparison();
         if let Some((row, _)) = &first {
             self.select_run(row);
+            // In view, wherever the table of the project before was
+            // scrolled to.
+            self.explorer.reveal = true;
         }
         if recent {
             self.store.add_recent(path);

@@ -1968,3 +1968,75 @@ fn the_runs_plot_plots_any_column_and_sorted() {
         assert_eq!((app.explorer.x_axis, COLUMNS[app.explorer.y_column].name), (XAxis::Sorted, "Time"));
     }
 }
+
+/// Sorting by a column (a click on its header) and filtering leave the
+/// table where it is scrolled to: the columns stay in place.
+#[test]
+fn sorting_leaves_the_columns_in_place() {
+    use crate::runs::COLUMNS;
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(2);
+    {
+        let app = h.state_mut();
+        app.settings.optimizer = OptimizerType::DirectLsq;
+        app.settings.control_points.value.set(10);
+        app.settings.control_points.toggle(true);
+        app.settings.control_points.end.set(45);
+    }
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    h.run_steps(3);
+    let table = h.state().explorer.table_rect;
+    let wheel = |h: &mut Harness<'static, App>, delta: egui::Vec2| {
+        h.input_mut().events.push(egui::Event::PointerMoved(table.center()));
+        h.run_steps(1);
+        h.input_mut().events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta,
+            modifiers: Default::default(),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        h.run_steps(40);
+    };
+    // Scrolled sideways to later columns and down the runs.
+    wheel(&mut h, egui::vec2(-8.0, 0.0));
+    wheel(&mut h, egui::vec2(0.0, -4.0));
+    let at = (h.state().explorer.scrolled_across, h.state().explorer.scrolled);
+    assert!((at.0 - 320.0).abs() < 1.0 && (at.1 - 160.0).abs() < 1.0, "{at:?}");
+    // A click on a header in view sorts by its column.
+    let (column, header) = h.state().explorer.sections.iter().copied().find(|(_, r)| table.contains(r.center()) && r.left() > table.left() + 60.0).unwrap();
+    let sorted = |h: &Harness<'static, App>| h.state().explorer.sort;
+    let before = sorted(&h);
+    click_at(&mut h, header.left() + 12.0, header.center().y);
+    h.run_steps(5);
+    assert_ne!(sorted(&h), before);
+    assert_eq!(sorted(&h).0, column, "{}", COLUMNS[column].name);
+    assert_eq!((h.state().explorer.scrolled_across, h.state().explorer.scrolled), at, "the table stays where it was");
+    let again = h.state().explorer.sections.iter().find(|(c, _)| *c == column).unwrap().1;
+    assert_eq!(again, header, "the header that was clicked is still under the pointer");
+    // A sort that puts the runs in another order (the header clicked may
+    // hold one value for all of them): the last run first.
+    let order = |h: &Harness<'static, App>| h.state().visible_rows().iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+    let was = order(&h);
+    {
+        let app = h.state_mut();
+        app.explorer.sort = (0, false);
+        app.explorer.forget_points();
+        app.refresh_comparison();
+    }
+    h.run_steps(5);
+    assert_eq!(order(&h), was.iter().rev().cloned().collect::<Vec<_>>());
+    assert_eq!((h.state().explorer.scrolled_across, h.state().explorer.scrolled), at, "the table stays where it was");
+    // The other way round, and filtered: still in place.
+    click_at(&mut h, header.left() + 12.0, header.center().y);
+    h.run_steps(5);
+    assert_eq!((sorted(&h).0, h.state().explorer.scrolled_across), (column, at.0));
+    h.state_mut().explorer.filters.text = "lsq".into();
+    h.state_mut().explorer.forget_points();
+    h.state_mut().refresh_comparison();
+    h.run_steps(5);
+    assert_eq!((h.state().explorer.scrolled_across, h.state().explorer.scrolled), at);
+}
