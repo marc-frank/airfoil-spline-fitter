@@ -220,6 +220,12 @@ pub struct ExplorerState {
     popup: Option<ColumnPopup>,
     /// Height of the run details on the last frame (the table takes the rest).
     details_height: f32,
+    /// Height of the airfoil's description on the last frame, with the
+    /// space above it (none: 0).
+    note_height: f32,
+    /// What the table's box holds beside its cells: the width of the row
+    /// names (pivoted) and the height of the header (not pivoted).
+    names: egui::Vec2,
     /// The columns in the order shown (header sections can be dragged).
     order: Vec<usize>,
     /// Where each header section was on the last frame, in shown order.
@@ -289,6 +295,8 @@ impl Default for ExplorerState {
             current: None,
             popup: None,
             details_height: 15.0,
+            note_height: 0.0,
+            names: egui::Vec2::ZERO,
             order: (0..COLUMNS.len()).collect(),
             sections: Vec::new(),
             scroll_to: None,
@@ -345,6 +353,13 @@ impl ExplorerState {
 /// does not change the widths).
 const HEADER_HEIGHT: f32 = 28.0;
 const ROW_HEIGHT: f32 = 28.0;
+
+/// The height of the run table's box: what the pivoted table needs, a row
+/// per column, the strip of its scroll bar and the box's border. The table
+/// of runs has the same, so the box stays as it is when Pivot is switched.
+pub(crate) fn table_box_height() -> f32 {
+    COLUMNS.len() as f32 * ROW_HEIGHT + size::SCROLL_TRACK + 2.0
+}
 const CELL_EXTRA: f32 = 2.0 * size::GAP;
 /// Centers of the filter chevron and the sort arrow, from the right edge.
 const CHEVRON_INSET: f32 = 9.0;
@@ -894,10 +909,11 @@ impl App {
             muted(ui, &p, self.projects.label());
             self.filter_bar(ui);
             ui.add_space(size::GAP - size::GROUP);
-            // The table takes the height the details and buttons leave (a
-            // group's space before each).
-            let below = self.explorer.details_height + size::CONTROL_HEIGHT + 2.0 * size::GROUP;
-            let table_height = (ui.available_height() - below).max(80.0);
+            // The table is as tall as its pivoted view needs, less where the
+            // details, the buttons and the airfoil's description below it
+            // (a group's space before each) leave less.
+            let below = self.explorer.details_height + size::CONTROL_HEIGHT + 2.0 * size::GROUP + self.explorer.note_height;
+            let table_height = (ui.available_height() - below).max(80.0).min(table_box_height());
             let width = ui.available_width();
             let (rect, _) = ui.allocate_exact_size(egui::vec2(width, table_height), Sense::hover());
             let radius = egui::CornerRadius::same(size::RADIUS);
@@ -937,30 +953,53 @@ impl App {
                     }
                 }
             }
-            // No runs yet: what will be here.
+            // No runs yet: what will be here, where the cells will be (beside
+            // the row names, below the header).
             if self.projects.runs().is_empty() {
-                crate::plots::centred_hint(ui.painter(), rect, EMPTY_TABLE_HINT, p.text_3, size::PAD);
+                let cells = egui::Rect::from_min_max(rect.min + self.explorer.names, rect.max);
+                crate::plots::centred_hint(ui.painter(), cells, EMPTY_TABLE_HINT, p.text_3, size::PAD);
             }
             ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, p.rule), egui::StrokeKind::Inside);
+            // What the file of the airfoil on screen says of it, under the table.
             let top = ui.cursor().top();
-            self.details(ui);
-            self.explorer.details_height = (ui.cursor().top() - top - size::GROUP).max(0.0);
-            let fitting = self.fitting();
-            let k = self.projects.selected.len();
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = size::GROUP;
-                if widgets::push_button(ui, &p, !fitting && k == 1, "Load settings")
-                    .on_hover_text("Set the sidebar to the selected run's settings (or double-click the run)")
-                    .clicked()
-                {
-                    let id = self.projects.selected.iter().next().unwrap().clone();
-                    self.load_settings(&id);
-                }
-                if widgets::push_button(ui, &p, !fitting && k > 0, "Delete")
-                    .on_hover_text("Delete the selected runs from the project (Delete key).\nEdit > Restore deleted runs brings them back.")
-                    .clicked()
-                {
-                    self.confirm_delete_runs();
+            if let Some(a) = self.airfoil.as_ref().filter(|a| a.description().is_some()) {
+                ui.spacing_mut().item_spacing.y = size::TIGHT;
+                let small = |text: &str, color| RichText::new(text).size(crate::theme::typeface::MUTED).color(color);
+                ui.add(egui::Label::new(small(a.display_name(), p.text)).truncate());
+                ui.add(egui::Label::new(small(a.description().unwrap_or(""), p.text_3)).wrap());
+                ui.spacing_mut().item_spacing.y = size::GROUP;
+            }
+            self.explorer.note_height = if ui.cursor().top() > top { ui.cursor().top() - top - size::TIGHT + size::GROUP } else { 0.0 };
+            // The buttons at the panel's end, and above them the details of
+            // the selection (as tall as they were on the last frame).
+            ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                let fitting = self.fitting();
+                let k = self.projects.selected.len();
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = size::GROUP;
+                    if widgets::push_button(ui, &p, !fitting && k == 1, "Load settings")
+                        .on_hover_text("Set the sidebar to the selected run's settings (or double-click the run)")
+                        .clicked()
+                    {
+                        let id = self.projects.selected.iter().next().unwrap().clone();
+                        self.load_settings(&id);
+                    }
+                    if widgets::push_button(ui, &p, !fitting && k > 0, "Delete")
+                        .on_hover_text("Delete the selected runs from the project (Delete key).\nEdit > Restore deleted runs brings them back.")
+                        .clicked()
+                    {
+                        self.confirm_delete_runs();
+                    }
+                });
+                let room = egui::vec2(ui.available_width(), self.explorer.details_height);
+                let details = ui.allocate_ui_with_layout(room, Layout::top_down(Align::LEFT), |ui| {
+                    ui.set_width(room.x);
+                    self.details(ui);
+                    ui.min_rect().height()
+                });
+                if details.inner != self.explorer.details_height {
+                    self.explorer.details_height = details.inner;
+                    ui.ctx().request_repaint();
                 }
             });
         });
@@ -1129,6 +1168,7 @@ impl App {
         let reveal = self.table_keys(ui, order, false, page).or_else(|| self.take_reveal(order));
         let columns: Vec<usize> = self.explorer.order.clone();
         self.explorer.sections.clear();
+        self.explorer.names = egui::vec2(0.0, HEADER_HEIGHT);
         let mut toggle: Option<(String, bool)> = None;
         // Columns fit their contents when the runs change: the header with
         // room for its glyphs, or the widest cell.
@@ -1263,6 +1303,7 @@ impl App {
         let measure = |s: &str, font: &egui::FontId| crate::fonts::layout_width(ui, s, font, false);
         let header_width = |c: usize| crate::fonts::layout_width(ui, COLUMNS[c].name, &text, false) + HEADER_EXTRA;
         let name_width = columns.iter().map(|&c| header_width(c)).fold(0.0, f32::max);
+        self.explorer.names = egui::vec2(name_width, 0.0);
         let widths: Vec<f32> = rows
             .iter()
             .map(|(_, cells)| {

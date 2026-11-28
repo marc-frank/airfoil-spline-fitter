@@ -328,9 +328,10 @@ Python results), and differs on purpose where the behaviour was a defect:
   file is named after its airfoil, while the first line says anything
   about it (`as5045.dat` begins "AS5045 (15%) | Ref: http://..."). The file
   name stands in the Data section, the Airfoil column, the statuses and the
-  report's title; the first line is in the Data section's tooltip and stays
-  the first line of the files written. An airfoil made by New NACA airfoil
-  is `naca2412`; a pasted one, without a file, is called by its first line.
+  report's title; the first line is in the Data section's tooltip and under
+  the explorer's table, and stays the first line of the files written. An
+  airfoil made by New NACA airfoil is `naca2412`; a pasted one, without a
+  file, is called by its first line.
 - Batch conversion keeps every finished fit in the project, on its
   airfoil, beside the file it writes (a fit that missed its tolerance writes
   no file and is kept too), so a batch can be sorted, filtered and looked
@@ -347,6 +348,12 @@ Python results), and differs on purpose where the behaviour was a defect:
   change instead of on every frame, and writing a project no longer expands
   every number to 800 digits to look for a rounding tie: a project of
   12 000 runs draws in under 10 ms a frame and saves in about 9 s.
+- The run table's box is as tall as its pivoted view needs (a row per
+  column), pivoted or not, instead of filling the panel and standing half
+  empty when pivoted; under it stands what the file of the airfoil on
+  screen says of it, and the buttons stay at the panel's end with the run
+  details above them. The empty table's hint stands beside the row names
+  when pivoted, not over them.
 - The run table has one Control points column: per section, of the fit
   (a search: of the fit it ended on). Python showed the count as set (for
   a tolerance run, its start count) and the fitted count of the whole

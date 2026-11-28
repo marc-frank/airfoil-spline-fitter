@@ -1372,7 +1372,7 @@ fn a_project_holds_several_airfoils() {
     // Removing an airfoil takes its runs along; restoring brings both back.
     h.state_mut().switch_airfoil(&ids[1]);
     h.run_steps(3);
-    assert_eq!(h.query_all_by_label("naca0012").count(), 2, "its two runs in the table");
+    assert_eq!(h.query_all_by_label("naca0012").count(), 3, "its two runs in the table, and above its description");
     h.state_mut().confirm_remove_airfoil();
     h.run_steps(3);
     assert!(matches!(h.state().dialog, Some(crate::dialogs::Dialog::Confirm(_))), "it has runs: asked first");
@@ -1389,7 +1389,7 @@ fn a_project_holds_several_airfoils() {
     assert!(h.query_all_by_label("naca0012").next().is_none());
     h.state_mut().restore_deleted_runs();
     h.run_steps(3);
-    assert_eq!(h.query_all_by_label("naca0012").count(), 2);
+    assert_eq!(h.query_all_by_label("naca0012").count(), 3);
     {
         let app = h.state();
         assert_eq!(app.status, "Restored naca0012 and its 2 runs");
@@ -1475,4 +1475,70 @@ fn a_batch_adds_its_fits_to_the_project() {
     let shown = app.projects.shown().unwrap();
     assert_eq!((shown.airfoil.as_str(), shown.search.as_deref()), (ids[0].as_str(), Some(app.projects.searches()[0].search_id.as_str())));
     assert_eq!(app.fit.as_ref(), Some(&shown.result));
+}
+
+/// The run table's box is as tall as its pivoted view needs, pivoted or
+/// not; what the file of the airfoil on screen says of it stands under it,
+/// and the buttons stand at the panel's end with the details above them.
+#[test]
+fn the_explorer_fits_its_table_and_describes_the_airfoil() {
+    use egui_kittest::kittest::Queryable;
+    let dir = tempfile::tempdir().unwrap();
+    let said = "AS5045 (15%) | Ref: http://www.krnet.org/as504x/ [original link: http://amber.aae.uiuc.edu/~m-selig/]";
+    let points = spline_fitter::bspline_varpro::airfoil::Naca4::new("2415", true).unwrap().points(41);
+    let lines: String = points.iter().map(|p| format!("{:.6} {:.6}\n", p.x, p.y)).collect();
+    let path = dir.path().join("as5045.dat");
+    std::fs::write(&path, format!("{said}\n{lines}")).unwrap();
+    // A window taller than the whole table.
+    const HEIGHT: f32 = 1100.0;
+    let mut h = Harness::builder().with_size([1500.0, HEIGHT]).wgpu().build_eframe(|cc| {
+        let app = App::new(cc);
+        spline_fitter::formatting::set_decimal_point('.');
+        app
+    });
+    // No runs: the table says so beside its row names, not over them.
+    h.state_mut().explorer.pivot = true;
+    h.run_steps(3);
+    shot(&mut h, "x_empty_pivoted");
+    h.state_mut().explorer.pivot = false;
+    h.run_steps(3);
+    shot(&mut h, "x_empty_rows");
+    h.state_mut().open_path(&path);
+    h.run_steps(3);
+    assert_eq!(h.state().airfoil.as_ref().unwrap().display_name(), "as5045");
+    assert!(h.query_by_label(said).is_some(), "the first line of the file, under the table");
+    h.state_mut().on_fit();
+    finish(&mut h);
+    let said_at = |h: &Harness<'static, App>| h.get_by_label(said).rect().top();
+    let buttons = |h: &Harness<'static, App>| h.get_by_label("Load settings").rect();
+    let details = |h: &Harness<'static, App>, label: &str| h.get_by_label(label).rect();
+    // The box ends where its pivoted rows do, well above the panel's end.
+    let under = said_at(&h);
+    assert!(under < HEIGHT - 150.0, "{under}");
+    // The buttons at the panel's end (its margin and the status bar below
+    // them), the details right above.
+    let end = buttons(&h).bottom();
+    assert!((HEIGHT - 50.0..HEIGHT - 20.0).contains(&end), "{end}");
+    let none = details(&h, "Select a run to view details");
+    assert!((buttons(&h).top() - none.bottom() - 8.0).abs() < 1.0, "{none:?}");
+    shot(&mut h, "x_table_rows");
+    h.state_mut().explorer.pivot = true;
+    h.run_steps(3);
+    shot(&mut h, "x_table_pivoted");
+    assert_eq!(said_at(&h), under, "the box keeps its height when Pivot is switched");
+    // A selected run: its details grow upwards from the buttons.
+    let id = h.state().projects.runs()[0].run_id.clone();
+    h.state_mut().select_run(&id);
+    h.run_steps(4);
+    shot(&mut h, "x_table_selected");
+    assert_eq!(buttons(&h).bottom(), end);
+    // (The lowest of the labels that read so: the optimizer is in the sidebar and the table too.)
+    let title = h.get_all_by_label("VarPro LM").map(|n| n.rect()).max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+    assert!(title.top() < none.top() - 30.0 && title.top() > under, "{title:?}");
+    // An airfoil without a file has no description.
+    let text: String = points.iter().map(|p| format!("{:.6} {:.6}\n", p.x, p.y)).collect();
+    h.state_mut().paste_text(&text);
+    h.run_steps(3);
+    assert_eq!(h.state().airfoil.as_ref().unwrap().display_name(), "Pasted airfoil");
+    assert!(h.query_by_label(said).is_none());
 }
