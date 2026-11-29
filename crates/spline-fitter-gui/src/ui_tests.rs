@@ -405,6 +405,34 @@ fn popups() {
     shot(&mut h, "p_comb_panel");
 }
 
+/// The comb's settings choose what the comb shows: another quantity is
+/// taken from the list and the comb drawn anew, with the settings open.
+#[test]
+fn the_comb_settings_choose_the_quantity() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 81, true);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    h.get_by_label("Curvature comb").click();
+    h.run_steps(2);
+    assert!(h.state().main_plot.comb_on);
+    h.get_by_label("Curvature comb settings").click();
+    h.run_steps(3);
+    let open = |h: &Harness<'static, App>| crate::dialogs::settings_open(&h.ctx, "comb_settings");
+    assert!(open(&h));
+    for (i, quantity) in crate::overlays::QUANTITIES.iter().enumerate().skip(1).chain([(0, &crate::overlays::QUANTITIES[0])]) {
+        h.get_by_role_and_label(Role::ComboBox, "Quantity").click();
+        h.run_steps(3);
+        h.get_all_by_label(*quantity).last().unwrap().click();
+        h.run_steps(3);
+        assert_eq!(h.state().main_plot.comb.quantity, i, "{quantity}");
+        assert!(open(&h), "the settings stay open for the next choice");
+    }
+    shot(&mut h, "p_comb_quantity");
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).
@@ -527,7 +555,7 @@ fn settings_and_panels_behave_as_in_python() {
 
     // The comb settings stay open while the plot is used.
     click_at(&mut h, 615.0, 45.0);
-    let open = |h: &Harness<'static, App>| egui::Popup::is_id_open(&h.ctx, egui::Id::unique("comb_settings"));
+    let open = |h: &Harness<'static, App>| crate::dialogs::settings_open(&h.ctx, "comb_settings");
     assert!(open(&h));
     click_at(&mut h, 650.0, 300.0);
     assert!(open(&h), "a click in the plot leaves the comb settings open");

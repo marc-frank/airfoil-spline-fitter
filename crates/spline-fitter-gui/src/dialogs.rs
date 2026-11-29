@@ -1132,6 +1132,11 @@ struct SplitToggle<'a> {
     id: &'a str,
 }
 
+/// Whether the settings drop-down of a toggle (`id`) is open.
+pub fn settings_open(ctx: &egui::Context, id: &str) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique(id))).unwrap_or(false)
+}
+
 /// A toggle with a drop-down of settings beside it; returns whether it was
 /// toggled and whether a setting changed.
 fn split_toggle(
@@ -1162,9 +1167,11 @@ fn split_toggle(
         let right = egui::CornerRadius { nw: 0, sw: 0, ne: size::RADIUS, se: size::RADIUS };
         ui.spacing_mut().button_padding.x = 0.0;
         // The drop-down stays open while the rest of the window is used; its
-        // arrow (checked while it is open) or Escape closes it.
+        // arrow (checked while it is open) or Escape closes it. Whether it
+        // is open is kept here, not as egui's one open popup: a combo box
+        // inside it opens a list, which would take that place and close it.
         let popup_id = egui::Id::unique(id);
-        let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+        let mut open = settings_open(ui.ctx(), id);
         let arrow = ui
             .add(
                 egui::Button::new("")
@@ -1173,13 +1180,19 @@ fn split_toggle(
                     .min_size(egui::vec2(size::ARROW_BUTTON_WIDTH, size::CONTROL_HEIGHT)),
             )
             .on_hover_text(arrow_tip);
+        // Without a text: named for assistive tools by what it opens.
+        arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, arrow_tip));
         if open {
             widgets::outline_checked(ui, p, &arrow, right);
         }
         Glyph::ChevronDown.paint(ui.painter(), arrow.rect.center(), size::GLYPH, if open { p.text } else { p.text_2 });
+        if arrow.clicked() {
+            open = !open;
+        }
         let frame = egui::Frame::popup(ui.style()).inner_margin(0);
-        egui::Popup::from_toggle_button_response(&arrow)
+        egui::Popup::from_response(&arrow)
             .id(popup_id)
+            .open_bool(&mut open)
             .frame(frame)
             .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
             .show(|ui| {
@@ -1187,6 +1200,7 @@ fn split_toggle(
                     changed = content(ui);
                 });
             });
+        ui.ctx().data_mut(|d| d.insert_temp(popup_id, open));
     });
     (toggled, changed)
 }
@@ -1198,7 +1212,7 @@ pub fn comb_toggle(app: &mut App, ui: &mut Ui) {
     let mut settings = plot.comb;
     let toggle = SplitToggle {
         text: "Curvature comb",
-        tooltip: "Display curvature as perpendicular lines from the curve,\nblue and pink on alternate spline sections.\nUse the arrow for quantity, height and density.",
+        tooltip: "Display curvature as perpendicular lines from the curve,\nblue and pink on alternate spline sections.\nUse the arrow for quantity, scale and density.",
         arrow_tooltip: "Curvature comb settings",
         id: "comb_settings",
     };
@@ -1207,7 +1221,7 @@ pub fn comb_toggle(app: &mut App, ui: &mut Ui) {
         form_row(ui, &p, "Quantity", true, "", |ui| {
             changed |= widgets::named_combo(ui, &p, "comb_quantity", "Quantity", &mut settings.quantity, &QUANTITIES, 0.0, "")
         });
-        form_row(ui, &p, "Height", true, "", |ui| {
+        form_row(ui, &p, "Scale", true, "", |ui| {
             let mut h = settings.height;
             let fmt = |v: f64| spline_fitter::formatting::number(v, ".4f");
             let parse = |t: &str| widgets::parse_scientific(t);
