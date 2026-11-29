@@ -1378,6 +1378,8 @@ Central widget, left to right: a horizontal splitter `[sidebar | centre | explor
 | | `&Theme...` | | enabled | 19.19.4 |
 | | `&Scrolling and zooming...` | | enabled | 19.20.3 |
 | `&Help` | `&About` | | enabled | status bar `Airfoil Spline Fitter {__version__}` `[D5]`, that is `Airfoil Spline Fitter 2.0.0` (no dialog) |
+| | `Check for &updates` [Rust, desktop] | | enabled | 19.24 |
+| | `Check when the app &starts` [Rust, desktop] | | checkable, checked | 19.24 |
 
 The paste shortcut reaches the action only when the focused widget does not consume it (a focused text field pastes text instead).
 
@@ -2075,6 +2077,20 @@ Title `Scrolling and zooming`, deleted on close, form with 16 px padding: `Scrol
 `QSettings("MSFra", "AirfoilSplineFitter")` keys: `recent_files` (list), `naca_code` (`2412`), `naca_points` (81), `naca_closed_te` (true), `cad_format` (0), `cad_units` (`mm`), `cad_scale` (1.0), `cad_merge` (false), `cad_close_te` (true), `theme/mode` (`system`), `theme/temperature` (0), `motion/scroll_ms` (350), `motion/zoom_ms` (650). Nothing else is persisted: the sidebar, display toggles, live preview mode, loss and comparison axes, splitter sizes and batch folders start at their defaults in every session. [Rust: the sidebar's fit settings are kept too, as one JSON object under the key `sidebar` (optimizer, goal, Auto, tolerance, knot placement, parameterization, grow, sections, degree, continuity, type, control points, per junction, knot spacing, smoothing, junctions), written whenever one changes and restored at start through the settings' rules; an unreadable entry keeps its default. Sweeps are not kept: they start off. The Advanced badge counts changes from the settings the session started with.] [Rust: the sidebar's stored values have no `grow`; one stored by an earlier version is ignored.]
 
 ---
+
+### 19.24 Updates [Rust, desktop]
+
+The Python application has none of this, and the browser version neither: its page is the latest release.
+
+**The check.** When the app starts, unless `updates/on_start` is false (Help > `Check when the app starts`, checked unless unchecked before), and on Help > `Check for updates`, the app asks `https://api.github.com/repos/marc-frank/airfoil-spline-fitter/releases/latest` (header `Accept: application/vnd.github+json`, at most 20 s) beside the window. The request is made by the system's `curl`, or `wget` where there is no `curl`; with neither, nothing is checked. It carries nothing of the user, the project or the computer. The answer is a newer release when it is neither a draft nor a pre-release and the numbers of its `tag_name` (a leading `v` and anything from a `-` or `+` dropped, missing numbers 0) are greater than the app's version's, compared number by number. A check at the start says nothing when there is none or it fails. A check from the menu sets the status `Checking for updates...`, then opens the window, or says `Airfoil Spline Fitter {version} is the latest release`, or fails with `Could not check for updates: {why}` (error chime).
+
+**The file of this copy.** The release's asset whose name ends with `-{system}-{arch}.{ext}` and whose address starts with `https://github.com/marc-frank/airfoil-spline-fitter/releases/download/` (a name with a path separator or a leading dot is none): Windows `windows-{x64|x86|arm64}` with `.msi` when the folder of the running program is the one the installer recorded (`HKLM\Software\AirfoilSplineFitter`, `InstallDir`), else `.exe`; macOS `macos-universal.dmg`; Linux `linux-{x86_64|aarch64}` with `.deb` when the program runs from under `/usr` and `APPIMAGE` is not set, else `.AppImage`.
+
+**The offer.** While a newer release is known, a button `Update to {version}` stands at the right end of the menu bar, flat as a menu's title (tooltip `Airfoil Spline Fitter {version} is available: see what changed and download it.`). It opens the window.
+
+**The window.** Title `Update`, 560 wide: the line `Airfoil Spline Fitter {version} is available. This is {app version}.`; the release's notes as a document in a box of the field colour, at most 320 tall and scrolled beyond that (headings as captions, list items with a dot, tables with a head in the third text grey and the last column wrapped, `**strong**` semibold, `` `code` `` monospaced, of a link its text); then the buttons: the default one `Download and install` (`.msi`), `Download and open` (`.dmg`, `.deb`), `Download` (`.exe`, `.AppImage`) or, when the release has no file for this copy, `Open the release page` (opens the latest release's page in the browser, status `Opened the release's page in the browser`, and closes the window); and `Later`, which closes it. The offer in the menu bar stays.
+
+**The download** goes into the Downloads folder (the home folder without one) as `{name}.part`, by `curl --location --fail` (or `wget`). Meanwhile the window shows `Downloading {name}`, the progress bar of 19.16.2 at the share of the file's size that has arrived, and `Cancel`, which stops it and removes what arrived; the window stays. Closing the window does the same. A download that fails, or ends with another number of bytes than the release says, removes what arrived and says `The download failed: {why}.` in the error colour above the buttons. Whole, the file takes its name (replacing a file of that name) and the window closes: `.msi`: `msiexec /i {file}` is started, status `Installing Airfoil Spline Fitter {version}: the app closes for it`, and the window is asked to close as by its close button (19.16.1 asks about unsaved runs); `.dmg` and `.deb` are opened (`open`, `xdg-open`), status `Opened {file}`; `.exe` is shown selected in its folder and `.AppImage` made executable and its folder opened, status `Downloaded: {file}`. What does not start: `Downloaded {file}, which did not open: {why}` (error chime).
 
 ## 20. Error handling summary
 

@@ -147,6 +147,9 @@ pub enum Dialog {
     Opening(crate::actions::Opening),
     /// A project being saved: how far it is, and Cancel.
     Saving(crate::actions::Saving),
+    /// A newer release: what changed, and its download.
+    #[cfg(not(target_arch = "wasm32"))]
+    Update(crate::update::UpdateDialog),
 }
 
 impl Dialog {
@@ -718,6 +721,75 @@ impl App {
                         let Dialog::Saving(saving) = dialog else { unreachable!() };
                         self.finish_saving(saving);
                         return;
+                    }
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::Update(update) => {
+                const WIDTH: f32 = 560.0;
+                const NOTES_HEIGHT: f32 = 320.0;
+                // A download that runs: whether it ended, then how far it is.
+                let ended = update.download.as_mut().and_then(|d| d.poll());
+                let downloading = update.download.is_some() && ended.is_none();
+                let mut stop = false;
+                let answer = open_dialog(ctx, "Update", WIDTH, DIALOG_MARGIN, |ui| {
+                    let line = format!(
+                        "{} {} is available. This is {}.",
+                        spline_fitter::APP_NAME,
+                        update.release.version,
+                        spline_fitter::VERSION
+                    );
+                    ui.add(egui::Label::new(RichText::new(line).color(p.text)).wrap());
+                    // What changed: the release's notes, as a document.
+                    egui::Frame::new().fill(p.field).corner_radius(size::RADIUS).inner_margin(egui::Margin::same(size::GROUP as i8)).show(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(NOTES_HEIGHT).min_scrolled_height(NOTES_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            crate::update::notes_ui(ui, &p, &update.release.notes);
+                        });
+                    });
+                    if let Some(failed) = &update.failed {
+                        ui.add(egui::Label::new(RichText::new(failed).color(p.error)).wrap());
+                    }
+                    match &update.download {
+                        Some(download) if downloading => {
+                            let text = RichText::new(format!("Downloading {}", download.name())).color(p.text);
+                            ui.add(egui::Label::new(text).truncate());
+                            widgets::progress_bar(ui, &p, download.progress());
+                            ui.add_space(size::GROUP - size::GAP);
+                            let (_, r, _) = buttons(ui, &p, None, "Cancel", None);
+                            stop = r;
+                            Answer::Open
+                        }
+                        _ => {
+                            ui.add_space(size::GROUP - size::GAP);
+                            let label = update.release.file.as_ref().map_or("Open the release page", |file| file.kind.button());
+                            let (a, r, _) = buttons(ui, &p, Some((label, true)), "Later", None);
+                            answer_of(a, r)
+                        }
+                    }
+                });
+                match (answer, ended) {
+                    // Closed: a download that runs is given up with it.
+                    (Answer::Reject, _) => false,
+                    (_, Some(Ok(path))) => {
+                        let Dialog::Update(update) = dialog else { unreachable!() };
+                        self.finish_update(ctx, &update.release, &path);
+                        return;
+                    }
+                    (_, Some(Err(e))) => {
+                        update.download = None;
+                        update.failed = Some(format!("The download failed: {e}."));
+                        true
+                    }
+                    (Answer::Accept, _) => self.start_update(update),
+                    _ => {
+                        if stop {
+                            // Cancel stops the download; the window stays.
+                            update.download = None;
+                        } else if downloading {
+                            ctx.request_repaint_after(Duration::from_millis(100));
+                        }
+                        true
                     }
                 }
             }

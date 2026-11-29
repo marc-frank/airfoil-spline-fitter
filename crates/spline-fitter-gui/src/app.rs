@@ -99,6 +99,9 @@ pub struct App {
     pub batch_target: String,
     /// The main window, which owns the native file pickers (none under test).
     pub parent: Option<crate::parent::ParentWindow>,
+    /// The check for a newer release, and the one it found.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub updates: crate::update::Updates,
 }
 
 impl App {
@@ -172,8 +175,12 @@ impl App {
             batch_source: String::new(),
             batch_target: String::new(),
             parent: crate::parent::ParentWindow::of(cc),
+            #[cfg(not(target_arch = "wasm32"))]
+            updates: Default::default(),
         };
         app.load_display();
+        #[cfg(not(target_arch = "wasm32"))]
+        app.start_updates(&cc.egui_ctx);
         app.refresh_comparison();
         app
     }
@@ -685,12 +692,35 @@ impl App {
                 }
             }));
             titles.push(bar_menu(ui, "&Help", |ui| {
-                let entries = [("&About", "")];
-                let m = MenuLayout::of(ui, &entries, false);
+                // The browser's page is the latest release: nothing to check.
+                let all = [("&About", ""), ("Check for &updates", ""), ("Check when the app &starts", "")];
+                let entries = &all[..if WEB { 1 } else { all.len() }];
+                let m = MenuLayout::of(ui, entries, !WEB);
                 if m.item(ui, &p, entries[0], true, None) {
                     self.set_status(format!("{} {}", spline_fitter::APP_NAME, spline_fitter::VERSION));
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    menu_separator(ui);
+                    if m.item(ui, &p, entries[1], true, None) {
+                        self.check_for_updates(ui.ctx());
+                    }
+                    if m.item(ui, &p, entries[2], true, Some(self.updates.on_start)) {
+                        self.set_update_check(!self.updates.on_start);
+                    }
+                }
             }));
+            // A newer release: offered at the right end of the bar.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(version) = self.updates.latest.as_ref().map(|release| release.version.clone()) {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_space(size::GAP);
+                    let tip = format!("{} {version} is available: see what changed and download it.", spline_fitter::APP_NAME);
+                    if ui.button(format!("Update to {version}")).on_hover_text(tip).clicked() {
+                        self.open_update();
+                    }
+                });
+            }
         });
         // Alt and a menu's access key opens the menu.
         for (title, button) in titles {
@@ -1109,6 +1139,8 @@ impl eframe::App for App {
         }
         self.apply_theme(&ctx);
         self.tick_job(&ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tick_updates();
         self.shortcuts(&ctx);
         self.dropped_files(&ctx);
         #[cfg(target_arch = "wasm32")]

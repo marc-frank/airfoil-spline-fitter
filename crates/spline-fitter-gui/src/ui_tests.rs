@@ -557,6 +557,70 @@ fn the_curve_and_its_polygon_can_be_hidden() {
     assert_eq!(h.state().main_plot.curve_density, 50);
 }
 
+/// A newer release is offered at the right end of the menu bar; its
+/// button opens a window with what changed and the download of the file
+/// for this copy of the app. Under test nothing is asked of the network.
+#[test]
+fn a_newer_release_is_offered_in_the_menu_bar() {
+    use crate::dialogs::Dialog;
+    use crate::update::{Kind, Release, ReleaseFile};
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.run_steps(3);
+    assert!(h.state().updates.latest.is_none() && h.state().updates.on_start);
+    assert!(h.query_by_label_contains("Update to").is_none(), "nothing to offer");
+
+    let notes = "The second release.\n\n## Which file\n\n| Your computer | File |\n| --- | --- |\n| Windows | `windows-x64.msi` to install it |\n\n## Changes\n\n- **Corners are joined with G0.** A junction on a corner.\n- Sections can be Bézier curves.";
+    let file = ReleaseFile {
+        name: "airfoil-spline-fitter-9.9.9-windows-x64.msi".into(),
+        url: "https://github.com/marc-frank/airfoil-spline-fitter/releases/download/v9.9.9/airfoil-spline-fitter-9.9.9-windows-x64.msi".into(),
+        size: 4_700_000,
+        kind: Kind::Msi,
+    };
+    let release = Release { version: "9.9.9".into(), notes: notes.into(), file: Some(file) };
+    h.state_mut().updates.latest = Some(release.clone());
+    h.run_steps(3);
+    // At the right end of the bar, on the line of the menus.
+    let (button, help) = (h.get_by_label("Update to 9.9.9").rect(), h.get_by_label("Help").rect());
+    assert!(button.right() > 1500.0 - 12.0 && button.left() > help.right(), "{button:?}");
+    assert!((button.center().y - help.center().y).abs() < 1.0, "{button:?} {help:?}");
+    shot(&mut h, "u_menu_bar");
+
+    h.get_by_label("Update to 9.9.9").click();
+    h.run_steps(3);
+    assert!(matches!(h.state().dialog, Some(Dialog::Update(_))));
+    let said = format!("Airfoil Spline Fitter 9.9.9 is available. This is {}.", spline_fitter::VERSION);
+    assert!(h.query_by_label(&said).is_some());
+    // The notes as a document: paragraphs, a table, list items.
+    for text in ["The second release.", "Your computer", "Sections can be Bézier curves."] {
+        assert!(h.query_by_label_contains(text).is_some(), "{text}");
+    }
+    // An installer is downloaded and run.
+    assert!(h.query_by_label("Download and install").is_some());
+    shot(&mut h, "u_update_dark");
+    h.state_mut().set_theme(Some(crate::theme::ThemeMode::Light), None);
+    h.run_steps(2);
+    shot(&mut h, "u_update_light");
+    h.get_by_label("Later").click();
+    h.run_steps(3);
+    assert!(h.state().dialog.is_none());
+    assert!(h.query_by_label("Update to 9.9.9").is_some(), "still offered");
+
+    // A release without a file for this copy sends to its page.
+    h.state_mut().updates.latest = Some(Release { file: None, ..release });
+    h.get_by_label("Update to 9.9.9").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Open the release page").is_some());
+    h.get_by_label("Later").click();
+    h.run_steps(3);
+
+    // Help > Check when the app starts is kept between sessions.
+    h.state_mut().set_update_check(false);
+    assert!(!h.state().store.bool("updates/on_start", true));
+    h.state_mut().set_update_check(true);
+    assert!(h.state().store.bool("updates/on_start", false));
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).

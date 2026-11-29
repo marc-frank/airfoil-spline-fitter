@@ -26,6 +26,8 @@ mod store;
 mod theme;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(not(target_arch = "wasm32"))]
+mod update;
 #[cfg(target_arch = "wasm32")]
 mod web;
 mod widgets;

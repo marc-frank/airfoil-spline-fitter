@@ -219,6 +219,14 @@ Python results), and differs on purpose where the behaviour was a defect:
 
 - The application starts its own version numbering at 0.1.0 (the Python
   version was 2.0.0); project files record it as `app_version`.
+- The desktop app looks for a newer release when it starts and offers it
+  at the right end of the menu bar (`Update to 0.3.0`). Its window shows
+  the release's notes and downloads the file of this copy: the installer
+  is run when the app was installed, the disk image or package opened,
+  the standalone program shown in the Downloads folder. The check asks
+  GitHub for the latest release through the system's `curl` and sends
+  nothing about you or your files; Help > Check when the app starts
+  turns it off, Help > Check for updates asks now.
 - Sections can be Bézier curves (Curve > Bézier, `SplineConfig.bezier`):
   a single span each, the control points one more than the degree. The
   window then sets degree and control points together, of the values and
