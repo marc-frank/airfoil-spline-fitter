@@ -79,6 +79,9 @@ pub struct App {
     pub open_slice: std::time::Duration,
     /// The user answered the unsaved-runs question of closing: close.
     pub close_now: bool,
+    /// The window title as last set: setting it draws a frame, so it is
+    /// set only when it changes.
+    title_set: Option<String>,
     /// The display choices last written to the settings file.
     saved_display: Option<Display>,
     /// The sidebar settings last written to the settings file.
@@ -102,7 +105,13 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         crate::fonts::install(&cc.egui_ctx);
         #[cfg(target_arch = "wasm32")]
-        crate::web::set_context(&cc.egui_ctx);
+        {
+            crate::web::set_context(&cc.egui_ctx);
+            // The wheel as on the desktop (`raw_input_hook`), and a fitting
+            // worker ready before the first fit.
+            cc.egui_ctx.options_mut(|o| o.input_options.line_scroll_speed = widgets::LINE_SCROLL);
+            crate::job::warm();
+        }
         spline_fitter::formatting::set_decimal_point(crate::locale::decimal_point());
         let store = Store::open();
         let theme_mode = ThemeMode::from_value(&store.string("theme/mode", "system"));
@@ -152,6 +161,7 @@ impl App {
             discard_confirmed: false,
             open_slice: crate::actions::OPEN_SLICE,
             close_now: false,
+            title_set: None,
             saved_display: None,
             saved_settings,
             status_failed: false,
@@ -991,6 +1001,12 @@ fn menu_separator(ui: &mut Ui) {
 }
 
 impl eframe::App for App {
+    /// The browser's wheel events as the desktop's, before anything reads them.
+    #[cfg(target_arch = "wasm32")]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        widgets::wheel_as_desktop(&mut raw_input.events);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         // Behind a dialog (a window of its own) the main window takes no input.
@@ -1010,7 +1026,11 @@ impl eframe::App for App {
         for item in crate::web::take() {
             self.incoming(item);
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.title()));
+        let title = self.title();
+        if self.title_set.as_ref() != Some(&title) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title_set = Some(title);
+        }
 
         let p = self.palette.clone();
         let menu = egui::Panel::top("menu").exact_size(size::MENU_BAR_HEIGHT).frame(egui::Frame::new().fill(p.window)).show(ui, |ui| {

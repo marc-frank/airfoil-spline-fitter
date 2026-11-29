@@ -411,7 +411,7 @@ impl App {
                 let answer = open_dialog(ctx, "Export CAD", WIDTH, DIALOG_MARGIN, |ui| {
                     form_row(ui, &p, "Format", true, "", |ui| {
                         let labels: Vec<&str> = CAD_FORMATS.iter().map(|(l, _)| *l).collect();
-                        widgets::combo(ui, &p, "cad_format", &mut choice.format, &labels, 0.0, "");
+                        widgets::named_combo(ui, &p, "cad_format", "Format", &mut choice.format, &labels, 0.0, "");
                     });
                     form_row(ui, &p, "Units", true, "", |ui| {
                         let items: Vec<(&'static str, &str, &str)> = CAD_UNITS.iter().map(|u| (*u, *u, "")).collect();
@@ -767,11 +767,11 @@ impl App {
                 }
                 if self.bottom_view == 0 {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::combo(ui, &p, "loss_log", &mut self.loss.log_mode, &["None", "X only", "Y only", "Both"], 0.0, "") {
+                        if widgets::named_combo(ui, &p, "loss_log", "Log scale", &mut self.loss.log_mode, &["None", "X only", "Y only", "Both"], 0.0, "") {
                             self.loss.view.follow = true;
                         }
                         widgets::toolbar_label(ui, &p, "Log scale");
-                        if widgets::combo(ui, &p, "loss_x", &mut self.loss.x_axis, &["Iterations", "Time"], 0.0, "") {
+                        if widgets::named_combo(ui, &p, "loss_x", "X axis", &mut self.loss.x_axis, &["Iterations", "Time"], 0.0, "") {
                             self.loss.view.follow = true;
                         }
                         widgets::toolbar_label(ui, &p, "X axis");
@@ -1169,7 +1169,7 @@ pub fn comb_toggle(app: &mut App, ui: &mut Ui) {
     let (toggled, changed) = split_toggle(ui, &p, toggle, &mut plot.comb_on, |ui| {
         let mut changed = false;
         form_row(ui, &p, "Quantity", true, "", |ui| {
-            changed |= widgets::combo(ui, &p, "comb_quantity", &mut settings.quantity, &QUANTITIES, 0.0, "")
+            changed |= widgets::named_combo(ui, &p, "comb_quantity", "Quantity", &mut settings.quantity, &QUANTITIES, 0.0, "")
         });
         form_row(ui, &p, "Height", true, "", |ui| {
             let mut h = settings.height;

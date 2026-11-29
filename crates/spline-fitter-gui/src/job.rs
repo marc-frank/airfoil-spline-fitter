@@ -7,8 +7,10 @@
 //! In the browser the worker is a web worker (crates/spline-fitter-worker):
 //! the fit goes to it as a message and its updates and result come back as
 //! messages, which the window feeds through the same monitor each frame.
-//! A web worker cannot be asked to stop, so Cancel ends it and keeps the
-//! last step it reported. The Detailed mode cannot hold the worker at each
+//! One worker is kept between fits (starting one takes 30 to 300 ms, as
+//! long as a fit), started with the page. A web worker cannot be asked to
+//! stop, so Cancel ends it, keeps the last step it reported and starts the
+//! next one. The Detailed mode cannot hold the worker at each
 //! step there and draws as often as it can.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -196,6 +198,12 @@ pub struct Outcome {
     pub elapsed: f64,
 }
 
+/// The browser: starts the fitting worker, so the first fit finds it ready.
+#[cfg(target_arch = "wasm32")]
+pub fn warm() {
+    browser::warm();
+}
+
 /// A fit running on a worker thread.
 pub struct FitJob {
     pub live: Arc<Live>,
@@ -333,10 +341,86 @@ mod browser {
 
     use super::*;
 
-    pub struct WorkerFit {
-        worker: Option<web_sys::Worker>,
-        inbox: Rc<RefCell<Vec<String>>>,
+    /// A fitting worker (crates/spline-fitter-worker, built by Trunk next to
+    /// the page) and what it sent. It answers one fit after another.
+    struct Line {
+        worker: web_sys::Worker,
+        channel: Rc<RefCell<Channel>>,
         _listeners: [Closure<dyn FnMut(web_sys::MessageEvent)>; 2],
+    }
+
+    #[derive(Default)]
+    struct Channel {
+        /// It said `ready`: it listens.
+        ready: bool,
+        /// A fit to give it once it listens.
+        request: Option<String>,
+        inbox: Vec<String>,
+        /// It ended with an error: not to be used again.
+        failed: bool,
+    }
+
+    thread_local! {
+        /// The worker waiting for the next fit.
+        static IDLE: RefCell<Option<Line>> = const { RefCell::new(None) };
+    }
+
+    /// Starts the worker that the next fit takes, unless one waits already.
+    pub fn warm() {
+        if IDLE.with(|idle| idle.borrow().is_none()) {
+            if let Ok(line) = Line::open() {
+                IDLE.with(|idle| *idle.borrow_mut() = Some(line));
+            }
+        }
+    }
+
+    impl Line {
+        fn open() -> std::result::Result<Line, JsValue> {
+            let worker = web_sys::Worker::new("./fit-worker_loader.js")?;
+            let channel: Rc<RefCell<Channel>> = Rc::default();
+            let (sender, c) = (worker.clone(), channel.clone());
+            let onmessage = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {
+                let text = event.data().as_string().unwrap_or_default();
+                let mut c = c.borrow_mut();
+                if text == "ready" {
+                    c.ready = true;
+                    if let Some(request) = c.request.take() {
+                        let _ = sender.post_message(&JsValue::from_str(&request));
+                    }
+                } else {
+                    c.inbox.push(text);
+                    crate::web::repaint();
+                }
+            });
+            let c = channel.clone();
+            let onerror = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |_| {
+                let error: Result<RawResult> = Err(spline_fitter::Error::new("the fit stopped unexpectedly"));
+                let mut c = c.borrow_mut();
+                c.failed = true;
+                c.inbox.push(wire::done(&error));
+                crate::web::repaint();
+            });
+            worker.set_onmessage(Some(onmessage.as_ref().unchecked_ref()));
+            worker.set_onerror(Some(onerror.as_ref().unchecked_ref()));
+            Ok(Line { worker, channel, _listeners: [onmessage, onerror] })
+        }
+
+        /// Gives it a fit: now, or once it listens.
+        fn fit(&self, request: String) {
+            let mut c = self.channel.borrow_mut();
+            c.inbox.clear();
+            if c.ready {
+                let _ = self.worker.post_message(&JsValue::from_str(&request));
+            } else {
+                c.request = Some(request);
+            }
+        }
+    }
+
+    pub struct WorkerFit {
+        /// The worker while it fits; `None` once it has answered (it then
+        /// waits for the next fit) or was ended.
+        line: RefCell<Option<Line>>,
         state: RefCell<State>,
     }
 
@@ -349,50 +433,53 @@ mod browser {
     }
 
     impl WorkerFit {
-        /// Starts a worker (crates/spline-fitter-worker, built by Trunk next
-        /// to the page) and gives it the fit once it listens.
+        /// Gives the fit to the waiting worker, or to a new one.
         pub fn start(config: SplineConfig, options: OptimizationConfig, airfoil: AirfoilData, monitor: Progress) -> Self {
-            let inbox: Rc<RefCell<Vec<String>>> = Rc::default();
             let request = wire::request(&config, &options, &airfoil);
-            let worker = web_sys::Worker::new("./fit-worker_loader.js");
-            let (box_, sender) = (inbox.clone(), worker.clone().ok());
-            let onmessage = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {
-                let text = event.data().as_string().unwrap_or_default();
-                if text == "ready" {
-                    if let Some(sender) = &sender {
-                        let _ = sender.post_message(&JsValue::from_str(&request));
-                    }
-                } else {
-                    box_.borrow_mut().push(text);
-                    crate::web::repaint();
-                }
-            });
-            let box_ = inbox.clone();
-            let onerror = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |_| {
-                let error: Result<RawResult> = Err(spline_fitter::Error::new("the fit stopped unexpectedly"));
-                box_.borrow_mut().push(wire::done(&error));
-                crate::web::repaint();
-            });
-            let worker = match worker {
-                Ok(worker) => {
-                    worker.set_onmessage(Some(onmessage.as_ref().unchecked_ref()));
-                    worker.set_onerror(Some(onerror.as_ref().unchecked_ref()));
-                    Some(worker)
+            let mut state = State { monitor, options, airfoil, last: None, done: None };
+            let waiting = IDLE.with(|idle| idle.borrow_mut().take()).filter(|line| !line.channel.borrow().failed);
+            let line = match waiting.map_or_else(Line::open, Ok) {
+                Ok(line) => {
+                    line.fit(request);
+                    Some(line)
                 }
                 Err(e) => {
-                    let error: Result<RawResult> = Err(spline_fitter::Error::new(format!("the fitting worker did not start: {e:?}")));
-                    inbox.borrow_mut().push(wire::done(&error));
+                    state.done = Some(Err(spline_fitter::Error::new(format!("the fitting worker did not start: {e:?}"))));
                     None
                 }
             };
-            let state = State { monitor, options, airfoil, last: None, done: None };
-            WorkerFit { worker, inbox, _listeners: [onmessage, onerror], state: RefCell::new(state) }
+            WorkerFit { line: RefCell::new(line), state: RefCell::new(state) }
+        }
+
+        /// The worker has answered: it waits for the next fit.
+        fn release(&self) {
+            if let Some(line) = self.line.borrow_mut().take() {
+                if line.channel.borrow().failed {
+                    line.worker.terminate();
+                    warm();
+                } else {
+                    IDLE.with(|idle| {
+                        if let Some(other) = idle.borrow_mut().replace(line) {
+                            other.worker.terminate();
+                        }
+                    });
+                }
+            }
+        }
+
+        /// Ends the worker mid-fit and starts the next one.
+        fn end(&self) {
+            if let Some(line) = self.line.borrow_mut().take() {
+                line.worker.terminate();
+                warm();
+            }
         }
 
         /// Feeds what arrived through the monitor; true once finished.
         pub fn poll(&self) -> bool {
             let mut s = self.state.borrow_mut();
-            let messages: Vec<String> = std::mem::take(&mut *self.inbox.borrow_mut());
+            let messages: Vec<String> = self.line.borrow().as_ref().map(|line| std::mem::take(&mut line.channel.borrow_mut().inbox)).unwrap_or_default();
+            let mut answered = false;
             for text in messages {
                 if s.done.is_some() {
                     break;
@@ -415,15 +502,20 @@ mod browser {
                             .map(|raw| outcome(&s.options, &s.airfoil, raw, elapsed, false))
                             .map_err(spline_fitter::Error::new);
                         s.done = Some(done);
+                        answered = true;
                     }
                     Err(e) => s.done = Some(Err(e)),
                 }
             }
+            if answered {
+                self.release();
+            } else if s.done.is_some() {
+                // An answer that could not be read: not a worker to keep.
+                self.end();
+            }
             if s.done.is_none() && s.monitor.live.cancelled() {
                 // Cancel: end the worker and keep its last step.
-                if let Some(worker) = &self.worker {
-                    worker.terminate();
-                }
+                self.end();
                 let elapsed = s.monitor.start.elapsed().as_secs_f64();
                 let done = match &s.last {
                     None => Err(spline_fitter::Error::new("cancelled before the first step")),
@@ -457,9 +549,8 @@ mod browser {
 
     impl Drop for WorkerFit {
         fn drop(&mut self) {
-            if let Some(worker) = &self.worker {
-                worker.terminate();
-            }
+            // Still fitting: nobody waits for the answer.
+            self.end();
         }
     }
 }

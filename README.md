@@ -110,10 +110,16 @@ has built a push to `release`, from that commit (once Settings > Pages >
 Source is set to GitHub Actions). In the browser:
 
 - Fits run in a web worker ([`crates/spline-fitter-worker`](crates/spline-fitter-worker)),
-  so the page stays responsive with the live preview; Cancel ends the worker
-  and keeps its last step. Fits use one thread there, so free-knot fits are
-  slower than on the desktop, and the Detailed live mode draws as often as it
-  can instead of after every step.
+  so the page stays responsive with the live preview. One worker is kept
+  between fits and started with the page (starting one takes 30 to 300 ms,
+  as long as a fit); Cancel ends it, keeps its last step and starts the
+  next. Fits use one thread there, so free-knot fits are slower than on the
+  desktop, and the Detailed live mode draws as often as it can instead of
+  after every step.
+- The mouse wheel is read as on the desktop: a browser reports a notch as
+  100 pixels (Chrome, Edge, Safari) or 3 lines (Firefox), and the page
+  counts either as one notch, so a notch zooms a plot, steps a number and
+  scrolls a list as far as in the desktop app.
 - In Chrome and Edge, files are opened and saved through the File System
   Access API: Save writes over the opened project, recent files reopen, and
   batch conversion works on folders. Other browsers open with the file picker

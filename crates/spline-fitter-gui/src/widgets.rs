@@ -573,6 +573,37 @@ pub fn edge_double_clicked(ctx: &egui::Context, rect: egui::Rect, x: f32) -> boo
     })
 }
 
+/// A browser's wheel events as the desktop reports them: in lines, one line
+/// a notch of a mouse wheel. A browser gives a notch as 100 pixels (Chrome,
+/// Edge, Safari) or as 3 lines (Firefox); left as they come, a notch zooms
+/// a plot and steps a number twice or three times as far as on the desktop,
+/// and scrolls a list 100 points where the desktop scrolls
+/// [`LINE_SCROLL`].
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub fn wheel_as_desktop(events: &mut [egui::Event]) {
+    for event in events {
+        if let egui::Event::MouseWheel { unit, delta, .. } = event {
+            match unit {
+                egui::MouseWheelUnit::Point => {
+                    *delta /= BROWSER_NOTCH_PIXELS;
+                    *unit = egui::MouseWheelUnit::Line;
+                }
+                egui::MouseWheelUnit::Line => *delta /= BROWSER_NOTCH_LINES,
+                egui::MouseWheelUnit::Page => {}
+            }
+        }
+    }
+}
+
+/// What a browser reports for one notch of a mouse wheel.
+const BROWSER_NOTCH_PIXELS: f32 = 100.0;
+const BROWSER_NOTCH_LINES: f32 = 3.0;
+
+/// Points a list scrolls for a wheel line: egui's on the desktop, set for
+/// the browser too (where egui's own is a browser's line, a third of a notch).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub const LINE_SCROLL: f32 = 40.0;
+
 /// Wheel notches turned this frame, upward positive (a touchpad's pixels
 /// counted as a 50-point notch, a page as three).
 pub fn wheel_notches(ctx: &egui::Context) -> f64 {
@@ -954,6 +985,22 @@ pub fn combo(
     width: f32,
     tooltip: &str,
 ) -> bool {
+    named_combo(ui, p, id_salt, "", selected, items, width, tooltip)
+}
+
+/// A combo box with a name for assistive tools: that of the label drawn
+/// beside it. One without a tooltip has no other name.
+#[allow(clippy::too_many_arguments)]
+pub fn named_combo(
+    ui: &mut Ui,
+    p: &Palette,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    name: &str,
+    selected: &mut usize,
+    items: &[&str],
+    width: f32,
+    tooltip: &str,
+) -> bool {
     let before = *selected;
     // As wide as the longest item, its padding and the drop-down glyph.
     let width = if width > 0.0 { width } else { combo_width(ui, items) };
@@ -982,6 +1029,14 @@ pub fn combo(
         })
         .response;
     *ui.spacing_mut() = spacing;
+    if !name.is_empty() {
+        let enabled = ui.is_enabled();
+        response.widget_info(|| {
+            let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, name);
+            info.current_text_value = Some(text.to_string());
+            info
+        });
+    }
     if !ui.is_enabled() {
         paint_disabled(ui, p, &response, text, CornerRadius::same(size::RADIUS), p.panel, egui::Align2::LEFT_CENTER);
         let chevron = egui::pos2(response.rect.right() - size::COMBO_CHEVRON_INSET, response.rect.center().y);
@@ -1017,6 +1072,36 @@ mod tests {
         assert_eq!(ladder_step(1e-5, false, 1e-6, 1e-9), 5.0 * 10f64.powf(-6.0));
         assert_eq!(ladder_step(0.0, true, 0.001, 0.0), 0.001);
         assert_eq!(ladder_step(0.0, false, 0.001, 0.0), 0.0);
+    }
+
+    /// A notch of a browser's wheel is a notch: one line, as on the desktop.
+    #[test]
+    fn a_browser_notch_is_a_line() {
+        let wheel = |unit, y: f32| egui::Event::MouseWheel {
+            unit,
+            delta: Vec2::new(0.0, y),
+            modifiers: Default::default(),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        };
+        use egui::MouseWheelUnit::{Line, Page, Point};
+        // Chrome's notch, Firefox's notch, a touchpad's 25 pixels, a page.
+        let mut events = [wheel(Point, -100.0), wheel(Line, 3.0), wheel(Point, 25.0), wheel(Page, 1.0), egui::Event::Copy];
+        wheel_as_desktop(&mut events);
+        let read: Vec<(egui::MouseWheelUnit, f32)> = events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::MouseWheel { unit, delta, .. } => Some((*unit, delta.y)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(read, [(Line, -1.0), (Line, 1.0), (Line, 0.25), (Page, 1.0)]);
+        // And so the plots and number fields count it as one.
+        let ctx = egui::Context::default();
+        ctx.input_mut(|i| i.events = events[..1].to_vec());
+        assert_eq!(wheel_notches(&ctx), -1.0);
+        ctx.input_mut(|i| i.events = events[..3].to_vec());
+        assert_eq!(wheel_notches(&ctx), 0.25);
     }
 
     #[test]
