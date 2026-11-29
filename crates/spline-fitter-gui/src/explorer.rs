@@ -236,6 +236,9 @@ pub struct ExplorerState {
     order: Vec<usize>,
     /// Where each header section was on the last frame, in shown order.
     pub(crate) sections: Vec<(usize, egui::Rect)>,
+    /// The column whose filter glyph stands in a shaded box on this frame
+    /// (under the pointer, or its drop-down open), and the box.
+    pub(crate) shaded: Option<(usize, egui::Rect)>,
     /// Where the run table's own scroll bar moved its rows to.
     /// Offsets a scroll bar of the table asked for: sideways, down.
     scroll_to: [Option<f32>; 2],
@@ -308,6 +311,7 @@ impl Default for ExplorerState {
             names: egui::Vec2::ZERO,
             order: (0..COLUMNS.len()).collect(),
             sections: Vec::new(),
+            shaded: None,
             scroll_to: [None, None],
             reveal: false,
             expanded: BTreeSet::new(),
@@ -1170,6 +1174,16 @@ impl App {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
         let glyph_x = rect.right() - CHEVRON_INSET;
+        // The glyph is a button of its own in the section: under the
+        // pointer, and while its drop-down is open, it stands in a box of
+        // the hover grey, as a flat icon button does.
+        let button = egui::Rect::from_min_max(egui::pos2(glyph_x - CHEVRON_INSET, rect.top()), rect.right_bottom()).shrink2(egui::vec2(0.0, 2.0));
+        let over = !response.dragged() && response.hover_pos().is_some_and(|q| q.x >= button.left());
+        let open = self.explorer.popup.as_ref().is_some_and(|popup| popup.column == column);
+        if over || open {
+            ui.painter().rect_filled(button, egui::CornerRadius::same(size::RADIUS), p.field_hover);
+            self.explorer.shaded = Some((column, button));
+        }
         ui.painter().text(
             rect.left_center() + egui::vec2(size::GAP, 0.0),
             egui::Align2::LEFT_CENTER,
@@ -1178,7 +1192,7 @@ impl App {
             p.text_3,
         );
         let glyph = if filtered { Glyph::Filter } else { Glyph::ChevronDown };
-        glyph.paint(ui.painter(), egui::pos2(glyph_x, rect.center().y), size::GLYPH, if filtered { p.text } else { p.text_3 });
+        glyph.paint(ui.painter(), egui::pos2(glyph_x, rect.center().y), size::GLYPH, if filtered || over || open { p.text } else { p.text_3 });
         if self.explorer.sort.0 == column {
             let arrow = if self.explorer.sort.1 { Glyph::SortUp } else { Glyph::SortDown };
             arrow.paint(ui.painter(), egui::pos2(rect.right() - ARROW_INSET, rect.center().y), size::GLYPH, p.text_2);
@@ -1186,7 +1200,7 @@ impl App {
         let response = if col.tooltip.is_empty() { response } else { response.on_hover_text(col.tooltip) };
         if response.clicked() {
             let x = response.interact_pointer_pos().map_or(0.0, |q| q.x);
-            if x >= glyph_x - 9.0 {
+            if x >= button.left() {
                 // Pivoted, the drop-down opens right of the row name.
                 let anchor = if vertical { egui::Rect::from_min_size(rect.right_top(), egui::Vec2::ZERO) } else { rect };
                 self.open_column_popup(column, anchor);
@@ -1232,6 +1246,7 @@ impl App {
         let (rows, order, kinds, indent) = (&table.rows, &table.order, &table.kinds, table.indent);
         let columns: Vec<usize> = self.explorer.order.clone();
         self.explorer.sections.clear();
+        self.explorer.shaded = None;
         let text = egui::FontId::proportional(crate::theme::typeface::BASE);
         let mono = egui::FontId::monospace(crate::theme::typeface::BASE);
         let measure = |s: &str, font: &egui::FontId| crate::fonts::layout_width(ui, s, font, false);

@@ -454,6 +454,38 @@ fn the_x_axis_choice_is_at_the_right() {
     assert!((runs_x - x.right()).abs() < 0.5, "{runs_x} {}", x.right());
 }
 
+/// The filter glyph of a column header stands in a shaded box while the
+/// pointer is over it and while its drop-down is open; the column's name
+/// beside it does not shade it.
+#[test]
+fn a_header_s_filter_glyph_shades_under_the_pointer() {
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    let (column, section) = h.state().explorer.sections[2];
+    let hover = |h: &mut Harness<'static, App>, x: f32| {
+        h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(x, section.center().y)));
+        h.run_steps(2);
+        h.state().explorer.shaded
+    };
+    assert_eq!(hover(&mut h, section.left() + 12.0), None, "over the name");
+    let (shaded, button) = hover(&mut h, section.right() - 9.0).expect("over the glyph");
+    assert_eq!(shaded, column);
+    // The box is the part of the section a click opens the drop-down from.
+    assert!(section.contains_rect(button) && (button.right() - section.right()).abs() < 0.5 && (button.width() - 18.0).abs() < 0.5, "{button:?} in {section:?}");
+    shot(&mut h, "x_header_glyph_hover");
+    assert_eq!(hover(&mut h, section.right() - 30.0), None, "back over the name");
+    // Open, the box stays while the pointer is elsewhere.
+    click_at(&mut h, section.right() - 9.0, section.center().y);
+    h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(700.0, 300.0)));
+    h.run_steps(2);
+    assert_eq!(h.state().explorer.shaded.map(|(c, _)| c), Some(column));
+    h.state_mut().explorer.close_popup();
+    h.run_steps(2);
+    assert_eq!(h.state().explorer.shaded, None);
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).
