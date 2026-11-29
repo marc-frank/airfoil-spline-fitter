@@ -241,8 +241,19 @@ impl App {
     /// alone) with the loss history of its own fit, and the search's
     /// settings and outcome. That airfoil's search of the same settings is
     /// replaced, its number kept; a cancelled search does not replace a
-    /// finished one (then false).
-    fn add_search(&mut self, airfoil: &str, job: &FitJob, outcome: &Outcome, history: &[IterationRecord], replot: bool) -> bool {
+    /// finished one (then false). `every_fit`: all its fits; without it
+    /// (a batch, whose project would grow by every fit of every file) only
+    /// the fit it ended on, the one within the tolerance or else the
+    /// closest, in a folder that still says how many fits the search took.
+    fn add_search(
+        &mut self,
+        airfoil: &str,
+        job: &FitJob,
+        outcome: &Outcome,
+        history: &[IterationRecord],
+        every_fit: bool,
+        replot: bool,
+    ) -> bool {
         let (Some(found), Some(file)) = (outcome.raw.search.clone(), self.projects.file.as_mut()) else { return false };
         // Saved, as its runs, with the continuity it was fitted with.
         let saved = file.config_as_fitted(airfoil, &job.config, outcome.fit.section_control_points.len().saturating_sub(1));
@@ -270,7 +281,7 @@ impl App {
         let mut result_run = String::new();
         // One record per evaluation, the fits' in the order they ran.
         let mut records = history.iter().copied();
-        for (seconds, mut fit, last) in fits {
+        for (seconds, mut fit, ended_on) in fits {
             // Counted and timed from its own start, as the run alone.
             let own: Vec<IterationRecord> = records
                 .by_ref()
@@ -281,6 +292,9 @@ impl App {
             // As the run of its own count would have taken.
             fit.elapsed_seconds = seconds - since;
             since = seconds;
+            if !(every_fit || ended_on) {
+                continue;
+            }
             // The count that makes this fit: a section at a corner may
             // take fewer.
             // The count that makes this fit, and its degree (a Bezier
@@ -291,7 +305,7 @@ impl App {
             let opt = OptimizationConfig { tolerance: None, ..job.options.clone() };
             let mut run = OptimizationRun::new(airfoil, config, opt, fit, own);
             run.search = Some(search_id.clone());
-            if last {
+            if ended_on {
                 result_run = run.run_id.clone();
             }
             file.runs.push(run);
@@ -347,7 +361,7 @@ impl App {
                 // A fit is of the airfoil on screen.
                 let airfoil = self.projects.current.clone().unwrap_or_default();
                 let kept = if outcome.raw.search.is_some() {
-                    !self.add_search(&airfoil, job, &outcome, &history, true)
+                    !self.add_search(&airfoil, job, &outcome, &history, true, true)
                 } else {
                     !self.add_run(&airfoil, &job.config, &job.options, outcome.fit.clone(), history, true)
                 };
@@ -519,7 +533,7 @@ impl App {
                     log.history().map(|(i, t, e)| IterationRecord { iteration: i, error: e, elapsed_seconds: t }).collect();
                 let airfoil = self.projects.current.clone().unwrap_or_default();
                 if outcome.raw.search.is_some() {
-                    self.add_search(&airfoil, job, &outcome, &history, false);
+                    self.add_search(&airfoil, job, &outcome, &history, true, false);
                 } else {
                     self.add_run(&airfoil, &job.config, &job.options, outcome.fit.clone(), history, false);
                 }
@@ -843,7 +857,8 @@ impl App {
                 return Ok(None);
             }
             // Every finished fit is kept in the project, on its airfoil
-            // (also one that missed its tolerance, which is not written).
+            // (also one that missed its tolerance, which is not written);
+            // of a tolerance search, the fit it ended on.
             let history: Vec<IterationRecord> =
                 log.history().map(|(i, t, e)| IterationRecord { iteration: i, error: e, elapsed_seconds: t }).collect();
             let id = self.projects.file.get_or_insert_with(ProjectFile::default).add_airfoil(item.airfoil.clone());
@@ -851,7 +866,7 @@ impl App {
                 self.projects.sources.insert(id.clone(), batch.source.join(&file).to_string_lossy().into_owned());
             }
             if outcome.raw.search.is_some() {
-                self.add_search(&id, job, &outcome, &history, false);
+                self.add_search(&id, job, &outcome, &history, false, false);
             } else {
                 self.add_run(&id, &job.config, &job.options, outcome.fit.clone(), history, false);
             }

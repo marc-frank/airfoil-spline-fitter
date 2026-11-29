@@ -1534,9 +1534,20 @@ fn a_batch_adds_its_fits_to_the_project() {
     assert!(app.status.starts_with("Batch complete: 3 files in "), "{}", app.status);
     assert_eq!(app.projects.airfoils().iter().map(|a| a.id.clone()).collect::<Vec<_>>(), ids);
     assert_eq!(app.projects.searches().iter().map(|s| s.airfoil.clone()).collect::<Vec<_>>(), ids);
+    // Of each search the project keeps the fit it ended on, not the others
+    // it went through: the folder holds that one run and says how many
+    // fits the search took.
     for s in app.projects.searches() {
-        assert!(app.projects.runs().iter().filter(|r| r.search.as_deref() == Some(s.search_id.as_str())).all(|r| r.airfoil == s.airfoil));
+        let kept: Vec<&spline_fitter::project::OptimizationRun> = app.projects.runs().iter().filter(|r| r.search.as_deref() == Some(s.search_id.as_str())).collect();
+        assert_eq!(kept.iter().map(|r| r.run_id.as_str()).collect::<Vec<_>>(), vec![s.result_run.as_str()]);
+        assert_eq!(kept[0].airfoil, s.airfoil);
+        assert!(s.met && s.fits > 1, "{} fits", s.fits);
+        let fit = &kept[0].result;
+        assert_eq!(fit.section_control_points[0].len(), s.control_points);
+        assert_eq!(fit.report.as_ref().map(|r| r.max_deviation), Some(s.max_deviation));
+        assert_eq!(kept[0].loss_history.len(), fit.num_evaluations);
     }
+    assert_eq!(app.projects.label(), "Unsaved project*\n3 airfoils, 6 optimization runs, 3 tolerance searches");
     assert_eq!(app.airfoil.as_ref().unwrap().name, "NACA 0012");
     assert_eq!(app.projects.current.as_deref(), Some(ids[0].as_str()));
     // It shows the fit the batch made of it.

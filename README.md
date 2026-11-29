@@ -369,7 +369,11 @@ Python results), and differs on purpose where the behaviour was a defect:
 - Batch conversion keeps every finished fit in the project, on its
   airfoil, beside the file it writes (a fit that missed its tolerance writes
   no file and is kept too), so a batch can be sorted, filtered and looked
-  through in the explorer and saved as a project.
+  through in the explorer and saved as a project. Of a tolerance search a
+  batch keeps one fit, the one it ended on (within the tolerance, or else
+  the closest), in a folder that says how many fits the search took, so
+  the project does not grow by every fit of every file. A search run from
+  the sidebar or in a sweep keeps all its fits.
 - Project files are format 2.0.0, written on every save: `airfoils` (each
   with an `airfoil_id`), every run and search with its `airfoil`. The copies
   format 1 carried are gone (the airfoil's `sections` and `num_sections`,
