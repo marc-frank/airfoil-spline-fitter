@@ -145,6 +145,8 @@ pub enum Dialog {
     PointsPerSide { value: usize },
     /// A project being read: how far it is, and Cancel.
     Opening(crate::actions::Opening),
+    /// A project being saved: how far it is, and Cancel.
+    Saving(crate::actions::Saving),
 }
 
 impl Dialog {
@@ -593,6 +595,12 @@ impl App {
                         let Dialog::Confirm(c) = dialog else { unreachable!() };
                         if c.save_first && !other {
                             self.on_save_project();
+                            // Being saved behind its bar: it goes on when
+                            // the file is written.
+                            if let Some(Dialog::Saving(saving)) = &mut self.dialog {
+                                saving.then = Some(c.then);
+                                return;
+                            }
                             if self.projects.modified {
                                 // Not saved (Save as was cancelled): nothing goes on.
                                 return;
@@ -660,7 +668,7 @@ impl App {
             Dialog::Opening(opening) => {
                 const WIDTH: f32 = 380.0;
                 // Reads on, then shows how far it is.
-                let more = opening.read(self.open_slice);
+                let more = opening.read(self.file_slice);
                 let answer = open_dialog(ctx, "Open project", WIDTH, DIALOG_MARGIN, |ui| {
                     let text = RichText::new(format!("Reading {}", opening.name())).color(p.text);
                     ui.add(egui::Label::new(text).truncate());
@@ -681,6 +689,34 @@ impl App {
                     _ => {
                         let Dialog::Opening(opening) = dialog else { unreachable!() };
                         self.finish_opening(opening);
+                        return;
+                    }
+                }
+            }
+            Dialog::Saving(saving) => {
+                const WIDTH: f32 = 380.0;
+                // Writes on, then shows how far it is.
+                let more = saving.write(self.file_slice);
+                let answer = open_dialog(ctx, "Save project", WIDTH, DIALOG_MARGIN, |ui| {
+                    let text = RichText::new(format!("Writing {}", saving.name())).color(p.text);
+                    ui.add(egui::Label::new(text).truncate());
+                    widgets::progress_bar(ui, &p, saving.progress());
+                    ui.add_space(size::GROUP - size::GAP);
+                    let (_, r, _) = buttons(ui, &p, None, "Cancel", None);
+                    answer_of(false, r)
+                });
+                match answer {
+                    Answer::Reject => {
+                        self.set_status("Save cancelled.");
+                        false
+                    }
+                    _ if more => {
+                        ctx.request_repaint();
+                        true
+                    }
+                    _ => {
+                        let Dialog::Saving(saving) = dialog else { unreachable!() };
+                        self.finish_saving(saving);
                         return;
                     }
                 }

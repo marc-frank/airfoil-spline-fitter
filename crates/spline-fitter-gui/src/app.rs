@@ -76,7 +76,7 @@ pub struct App {
     /// The user chose to lose the unsaved runs for the action now repeated.
     pub discard_confirmed: bool,
     /// How long a frame reads on in a project being opened.
-    pub open_slice: std::time::Duration,
+    pub file_slice: std::time::Duration,
     /// The user answered the unsaved-runs question of closing: close.
     pub close_now: bool,
     /// The window title as last set: setting it draws a frame, so it is
@@ -159,7 +159,7 @@ impl App {
             open_submenu: None,
             fit_requested: false,
             discard_confirmed: false,
-            open_slice: crate::actions::OPEN_SLICE,
+            file_slice: crate::actions::FILE_SLICE,
             close_now: false,
             title_set: None,
             saved_display: None,

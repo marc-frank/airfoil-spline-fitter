@@ -374,6 +374,10 @@ Python results), and differs on purpose where the behaviour was a defect:
   the closest), in a folder that says how many fits the search took, so
   the project does not grow by every fit of every file. A search run from
   the sidebar or in a sweep keeps all its fits.
+- A project that takes longer than a second to open or to save does so
+  behind a progress bar with Cancel, the window drawn ten times a second
+  meanwhile. A cancelled save writes no file and changes none; the file
+  is of the project as it was when the saving began.
 - Project files are format 2.0.0, written on every save: `airfoils` (each
   with an `airfoil_id`), every run and search with its `airfoil`. The copies
   format 1 carried are gone (the airfoil's `sections` and `num_sections`,

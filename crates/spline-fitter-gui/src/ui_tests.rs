@@ -1686,7 +1686,7 @@ fn a_project_long_to_read_opens_behind_a_progress_bar() {
     // A frame that reads one step only: the project opens over many frames.
     let slow = || {
         let mut h = harness();
-        h.state_mut().open_slice = std::time::Duration::ZERO;
+        h.state_mut().file_slice = std::time::Duration::ZERO;
         h
     };
     let share = |h: &Harness<'static, App>| match &h.state().dialog {
@@ -1739,7 +1739,7 @@ fn a_project_long_to_read_opens_behind_a_progress_bar() {
 
     // Unsaved runs are asked about when the project is read, and the
     // project read then opens: it is not read a second time.
-    h.state_mut().open_slice = std::time::Duration::ZERO;
+    h.state_mut().file_slice = std::time::Duration::ZERO;
     assert!(h.state().projects.modified);
     assert!(h.state_mut().open_project(&path));
     for _ in 0..100 {
@@ -1771,6 +1771,154 @@ fn a_project_long_to_read_opens_behind_a_progress_bar() {
     }
     assert!(failing.state().status.starts_with("Failed to load project: The file is not a project file: EOF while parsing"), "{}", failing.state().status);
     assert!(failing.state().projects.file.is_none());
+}
+
+/// A project that takes long to write is saved in a dialog that shows how
+/// far the writing is and can cancel it; one written within a second is
+/// saved at once. The file is written when its text is whole, and is of the
+/// project as it was when the saving began.
+#[test]
+fn a_project_long_to_write_is_saved_behind_a_progress_bar() {
+    use crate::dialogs::Dialog;
+    use egui_kittest::kittest::Queryable;
+    let dir = tempfile::tempdir().unwrap();
+    // Five airfoils and a run, not saved, with `name` as the project's file.
+    // `slow`: a frame writes one step only, so the saving takes many frames.
+    let made = |name: &str, slow: bool| {
+        let mut h = harness();
+        h.state_mut().new_naca_airfoil("2412", 41, true);
+        h.run_steps(2);
+        h.state_mut().on_fit();
+        finish(&mut h);
+        for code in ["0012", "4415", "0009", "2415"] {
+            h.state_mut().new_naca_airfoil(code, 41, true);
+            h.run_steps(2);
+        }
+        let path = dir.path().join(name);
+        h.state_mut().projects.path = Some(path.clone());
+        if slow {
+            h.state_mut().file_slice = std::time::Duration::ZERO;
+        }
+        assert!(h.state().projects.modified);
+        (h, path)
+    };
+    let saved = |path: &std::path::Path| format!("Saved: {}", path.display());
+    let in_file = |path: &std::path::Path| spline_fitter::project::load_project(path).unwrap().project;
+    let share = |h: &Harness<'static, App>| match &h.state().dialog {
+        Some(Dialog::Saving(saving)) => Some(saving.progress()),
+        _ => None,
+    };
+    let to_the_end = |h: &mut Harness<'static, App>| {
+        for _ in 0..100 {
+            if share(h).is_none() {
+                break;
+            }
+            h.step();
+        }
+    };
+
+    // Written within the first slice of time: saved at once, no dialog.
+    let (mut at_once, path) = made("at_once.asfproj", false);
+    at_once.state_mut().on_save_project();
+    assert!(at_once.state().dialog.is_none());
+    assert_eq!(at_once.state().status, saved(&path));
+    assert!(!at_once.state().projects.modified);
+    assert_eq!(&in_file(&path), at_once.state().projects.file.as_ref().unwrap());
+
+    // A frame that writes one step only: the project is saved over many frames.
+    let (mut writing, path) = made("long.asfproj", true);
+    writing.state_mut().on_save_project();
+    let mut last = share(&writing).expect("the dialog is open");
+    assert_eq!(last, 0.0);
+    let (mut frames, mut shown) = (0, 0);
+    while writing.state().dialog.is_some() {
+        assert!(!path.exists(), "the file is written at the end");
+        assert!(writing.state().projects.modified);
+        writing.step();
+        frames += 1;
+        assert!(frames < 100, "the writing ends");
+        let Some(now) = share(&writing) else { break };
+        assert!(now > last, "frame {frames}: {now} after {last}");
+        last = now;
+        // A window inside the main one is laid out a frame before it shows.
+        if frames >= 2 {
+            assert!(writing.query_by_label("Writing long.asfproj").is_some(), "frame {frames}");
+            assert!(writing.query_by_label("Cancel").is_some(), "frame {frames}");
+        }
+        // Part written: in dark, then in light.
+        if now > 0.3 && shown < 2 {
+            shot(&mut writing, ["o_writing_dark", "o_writing_light"][shown]);
+            writing.state_mut().set_theme(Some(crate::theme::ThemeMode::Light), None);
+            shown += 1;
+        }
+    }
+    // An airfoil or a run a frame: five airfoils and a run.
+    assert_eq!(frames, 6);
+    assert_eq!(writing.state().status, saved(&path));
+    assert!(!writing.state().projects.modified);
+    assert_eq!(writing.state().projects.label(), "long.asfproj\n5 airfoils, 1 optimization run");
+    assert_eq!(&in_file(&path), writing.state().projects.file.as_ref().unwrap());
+
+    // Cancel gives the saving up: no file, and the runs are still unsaved.
+    let (mut cancelled, path) = made("cancelled.asfproj", true);
+    cancelled.state_mut().on_save_project();
+    cancelled.run_steps(2);
+    cancelled.get_by_label("Cancel").click();
+    cancelled.run_steps(3);
+    assert!(cancelled.state().dialog.is_none());
+    assert_eq!(cancelled.state().status, "Save cancelled.");
+    assert!(!path.exists());
+    assert!(cancelled.state().projects.modified);
+    // A file that is there stays as it was.
+    std::fs::write(&path, "as it was").unwrap();
+    cancelled.state_mut().on_save_project();
+    cancelled.run_steps(2);
+    cancelled.get_by_label("Cancel").click();
+    cancelled.run_steps(3);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "as it was");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3, "no temporary file is left");
+
+    // What is added while the project is written is not in the file, and
+    // the project stays unsaved.
+    let (mut changing, path) = made("changing.asfproj", true);
+    changing.state_mut().on_save_project();
+    changing.run_steps(2);
+    assert!(share(&changing).is_some());
+    changing.state_mut().new_naca_airfoil("6409", 41, true);
+    to_the_end(&mut changing);
+    assert_eq!(changing.state().status, saved(&path));
+    assert_eq!((in_file(&path).airfoils.len(), changing.state().projects.airfoils().len()), (5, 6));
+    assert!(changing.state().projects.modified);
+
+    // Save, asked for unsaved runs: the action that asked goes on when the
+    // project is saved.
+    let (mut asked, path) = made("asked.asfproj", true);
+    asked.state_mut().on_new_project();
+    asked.run_steps(3);
+    asked.get_by_label("Save").click();
+    asked.run_steps(2);
+    assert!(share(&asked).is_some(), "it is being saved");
+    assert!(asked.state().projects.file.is_some(), "nothing went on yet");
+    to_the_end(&mut asked);
+    asked.run_steps(2);
+    assert!(asked.state().dialog.is_none());
+    assert_eq!(asked.state().status, "New project");
+    assert!(asked.state().projects.file.is_none());
+    assert_eq!((in_file(&path).airfoils.len(), in_file(&path).runs.len()), (5, 1));
+
+    // A file that cannot be written over says so before anything is written.
+    let (mut refused, path) = made("read_only.asfproj", true);
+    std::fs::write(&path, "kept").unwrap();
+    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&path, permissions.clone()).unwrap();
+    refused.state_mut().on_save_project();
+    assert!(refused.state().dialog.is_none());
+    assert_eq!(refused.state().status, format!("Save failed: {} is read-only.", path.display()));
+    assert!(refused.state().projects.modified);
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&path, permissions).unwrap();
 }
 
 /// The Fit spline button stays where it is: at the end of the run bar,

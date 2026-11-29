@@ -706,15 +706,18 @@ fn encode_search(s: &ToleranceSearch) -> Json {
     ])
 }
 
-fn encode_project(p: &ProjectFile) -> Json {
+/// An airfoil of a project as its file has it.
+fn encode_project_airfoil(a: &ProjectAirfoil) -> Json {
+    let mut json = encode_airfoil(&a.data);
+    if let Json::Object(fields) = &mut json {
+        fields.insert(0, ("airfoil_id".into(), string(&a.id)));
+    }
+    json
+}
+
+/// The members of a project file before its lists.
+fn encode_head(p: &ProjectFile) -> Json {
     let m = &p.metadata;
-    let airfoil = |a: &ProjectAirfoil| {
-        let mut json = encode_airfoil(&a.data);
-        if let Json::Object(fields) = &mut json {
-            fields.insert(0, ("airfoil_id".into(), string(&a.id)));
-        }
-        json
-    };
     // This format, whatever format the project was read from.
     obj(vec![
         ("format_version", string(FORMAT_VERSION)),
@@ -727,38 +730,167 @@ fn encode_project(p: &ProjectFile) -> Json {
                 ("platform", string(&m.platform)),
             ]),
         ),
-        ("airfoils", Json::Array(p.airfoils.iter().map(airfoil).collect())),
-        ("optimization_runs", Json::Array(p.runs.iter().map(encode_run).collect())),
-        ("tolerance_searches", Json::Array(p.searches.iter().map(encode_search).collect())),
     ])
+}
+
+/// The lists of a project file, in the order it has them after its head.
+const WRITTEN_LISTS: [&str; 3] = ["airfoils", "optimization_runs", "tolerance_searches"];
+
+/// How far the text of a project is written: the file's head, then the
+/// items of its lists one by one.
+#[derive(Debug, Clone, Copy, Default)]
+struct Written {
+    /// 0: the head is next; 1 to 3: a list of `WRITTEN_LISTS`; then done.
+    part: usize,
+    /// The next item of that list.
+    item: usize,
+    /// Items written, of all lists.
+    items: usize,
+}
+
+impl Written {
+    fn done(&self) -> bool {
+        self.part > WRITTEN_LISTS.len()
+    }
+}
+
+/// Writes the text of a project on by one step: the file's head, or an
+/// item of a list (an airfoil, a run, a search); false when the text is
+/// whole. A list without items is written with the step before it. The
+/// steps together write what `Json::to_text` writes of the whole file as
+/// one object.
+fn write_step(p: &ProjectFile, at: &mut Written, out: &mut String) -> bool {
+    if at.done() {
+        return false;
+    }
+    let counts = [p.airfoils.len(), p.runs.len(), p.searches.len()];
+    let open = |out: &mut String, part: usize| {
+        out.push_str(",\n  ");
+        out.push_str(&serde_json::to_string(WRITTEN_LISTS[part - 1]).unwrap());
+        out.push_str(": [");
+    };
+    const END: &str = "\n}";
+    match at.part {
+        0 => {
+            let head = encode_head(p).to_text();
+            out.push_str(&head[..head.len() - END.len()]);
+            at.part = 1;
+        }
+        part => {
+            if at.item == 0 {
+                open(out, part);
+            } else {
+                out.push(',');
+            }
+            out.push_str("\n    ");
+            let item = match part {
+                1 => encode_project_airfoil(&p.airfoils[at.item]),
+                2 => encode_run(&p.runs[at.item]),
+                _ => encode_search(&p.searches[at.item]),
+            };
+            item.write(out, 2);
+            at.item += 1;
+            at.items += 1;
+            if at.item == counts[part - 1] {
+                out.push_str("\n  ]");
+                at.part += 1;
+                at.item = 0;
+            }
+        }
+    }
+    while !at.done() && counts[at.part - 1] == 0 {
+        open(out, at.part);
+        out.push(']');
+        at.part += 1;
+    }
+    if at.done() {
+        out.push_str(END);
+    }
+    !at.done()
 }
 
 /// The text of a project file.
 pub fn project_text(project: &ProjectFile) -> String {
-    encode_project(project).to_text()
+    let (mut at, mut text) = (Written::default(), String::new());
+    while write_step(project, &mut at, &mut text) {}
+    text
+}
+
+/// A project as it is saved now: `modified` set to now, in this format.
+fn stamp_to_save(project: &mut ProjectFile) {
+    project.metadata.modified = now_iso();
+    // Loading brought older runs to this format.
+    project.metadata.format_version = FORMAT_VERSION.into();
 }
 
 /// The text of a project as it is saved now: `modified` set to now, in
 /// this format.
 pub fn project_text_to_save(project: &mut ProjectFile) -> String {
-    project.metadata.modified = now_iso();
-    // Loading brought older runs to this format.
-    project.metadata.format_version = FORMAT_VERSION.into();
+    stamp_to_save(project);
     project_text(project)
 }
 
-/// Writes a project atomically (a temporary file in the target directory
-/// replaces the target), with `modified` set to now. A failure leaves an
-/// existing file untouched.
+/// Makes the text of a project to save in steps, so that a window can show
+/// how far the writing is and can give it up: the counterpart of
+/// [`ProjectReader`]. A step ([`Self::advance`]) writes one airfoil, run or
+/// search. The text is of the project as it was when the writer was made
+/// (it keeps a copy), whatever happens to the project meanwhile, and is the
+/// text [`project_text_to_save`] makes.
+pub struct ProjectWriter {
+    project: ProjectFile,
+    at: Written,
+    text: String,
+}
+
+impl ProjectWriter {
+    /// Of the project as it is saved now: its `modified` is set to now.
+    pub fn new(project: &mut ProjectFile) -> Self {
+        stamp_to_save(project);
+        ProjectWriter { project: project.clone(), at: Written::default(), text: String::new() }
+    }
+
+    /// The share of the project's airfoils, runs and searches that is
+    /// written, 0 to 1.
+    pub fn progress(&self) -> f32 {
+        let p = &self.project;
+        let items = p.airfoils.len() + p.runs.len() + p.searches.len();
+        if self.at.done() || items == 0 {
+            1.0
+        } else {
+            (self.at.items as f64 / items as f64) as f32
+        }
+    }
+
+    /// Writes on by one step; false when the text is whole.
+    pub fn advance(&mut self) -> bool {
+        write_step(&self.project, &mut self.at, &mut self.text)
+    }
+
+    /// The whole text (what is left of it is written now).
+    pub fn finish(mut self) -> String {
+        while self.advance() {}
+        self.text
+    }
+}
+
+/// Says why `path` cannot be written over, when it is read-only.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_project(project: &mut ProjectFile, path: &Path) -> Result<()> {
-    let io = |e: std::io::Error| Error::new(e.to_string());
-    let text = project_text_to_save(project);
+pub fn check_writable(path: &Path) -> Result<()> {
     if let Ok(meta) = std::fs::metadata(path) {
         if meta.permissions().readonly() {
             bail!("{} is read-only.", path.display());
         }
     }
+    Ok(())
+}
+
+/// Writes the text of a project to `path` atomically (a temporary file in
+/// the target directory replaces the target). A failure leaves an existing
+/// file untouched.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_project_text(text: &str, path: &Path) -> Result<()> {
+    let io = |e: std::io::Error| Error::new(e.to_string());
+    check_writable(path)?;
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let mut temp = tempfile::Builder::new().prefix(".").suffix(".tmp").tempfile_in(dir).map_err(io)?;
     use std::io::Write;
@@ -769,6 +901,13 @@ pub fn save_project(project: &mut ProjectFile, path: &Path) -> Result<()> {
     }
     temp.persist(path).map_err(|e| io(e.error))?;
     Ok(())
+}
+
+/// Writes a project atomically, with `modified` set to now. A failure
+/// leaves an existing file untouched.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_project(project: &mut ProjectFile, path: &Path) -> Result<()> {
+    write_project_text(&project_text_to_save(project), path)
 }
 
 // ---------------------------------------------------------------------------
@@ -2512,6 +2651,74 @@ of: {text}");
         assert!(!reader.advance());
         assert_eq!(reader.progress(), 1.0);
         assert_eq!(reader.finish().unwrap_err().0, "The file is not a project file: it holds no project.");
+    }
+
+    /// The steps of the writer write the text the file has as one JSON
+    /// object, an item of a list a step; the share written grows to the
+    /// whole, and the text is of the project as it was at the start.
+    #[test]
+    fn a_step_writes_an_item() {
+        let whole = |p: &ProjectFile| {
+            let m = &p.metadata;
+            let airfoils = Json::Array(p.airfoils.iter().map(encode_project_airfoil).collect());
+            obj(vec![
+                ("format_version", string(FORMAT_VERSION)),
+                (
+                    "metadata",
+                    obj(vec![
+                        ("created", string(&m.created)),
+                        ("modified", string(&m.modified)),
+                        ("app_version", string(&m.app_version)),
+                        ("platform", string(&m.platform)),
+                    ]),
+                ),
+                ("airfoils", airfoils),
+                ("optimization_runs", Json::Array(p.runs.iter().map(encode_run).collect())),
+                ("tolerance_searches", Json::Array(p.searches.iter().map(encode_search).collect())),
+            ])
+            .to_text()
+        };
+        let mut without_lists = larger_project();
+        without_lists.airfoils.clear();
+        without_lists.runs.clear();
+        without_lists.searches.clear();
+        let mut without_searches = larger_project();
+        without_searches.runs.iter_mut().for_each(|r| r.search = None);
+        without_searches.searches.clear();
+        for p in [project(), larger_project(), without_searches, without_lists] {
+            assert_eq!(project_text(&p), whole(&p));
+        }
+
+        let mut p = larger_project();
+        p.metadata.modified = "then".into();
+        let mut writer = ProjectWriter::new(&mut p);
+        assert_ne!(p.metadata.modified, "then", "saved now");
+        let saved = p.clone();
+        // What happens to the project meanwhile is not in the text.
+        p.runs.clear();
+        assert_eq!(writer.progress(), 0.0);
+        let (mut steps, mut last) = (0, 0.0);
+        while writer.advance() {
+            steps += 1;
+            assert!(writer.progress() >= last && writer.progress() < 1.0, "{steps}");
+            // Past the head, every step writes an item.
+            assert!(steps == 1 || writer.progress() > last, "{steps}");
+            last = writer.progress();
+        }
+        // The head, then two airfoils, three runs and a search; the last
+        // step, the search, ends the text.
+        assert_eq!(steps, 1 + 2 + 3);
+        assert_eq!(writer.progress(), 1.0);
+        let text = writer.finish();
+        assert_eq!(text, whole(&saved));
+        assert_eq!(parse_project(&text).unwrap().project, saved);
+        // All at once, and without items.
+        assert_eq!(ProjectWriter::new(&mut p).finish(), whole(&p));
+        let mut empty = ProjectFile::default();
+        let mut writer = ProjectWriter::new(&mut empty);
+        assert_eq!(writer.progress(), 1.0);
+        while writer.advance() {}
+        assert_eq!(writer.finish(), whole(&empty));
     }
 
     /// Python's layout, with a list of plain values on one line.

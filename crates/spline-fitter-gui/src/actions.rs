@@ -13,7 +13,7 @@ use spline_fitter::bspline_varpro::export::{self, merge_curves, Units};
 use spline_fitter::formatting::file_stem;
 use spline_fitter::geometry::{AirfoilData, Split};
 use spline_fitter::io::{airfoil_data_text, decode, parse_airfoil_text, spline_data_text, ParsedAirfoil, SplineFile};
-use spline_fitter::project::{read_project_text, LoadedProject, ProjectFile, ProjectReader};
+use spline_fitter::project::{read_project_text, LoadedProject, ProjectFile, ProjectReader, ProjectWriter};
 use spline_fitter::{Result, Vec2};
 
 use crate::app::App;
@@ -22,12 +22,14 @@ use crate::dialogs::{CadChoice, Dialog, ReadReport};
 /// Fewest pasted coordinates that make an airfoil.
 const MIN_PASTED_POINTS: usize = 5;
 
-/// How long a frame reads on in a project being opened before the window
-/// is drawn again: the bar moves ten times a second.
-pub const OPEN_SLICE: Duration = Duration::from_millis(100);
-/// The share of a project the first slice has to read for the project to
-/// open without the dialog: such a project is open within a second.
-const OPEN_AT_ONCE: f32 = 0.1;
+/// How long a frame reads on in a project being opened, or writes on in
+/// one being saved, before the window is drawn again: the bar moves ten
+/// times a second.
+pub const FILE_SLICE: Duration = Duration::from_millis(100);
+/// The share of a project the first slice has to read or write for the
+/// project to open or be saved without the dialog: such a project is open,
+/// or saved, within a second.
+const AT_ONCE: f32 = 0.1;
 
 /// A project being read, a slice of time a frame, in the dialog that shows
 /// how far the reading is.
@@ -55,6 +57,47 @@ impl Opening {
     /// The share of the file that is read, 0 to 1.
     pub fn progress(&self) -> f32 {
         self.reader.progress()
+    }
+
+    /// The file's name.
+    pub fn name(&self) -> String {
+        self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+}
+
+/// A project being saved: its text made a slice of time a frame, in the
+/// dialog that shows how far the writing is. The file is written when the
+/// text is whole, so giving the saving up leaves the file as it was.
+pub struct Saving {
+    writer: ProjectWriter,
+    path: PathBuf,
+    /// The path becomes the project's file (Save project as).
+    becomes: bool,
+    /// The project's stamp when the saving began: what changed since is
+    /// not in the file.
+    stamp: u64,
+    /// What goes on once the project is saved: the action that asked
+    /// whether to save first.
+    pub then: Option<Box<dyn FnOnce(&mut App)>>,
+}
+
+impl Saving {
+    /// Writes on for `slice`, a step at least; false when the text is whole.
+    pub fn write(&mut self, slice: Duration) -> bool {
+        let start = Instant::now();
+        loop {
+            if !self.writer.advance() {
+                return false;
+            }
+            if start.elapsed() >= slice {
+                return true;
+            }
+        }
+    }
+
+    /// The share of the project that is written, 0 to 1.
+    pub fn progress(&self) -> f32 {
+        self.writer.progress()
     }
 
     /// The file's name.
@@ -624,7 +667,7 @@ impl App {
         // Pre-check, as the airfoils are read: each splits as it says.
         let reader = ProjectReader::new(text).checking(|a| a.resplit(a.split).map(|_| ()));
         let mut opening = Opening { reader, path, recent };
-        if opening.read(self.open_slice) && opening.progress() < OPEN_AT_ONCE {
+        if opening.read(self.file_slice) && opening.progress() < AT_ONCE {
             self.dialog = Some(Dialog::Opening(opening));
             return true;
         }
@@ -724,15 +767,7 @@ impl App {
         let Some(path) = self.projects.path.clone().filter(|_| self.projects.file.is_some()) else {
             return self.on_save_project_as();
         };
-        match write_project(self.projects.file.as_mut().unwrap(), &path) {
-            Ok(true) => {
-                self.projects.modified = false;
-                self.set_status(format!("{SAVED}: {}", path.display()));
-            }
-            // The browser saves it and says so later (crate::web::Incoming::Saved).
-            Ok(false) => {}
-            Err(e) => self.fail(format!("Save failed: {e}")),
-        }
+        self.begin_saving(path, false);
     }
 
     /// File > Save project as.
@@ -788,13 +823,49 @@ impl App {
 
     /// Saves the project to `path`, which becomes its file.
     fn save_project_to(&mut self, path: PathBuf) {
-        match write_project(self.projects.file.as_mut().unwrap(), &path) {
+        self.begin_saving(path, true);
+    }
+
+    /// Saves the project to `path`: at once when its text is made within a
+    /// second, else in a dialog that shows how far the writing is and can
+    /// cancel it. The file is of the project as it is now. `becomes`: the
+    /// path becomes the project's file.
+    fn begin_saving(&mut self, path: PathBuf, becomes: bool) {
+        let Some(file) = self.projects.file.as_mut() else { return };
+        // Said before the text is made, not after.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(e) = spline_fitter::project::check_writable(&path) {
+            return self.fail(format!("Save failed: {e}"));
+        }
+        let mut saving = Saving { writer: ProjectWriter::new(file), path, becomes, stamp: self.projects.stamp, then: None };
+        if saving.write(self.file_slice) && saving.progress() < AT_ONCE {
+            self.dialog = Some(Dialog::Saving(saving));
+            return;
+        }
+        self.finish_saving(saving);
+    }
+
+    /// Writes the file of the project whose text is made (what is left of
+    /// it is made now), then goes on with what waited for the save.
+    pub fn finish_saving(&mut self, saving: Saving) {
+        let Saving { writer, path, becomes, stamp, then } = saving;
+        match write_project(&writer.finish(), &path) {
+            // The browser saves it and says so later (crate::web::Incoming::Saved).
             Ok(false) => {}
             Ok(true) => {
-                self.projects.path = Some(path.clone());
-                self.projects.modified = false;
-                self.store.add_recent(&path);
+                if becomes {
+                    self.projects.path = Some(path.clone());
+                    self.store.add_recent(&path);
+                }
+                // A project that changed while it was written (a fit
+                // ended) holds what the file does not.
+                if self.projects.stamp == stamp {
+                    self.projects.modified = false;
+                }
                 self.set_status(format!("{SAVED}: {}", path.display()));
+                if let Some(then) = then.filter(|_| !self.projects.modified) {
+                    then(self);
+                }
             }
             Err(e) => self.fail(format!("Save failed: {e}")),
         }
@@ -819,22 +890,22 @@ impl App {
     }
 }
 
-/// Saves a project to `path`; false when the browser finishes it later.
-/// The browser writes over a file it was given (Chrome, Edge), asks where
-/// to save a new one there, and elsewhere downloads it under its name.
-fn write_project(project: &mut ProjectFile, path: &Path) -> Result<bool> {
+/// Writes the text of a project to `path`; false when the browser
+/// finishes it later. The browser writes over a file it was given (Chrome,
+/// Edge), asks where to save a new one there, and elsewhere downloads it
+/// under its name.
+fn write_project(text: &str, path: &Path) -> Result<bool> {
     #[cfg(not(target_arch = "wasm32"))]
-    return spline_fitter::project::save_project(project, path).map(|()| true);
+    return spline_fitter::project::write_project_text(text, path).map(|()| true);
     #[cfg(target_arch = "wasm32")]
     {
-        let text = spline_fitter::project::project_text_to_save(project);
         let path = path.to_string_lossy();
         if crate::web::fsa_id(&path).is_some() {
-            crate::web::save_in_place(&path, &text, true);
+            crate::web::save_in_place(&path, text, true);
             return Ok(false);
         }
         let name = crate::web::name_of(&path);
-        match crate::web::save_as(&name, "Spline project", &["asfproj"], &text, true).map_err(spline_fitter::Error::new)? {
+        match crate::web::save_as(&name, "Spline project", &["asfproj"], text, true).map_err(spline_fitter::Error::new)? {
             crate::web::Saving::Downloaded => Ok(true),
             crate::web::Saving::Asked => Ok(false),
         }
