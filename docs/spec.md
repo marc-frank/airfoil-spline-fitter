@@ -1722,7 +1722,7 @@ For a finished fit, the tolerance is `report["tolerance"]` (none without a repor
 
 #### 19.14.6 Loss plot
 
-Toolbar: caption `CONVERGENCE`, stretch, `X axis` combo `Iterations` ("iters", default), `Time` ("time"); `Log scale` combo `None`, `X only`, `Y only` (default), `Both`. Axis labels: bottom the X axis text at start, then `Iterations` or `Time (s)`; left `Error`. One trace: no line, circles size 4 in `Ink.TRACE`. [Rust: left label `RMS error`.]
+Toolbar: caption `CONVERGENCE`, stretch, `X axis` combo `Iterations` ("iters", default), `Time` ("time"); `Log scale` combo `None`, `X only`, `Y only` (default), `Both`. [Rust: the `Log scale` combo stands first, then the `X axis` combo, at the right as the runs plot's (19.15).] Axis labels: bottom the X axis text at start, then `Iterations` or `Time (s)`; left `Error`. One trace: no line, circles size 4 in `Ink.TRACE`. [Rust: left label `RMS error`.]
 
 Data: iteration numbers, times, errors floored at `1e-12`. `set_loss_curve_data(mode)`: x = iterations or times; empty -> empty trace; else `n = min(lengths)`, indices `unique(round(linspace(0, n-1, min(n, 100000))))` (`MAX_PLOT_POINTS = 100000`). Changing the X axis relabels, auto-ranges and redraws; changing the scale sets log modes and auto-ranges. `reset_loss_plot` clears the plot and data and recreates the trace.
 

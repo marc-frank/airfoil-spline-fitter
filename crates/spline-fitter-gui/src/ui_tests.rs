@@ -433,6 +433,27 @@ fn the_comb_settings_choose_the_quantity() {
     shot(&mut h, "p_comb_quantity");
 }
 
+/// Both plots under the main one choose their x axis at the right end of
+/// their header: the convergence plot's after its log scale, the runs
+/// plot's after its y axis.
+#[test]
+fn the_x_axis_choice_is_at_the_right() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.run_steps(3);
+    let combo = |name: &str| h.get_by_role_and_label(Role::ComboBox, name).rect();
+    let (log, x) = (combo("Log scale"), combo("X axis"));
+    assert!(log.right() < x.left(), "{log:?} {x:?}");
+    // The runs plot's header, below: its y axis and then its x axis, which
+    // ends the header where the convergence plot's does.
+    let below: Vec<egui::Rect> =
+        h.get_all_by_role(Role::ComboBox).map(|n| n.rect()).filter(|r| r.top() > x.bottom() && r.left() >= log.left() - 200.0 && r.right() <= x.right() + 0.5).collect();
+    assert_eq!(below.len(), 2, "{below:?}");
+    let runs_x = below.iter().map(|r| r.right()).fold(0.0, f32::max);
+    assert!((runs_x - x.right()).abs() < 0.5, "{runs_x} {}", x.right());
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).

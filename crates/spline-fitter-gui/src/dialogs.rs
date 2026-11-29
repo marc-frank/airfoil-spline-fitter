@@ -803,14 +803,16 @@ impl App {
                 }
                 if self.bottom_view == 0 {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::named_combo(ui, &p, "loss_log", "Log scale", &mut self.loss.log_mode, &["None", "X only", "Y only", "Both"], 0.0, "") {
-                            self.loss.view.follow = true;
-                        }
-                        widgets::toolbar_label(ui, &p, "Log scale");
+                        // Laid out from the right: the x axis first, at the
+                        // right as the runs plot's.
                         if widgets::named_combo(ui, &p, "loss_x", "X axis", &mut self.loss.x_axis, &["Iterations", "Time"], 0.0, "") {
                             self.loss.view.follow = true;
                         }
                         widgets::toolbar_label(ui, &p, "X axis");
+                        if widgets::named_combo(ui, &p, "loss_log", "Log scale", &mut self.loss.log_mode, &["None", "X only", "Y only", "Both"], 0.0, "") {
+                            self.loss.view.follow = true;
+                        }
+                        widgets::toolbar_label(ui, &p, "Log scale");
                     });
                 }
             });
