@@ -1207,13 +1207,59 @@ fn split_toggle(
     (toggled, changed)
 }
 
+/// The texts of the plot's toggles that have settings.
+pub const CURVE_TOGGLE: &str = "Curve";
+pub const COMB_TOGGLE: &str = "Curvature comb";
+pub const DEVIATION_TOGGLE: &str = "Deviation";
+
+/// The Curve toggle and its sampling density.
+pub fn curve_toggle(app: &mut App, ui: &mut Ui) {
+    use crate::plots::CURVE_DENSITIES;
+    let p = app.palette.clone();
+    let plot = &mut app.main_plot;
+    let mut density = plot.curve_density as f64;
+    let toggle = SplitToggle {
+        text: CURVE_TOGGLE,
+        tooltip: "Display the fitted curve.\nUse the arrow for its sampling density.",
+        arrow_tooltip: "Curve settings",
+        id: "curve_settings",
+    };
+    let (toggled, changed) = split_toggle(ui, &p, toggle, &mut plot.show_curve, |ui| {
+        let mut changed = false;
+        form_row(ui, &p, "Density", true, "", |ui| {
+            let fmt = |v: f64| format!("{}", v.round() as i64);
+            let parse = |t: &str| widgets::parse_scientific(t).map(f64::round);
+            let step = |v: f64, k: i32| step_1_2_5(v, k);
+            let f = widgets::NumberFormat { format: &fmt, parse: &parse, step: &step };
+            let range = (CURVE_DENSITIES.0 as f64, CURVE_DENSITIES.1 as f64);
+            changed |= widgets::number_field(
+                ui,
+                &p,
+                "curve_density",
+                &mut density,
+                range,
+                Field::new(
+                    widgets::spin_width(ui, &[&fmt(range.0), &fmt(range.1)]),
+                    "Points the curve is drawn through in each section, evenly spaced\nalong its parameter. More keeps it smooth when zoomed in far.",
+                ),
+                &f,
+            );
+        });
+        changed
+    });
+    plot.curve_density = (density.round() as usize).clamp(CURVE_DENSITIES.0, CURVE_DENSITIES.1);
+    if toggled || changed {
+        plot.refresh_curve();
+    }
+}
+
 /// The Curvature comb toggle and its settings.
 pub fn comb_toggle(app: &mut App, ui: &mut Ui) {
     let p = app.palette.clone();
     let plot = &mut app.main_plot;
     let mut settings = plot.comb;
     let toggle = SplitToggle {
-        text: "Curvature comb",
+        text: COMB_TOGGLE,
         tooltip: "Display curvature as perpendicular lines from the curve,\nblue and pink on alternate spline sections.\nUse the arrow for quantity, scale and density.",
         arrow_tooltip: "Curvature comb settings",
         id: "comb_settings",
@@ -1278,7 +1324,7 @@ pub fn deviation_toggle(app: &mut App, ui: &mut Ui) {
     let plot = &mut app.main_plot;
     let mut scale = plot.deviation_scale;
     let toggle = SplitToggle {
-        text: "Deviation",
+        text: DEVIATION_TOGGLE,
         tooltip: "Display the distance of every data point from the curve, drawn
 outward: rose for a point outside the curve, sky blue for one inside.
 The dashed line is the tolerance. Use the arrow for the scale.",

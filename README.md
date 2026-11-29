@@ -499,7 +499,14 @@ Python results), and differs on purpose where the behaviour was a defect:
   an airfoil (with their keys), the empty run table what it will hold.
 - A fit that missed its tolerance shows its Max deviation readout in the
   warning colour, with the tolerance in the tooltip.
-- The plot toggles (Knots, Curvature comb, Deviation, with their settings),
+- Curve and Control polygon toggles show and hide the fitted curve and its
+  control polygon (Python always drew both), so the data, the comb or the
+  deviation can be looked at alone. The Curve toggle's settings set how
+  many points each section is drawn through (1000 unless set), for a
+  smooth curve when zoomed in far. The toggles take a second row where
+  the plot is too narrow for one.
+- The plot toggles (Curve, Control polygon, Knots, Curvature comb,
+  Curvature points, Deviation, with their settings),
   Live preview, the convergence axes and the runs plot's columns are kept
   between sessions, and so are the sidebar's fit settings (sweeps start
   off).

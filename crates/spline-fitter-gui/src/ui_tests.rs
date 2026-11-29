@@ -401,7 +401,8 @@ fn popups() {
     shot(&mut h, "p_column_popup");
     h.state_mut().explorer.close_popup();
     h.run_steps(3);
-    click_at(&mut h, 615.0, 45.0);
+    egui_kittest::kittest::Queryable::get_by_label(&h, "Curvature comb settings").click();
+    h.run_steps(3);
     shot(&mut h, "p_comb_panel");
 }
 
@@ -418,7 +419,7 @@ fn the_comb_settings_choose_the_quantity() {
     h.get_by_label("Curvature comb").click();
     h.run_steps(2);
     assert!(h.state().main_plot.comb_on);
-    h.get_by_label("Curvature comb settings").click();
+    egui_kittest::kittest::Queryable::get_by_label(&h, "Curvature comb settings").click();
     h.run_steps(3);
     let open = |h: &Harness<'static, App>| crate::dialogs::settings_open(&h.ctx, "comb_settings");
     assert!(open(&h));
@@ -484,6 +485,76 @@ fn a_header_s_filter_glyph_shades_under_the_pointer() {
     h.state_mut().explorer.close_popup();
     h.run_steps(2);
     assert_eq!(h.state().explorer.shaded, None);
+}
+
+/// The Curve and Control polygon toggles show and hide the fitted curve
+/// and its control polygon; the curve's settings set how many points it is
+/// drawn through. The toggles stand in the order of what they show and
+/// take a second row where the plot is too narrow for one.
+#[test]
+fn the_curve_and_its_polygon_can_be_hidden() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 81, true);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    {
+        let plot = &h.state().main_plot;
+        assert!(plot.show_curve && plot.show_polygon, "both show unless hidden");
+        assert_eq!((plot.curve_density, plot.curve_points()), (1000, 2 * 1000));
+    }
+    // In the order of what they show, none beyond the plot's width.
+    let texts = ["Curve", "Control polygon", "Knots", "Curvature comb", "Curvature points", "Deviation"];
+    let rects: Vec<egui::Rect> = texts.iter().map(|t| h.get_by_label(t).rect()).collect();
+    let (left, right) = (h.state().sidebar_rect.right(), h.state().explorer.table_rect.left());
+    for (text, r) in texts.iter().zip(&rects) {
+        assert!(r.left() > left && r.right() < right, "{text}: {r:?} in {left}..{right}");
+    }
+    for pair in rects.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        assert!((b.top() == a.top() && b.left() > a.right()) || b.top() > a.bottom(), "{a:?} then {b:?}");
+    }
+    assert!(rects[5].top() > rects[0].bottom(), "two rows in a window this narrow");
+    shot(&mut h, "t_plot_toggles");
+
+    h.get_by_label("Curve").click();
+    h.run_steps(2);
+    assert!(!h.state().main_plot.show_curve);
+    assert_eq!(h.state().main_plot.curve_points(), 0);
+    h.get_by_label("Control polygon").click();
+    h.run_steps(2);
+    assert!(!h.state().main_plot.show_polygon);
+    shot(&mut h, "t_plot_data_alone");
+    // Kept for the next session.
+    let store = &h.state().store;
+    assert_eq!((store.bool("display/curve", true), store.bool("display/polygon", true)), (false, false));
+    // Another fit while hidden draws no curve; shown again, it is there.
+    h.state_mut().on_fit();
+    finish(&mut h);
+    assert_eq!(h.state().main_plot.curve_points(), 0);
+    h.get_by_label("Curve").click();
+    h.get_by_label("Control polygon").click();
+    h.run_steps(2);
+    assert!(h.state().main_plot.show_polygon);
+    assert_eq!(h.state().main_plot.curve_points(), 2 * 1000);
+
+    // The density: a step up the 1, 2, 5 ladder from the field's arrow keys.
+    h.get_by_label("Curve settings").click();
+    h.run_steps(3);
+    assert!(crate::dialogs::settings_open(&h.ctx, "curve_settings"));
+    shot(&mut h, "t_curve_settings");
+    {
+        let plot = &mut h.state_mut().main_plot;
+        plot.curve_density = 50;
+        plot.refresh_curve();
+    }
+    h.run_steps(2);
+    assert_eq!(h.state().main_plot.curve_points(), 2 * 50);
+    assert_eq!(h.state().store.int("display/curve_density", 0), 50);
+    // The next session starts with it.
+    h.state_mut().main_plot.curve_density = 1000;
+    h.state_mut().load_display();
+    assert_eq!(h.state().main_plot.curve_density, 50);
 }
 
 /// Presses a key with modifiers.
@@ -607,7 +678,8 @@ fn settings_and_panels_behave_as_in_python() {
     assert_eq!(h.state().store.float("panels/sidebar_width", 0.0) as f32, default);
 
     // The comb settings stay open while the plot is used.
-    click_at(&mut h, 615.0, 45.0);
+    egui_kittest::kittest::Queryable::get_by_label(&h, "Curvature comb settings").click();
+    h.run_steps(3);
     let open = |h: &Harness<'static, App>| crate::dialogs::settings_open(&h.ctx, "comb_settings");
     assert!(open(&h));
     click_at(&mut h, 650.0, 300.0);

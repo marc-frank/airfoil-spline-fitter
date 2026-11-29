@@ -182,6 +182,9 @@ impl App {
     fn display(&self) -> Display {
         let m = &self.main_plot;
         Display {
+            curve: m.show_curve,
+            curve_density: m.curve_density,
+            polygon: m.show_polygon,
             knots: m.show_knots,
             extrema: m.show_extrema,
             comb: m.comb_on,
@@ -203,6 +206,10 @@ impl App {
         let d = self.display();
         let s = &self.store;
         let m = &mut self.main_plot;
+        let densities = crate::plots::CURVE_DENSITIES;
+        m.show_curve = s.bool("display/curve", d.curve);
+        m.curve_density = s.int("display/curve_density", d.curve_density as i64).clamp(densities.0 as i64, densities.1 as i64) as usize;
+        m.show_polygon = s.bool("display/polygon", d.polygon);
         m.show_knots = s.bool("display/knots", d.knots);
         m.show_extrema = s.bool("display/extrema", d.extrema);
         m.comb_on = s.bool("display/comb", d.comb);
@@ -239,6 +246,9 @@ impl App {
             return;
         }
         let s = &mut self.store;
+        s.set_bool("display/curve", d.curve);
+        s.set_int("display/curve_density", d.curve_density as i64);
+        s.set_bool("display/polygon", d.polygon);
         s.set_bool("display/knots", d.knots);
         s.set_bool("display/extrema", d.extrema);
         s.set_bool("display/comb", d.comb);
@@ -780,28 +790,68 @@ impl App {
         let font = egui::FontId::proportional(crate::theme::typeface::BASE);
         let live_width = crate::fonts::layout_width(ui, "Live preview", &font, false) + size::GAP + widgets::combo_width(ui, &LiveMode::LABELS);
         let mut wraps = false;
-        ui.horizontal(|ui| {
-            let knots =
-                widgets::toggle_button(ui, &p, "Knots", self.main_plot.show_knots, "Mark the curve points at the knots of every section.");
-            if knots.clicked() {
-                self.main_plot.show_knots = !self.main_plot.show_knots;
-                self.main_plot.refresh_knots();
+        // The toggles in the order of what they show: the curve and what
+        // makes it, then what is measured on it. As many to a row as fit.
+        let mut rows: Vec<Vec<PlotToggle>> = vec![vec![]];
+        let mut used = 0.0;
+        for toggle in PlotToggle::ALL {
+            let width = toggle.width(ui);
+            if used > 0.0 && used + size::GAP + width > ui.available_width() {
+                rows.push(vec![]);
+                used = 0.0;
             }
-            crate::dialogs::comb_toggle(self, ui);
-            let tip = "Mark the curvature extrema the fit report counts (dots)\nand the inflections, where the curvature changes sign (rings).";
-            if widgets::toggle_button(ui, &p, "Curvature points", self.main_plot.show_extrema, tip).clicked() {
-                self.main_plot.show_extrema = !self.main_plot.show_extrema;
-                self.main_plot.refresh_extrema();
+            used += if used > 0.0 { size::GAP } else { 0.0 } + width;
+            rows.last_mut().unwrap().push(toggle);
+        }
+        let last = rows.len() - 1;
+        for (i, row) in rows.into_iter().enumerate() {
+            if i > 0 {
+                ui.add_space(size::GAP - ui.spacing().item_spacing.y);
             }
-            crate::dialogs::deviation_toggle(self, ui);
-            wraps = ui.available_width() < live_width + size::GAP;
-            if !wraps {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.live_preview(ui, &p, true));
-            }
-        });
+            ui.horizontal(|ui| {
+                for toggle in row {
+                    self.plot_toggle(ui, &p, toggle);
+                }
+                if i == last {
+                    wraps = ui.available_width() < live_width + size::GAP;
+                    if !wraps {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.live_preview(ui, &p, true));
+                    }
+                }
+            });
+        }
         if wraps {
             ui.add_space(size::GAP - ui.spacing().item_spacing.y);
             ui.horizontal(|ui| self.live_preview(ui, &p, false));
+        }
+    }
+
+    /// One of the plot's display toggles.
+    fn plot_toggle(&mut self, ui: &mut Ui, p: &crate::theme::Palette, toggle: PlotToggle) {
+        let plot = &mut self.main_plot;
+        match toggle {
+            PlotToggle::Curve => crate::dialogs::curve_toggle(self, ui),
+            PlotToggle::Polygon => {
+                let tip = "Display the control points of every section\nand the lines joining them.";
+                if widgets::toggle_button(ui, p, toggle.text(), plot.show_polygon, tip).clicked() {
+                    plot.show_polygon = !plot.show_polygon;
+                }
+            }
+            PlotToggle::Knots => {
+                if widgets::toggle_button(ui, p, toggle.text(), plot.show_knots, "Mark the curve points at the knots of every section.").clicked() {
+                    plot.show_knots = !plot.show_knots;
+                    plot.refresh_knots();
+                }
+            }
+            PlotToggle::Comb => crate::dialogs::comb_toggle(self, ui),
+            PlotToggle::Extrema => {
+                let tip = "Mark the curvature extrema the fit report counts (dots)\nand the inflections, where the curvature changes sign (rings).";
+                if widgets::toggle_button(ui, p, toggle.text(), plot.show_extrema, tip).clicked() {
+                    plot.show_extrema = !plot.show_extrema;
+                    plot.refresh_extrema();
+                }
+            }
+            PlotToggle::Deviation => crate::dialogs::deviation_toggle(self, ui),
         }
     }
 
@@ -825,11 +875,50 @@ impl App {
     }
 }
 
+/// The display toggles above the main plot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PlotToggle {
+    Curve,
+    Polygon,
+    Knots,
+    Comb,
+    Extrema,
+    Deviation,
+}
+
+impl PlotToggle {
+    const ALL: [PlotToggle; 6] =
+        [PlotToggle::Curve, PlotToggle::Polygon, PlotToggle::Knots, PlotToggle::Comb, PlotToggle::Extrema, PlotToggle::Deviation];
+
+    fn text(self) -> &'static str {
+        match self {
+            PlotToggle::Curve => crate::dialogs::CURVE_TOGGLE,
+            PlotToggle::Polygon => "Control polygon",
+            PlotToggle::Knots => "Knots",
+            PlotToggle::Comb => crate::dialogs::COMB_TOGGLE,
+            PlotToggle::Extrema => "Curvature points",
+            PlotToggle::Deviation => crate::dialogs::DEVIATION_TOGGLE,
+        }
+    }
+
+    /// With a drop-down of settings beside it.
+    fn has_settings(self) -> bool {
+        matches!(self, PlotToggle::Curve | PlotToggle::Comb | PlotToggle::Deviation)
+    }
+
+    fn width(self, ui: &Ui) -> f32 {
+        widgets::tool_button_width(ui, self.text()) + if self.has_settings() { size::ARROW_BUTTON_WIDTH } else { 0.0 }
+    }
+}
+
 /// The plot and view choices kept between sessions: the plot toggles and
 /// their settings, the live preview, the convergence axes and the runs
 /// plot's columns.
 #[derive(Debug, Clone, PartialEq)]
 struct Display {
+    curve: bool,
+    curve_density: usize,
+    polygon: bool,
     knots: bool,
     extrema: bool,
     comb: bool,

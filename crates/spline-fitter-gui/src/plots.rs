@@ -651,9 +651,21 @@ impl Default for CombSettings {
     }
 }
 
+/// Points the curve is drawn through in each section, unless set otherwise.
+pub const CURVE_DENSITY: usize = 1000;
+/// The densities the curve's Density field takes: a chord at the least.
+pub const CURVE_DENSITIES: (usize, usize) = (2, 100_000);
+
 /// The main plot: data, curve, control polygon, knots and the overlays.
 pub struct MainPlot {
     pub view: View,
+    /// Draw the fitted curve.
+    pub show_curve: bool,
+    /// Points the curve is drawn through in each section, evenly spaced
+    /// along its parameter.
+    pub curve_density: usize,
+    /// Draw the control points and the lines joining them.
+    pub show_polygon: bool,
     pub show_knots: bool,
     pub comb_on: bool,
     pub comb: CombSettings,
@@ -687,6 +699,9 @@ impl Default for MainPlot {
     fn default() -> Self {
         MainPlot {
             view: View::default(),
+            show_curve: true,
+            curve_density: CURVE_DENSITY,
+            show_polygon: true,
             show_knots: false,
             comb_on: false,
             comb: CombSettings::default(),
@@ -743,12 +758,24 @@ impl MainPlot {
     /// Shows a finished fit or a step of a running one.
     pub fn show_curves(&mut self, curves: Vec<BSpline>) {
         self.feet = None;
-        self.sampled = curves.iter().map(|c| c.points(&linspace(0.0, 1.0, 1000))).collect();
         self.curves = curves;
+        self.refresh_curve();
         self.refresh_knots();
         self.refresh_extrema();
         self.refresh_comb();
         self.refresh_deviation();
+    }
+
+    /// The points the curve is drawn through, when it is shown.
+    pub fn refresh_curve(&mut self) {
+        let density = self.curve_density.clamp(CURVE_DENSITIES.0, CURVE_DENSITIES.1);
+        self.sampled = if self.show_curve { self.curves.iter().map(|c| c.points(&linspace(0.0, 1.0, density))).collect() } else { vec![] };
+    }
+
+    /// How many points the curve on screen is drawn through, all sections.
+    #[cfg(test)]
+    pub fn curve_points(&self) -> usize {
+        self.sampled.iter().map(Vec::len).sum()
     }
 
     /// The curvature points: extrema and inflections, when shown.
@@ -832,7 +859,7 @@ impl MainPlot {
             }
             c.polyline(self.tolerance_line.iter().map(xy), Stroke::new(1.0, alpha(p.construction, 110)), true);
             // Construction: the control polygon.
-            for curve in &self.curves {
+            for curve in self.curves.iter().filter(|_| self.show_polygon) {
                 c.polyline(curve.control_points.iter().map(xy), Stroke::new(1.0, alpha(p.construction, 170)), true);
                 c.markers(
                     curve.control_points.iter().map(xy),
