@@ -102,7 +102,7 @@ A reimplementation in another language must reproduce the numerics of the named 
 | Module run | `python -m spline_fitter`; from a checkout `python -m src.spline_fitter`. |
 | Library path | On import, `spline_fitter/__init__.py` computes `<checkout> = parents[2]` of its own file. Only when `bspline_varpro` cannot be found as an installed module (`importlib.util.find_spec("bspline_varpro") is None`) and `<checkout>/packages/bspline-varpro/src` is a directory, that directory is appended to `sys.path` `[D4]`. An installed library is never shadowed. |
 | Lazy GUI | The attribute `spline_fitter.SplineFitterWindow` imports the GUI on first access (module `__getattr__`), so all non-GUI APIs work without Qt. Any other unknown attribute raises `AttributeError("module 'spline_fitter' has no attribute '<name>'")`. |
-| Versions | `spline_fitter.__version__ = "2.0.0"`, `__author__ = "Airfoil Library Project"`; `bspline_varpro.__version__ = "3.0.0"`. |
+| Versions | `spline_fitter.__version__ = "2.0.0"`, `__author__ = "Airfoil Library Project"`; `bspline_varpro.__version__ = "3.0.0"`. [Rust: the application is 0.2.0 and the library and its Python module 4.0.0: fits do not grow (`[D7]`), so `FitOptions.grow`, `grow_to_counts` and the `grow` argument of `fit` are gone.] |
 | Text files | Every writer writes `\n` line ends on every platform `[D1]`: the application's (`.dat` 14.1, `.spline.dat` 14.2, `.asfproj` 15.3, CSV logs 17; UTF-8) and the library's (CAD files 14.3 to 14.6, `write_dat` 13.6; ASCII). The glyph SVG files (19.21 item 12) contain no line break. All readers accept `\n`, `\r\n` and `\r`, so files written by earlier versions on Windows (`\r\n`) keep loading. |
 
 ### 1.1 Startup
