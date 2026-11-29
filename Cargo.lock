@@ -3436,7 +3436,7 @@ dependencies = [
 
 [[package]]
 name = "spline-fitter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bspline-varpro",
  "chrono",
@@ -3451,7 +3451,7 @@ dependencies = [
 
 [[package]]
 name = "spline-fitter-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "dirs",
@@ -3476,7 +3476,7 @@ dependencies = [
 
 [[package]]
 name = "spline-fitter-worker"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "spline-fitter",

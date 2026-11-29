@@ -1180,7 +1180,7 @@ The file is standard JSON `[D2]`. A non-finite number is written as one of the s
 ```json
 {
   "format_version": "2.0.0",
-  "metadata": {"created": "<ISO>", "modified": "<ISO>", "app_version": "0.1.0", "platform": "<system>"},
+  "metadata": {"created": "<ISO>", "modified": "<ISO>", "app_version": "0.2.0", "platform": "<system>"},
   "airfoils": [{"airfoil_id": "<uuid4>", "name": "...", "filename": "...", "precision": d, "coordinates": [[x, y], ...], "junction_indices": [..]}, ...],
   "optimization_runs": [run, ...],
   "tolerance_searches": [search, ...]
