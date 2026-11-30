@@ -235,6 +235,9 @@ pub mod size {
     pub const MENU_BAR_HEIGHT: f32 = 24.0;
     pub const GLYPH: f32 = 10.0;
     pub const GLYPH_LARGE: f32 = 16.0;
+    /// The glyph of a tool in a block's header row (copy): its strokes
+    /// lie on whole pixels of the 12 grid.
+    pub const GLYPH_TOOL: f32 = 12.0;
     pub const RADIUS: u8 = 3;
     pub const LABEL_WIDTH: f32 = 92.0;
     pub const FIELD_MIN_WIDTH: f32 = 70.0;
@@ -379,6 +382,8 @@ pub enum Glyph {
     Pivot,
     /// Autoscale: the four corners of a frame.
     Autoscale,
+    /// Copy: a sheet in front of another.
+    Copy,
 }
 
 impl Glyph {
@@ -401,6 +406,10 @@ impl Glyph {
             ],
             Glyph::MenuCheck => &[&[(4.0, 6.0), (6.0, 8.2), (10.0, 3.5)]],
             Glyph::Dash => &[&[(3.0, 6.0), (9.0, 6.0)]],
+            Glyph::Copy => &[
+                &[(4.5, 4.5), (10.5, 4.5), (10.5, 10.5), (4.5, 10.5), (4.5, 4.5)],
+                &[(7.5, 2.5), (7.5, 1.5), (1.5, 1.5), (1.5, 7.5), (2.5, 7.5)],
+            ],
             Glyph::Cross => &[&[(3.5, 3.5), (8.5, 8.5)], &[(8.5, 3.5), (3.5, 8.5)]],
             Glyph::Pivot => &[
                 &[(11.1, 3.1), (3.1, 3.1), (3.1, 11.1)],

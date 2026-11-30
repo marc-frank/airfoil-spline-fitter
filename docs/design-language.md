@@ -245,6 +245,7 @@ takes the `Palette`; none sets colors of its own.
 | Primary button | `widgets::primary_button`. **One per view** (it is "Fit spline" in the main window) |
 | Secondary button | `widgets::button` |
 | Icon-only button | `widgets::icon_button` with a `Glyph`; square |
+| Tool of a block | What acts on the whole content of a block (copy it) stands at the right end of the block's header row, where a plot has its choices: over the block's top right corner, never in a row of its own under the block. It is a flat glyph (`widgets::copy_button`: `Glyph::Copy` at `size::GLYPH_TOOL` in `text_2`, `field_hover` behind it under the pointer, `CONTROL_HEIGHT` square) with a tooltip and a name for assistive tools, not a worded button. What it did shows on it: a check in `text` for 1.5 s (`widgets::mark_copied`). Buttons under a table are for what acts on the selected rows |
 | Toggle | `egui::Button::selected`; checked state is `select` |
 | Toggle with settings | `dialogs::split_toggle`: a toggle and an arrow opening a popup |
 | Version in the menu bar | at the right end of the menu bar, always: `v0.2.0` in `text_3`, flat as a menu's title; a click checks for a newer release (in the browser it is a text) |

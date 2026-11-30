@@ -929,8 +929,9 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let enabled = self.report_panel.is_some() && !self.fitting();
                         let tip = "Copy the report as text: a line per value, tab separated, so it\npastes into a spreadsheet as cells";
-                        if widgets::push_button(ui, &p, enabled, "Copy").on_hover_text(tip).clicked() {
-                            self.copy_report(ui.ctx());
+                        let copy = widgets::copy_button(ui, &p, enabled, tip);
+                        if copy.clicked() && self.copy_report(ui.ctx()) {
+                            widgets::mark_copied(ui.ctx(), &copy);
                         }
                     });
                 }
@@ -974,14 +975,19 @@ impl App {
         });
     }
 
-    /// Copies the shown report to the clipboard as text.
-    pub fn copy_report(&mut self, ctx: &egui::Context) {
-        let Some(panel) = &self.report_panel else { return };
+    /// Copies the shown report to the clipboard as text. True when it is
+    /// copied.
+    pub fn copy_report(&mut self, ctx: &egui::Context) -> bool {
+        let Some(panel) = &self.report_panel else { return false };
         let text = panel.report.text(&panel.title);
         match crate::parent::copy_text(&ctx, text) {
             Ok(()) => self.set_status("Copied the fit report"),
-            Err(e) => self.fail(format!("Copy failed: {e}")),
+            Err(e) => {
+                self.fail(format!("Copy failed: {e}"));
+                return false;
+            }
         }
+        true
     }
 
     /// Chooses the bottom block's view, kept between sessions.
@@ -1219,7 +1225,7 @@ fn read_report_content(ui: &mut Ui, p: &Palette, report: &mut ReadReport, motion
     // rows of the explorer's tables.
     if let Some(row) = report.selected.and_then(|i| rows.get(i)) {
         if ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy))) {
-            ui.ctx().copy_text(row.join("	"));
+            ui.ctx().copy_text(row.join("\t"));
         }
     }
     ui.spacing_mut().item_spacing.y = size::GAP;

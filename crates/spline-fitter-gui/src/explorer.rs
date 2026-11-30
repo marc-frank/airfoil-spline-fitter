@@ -1364,25 +1364,42 @@ impl App {
         table
     }
 
-    /// Copies the table of points as text.
-    fn copy_points(&mut self, ctx: &egui::Context, table: &PointTable) {
+    /// Copies the table of points as text. True when it is copied.
+    fn copy_points(&mut self, ctx: &egui::Context, table: &PointTable) -> bool {
         match crate::parent::copy_text(ctx, table.text()) {
             Ok(()) => self.set_status(format!("Copied {} {}", table.len(), table.noun)),
-            Err(e) => self.fail(format!("Copy failed: {e}")),
+            Err(e) => {
+                self.fail(format!("Copy failed: {e}"));
+                return false;
+            }
         }
+        true
     }
 
-    /// The Coordinates and Control points tabs: a line saying what the
-    /// points are of, their table down to the panel's end, and Copy.
+    /// The Coordinates and Control points tabs: a header row saying what
+    /// the points are of, with Copy at its right end, and their table down
+    /// to the panel's end.
     fn points_tab(&mut self, ui: &mut Ui) {
         let p = self.palette.clone();
         let table = self.point_table(self.explorer.tab);
         if !table.about.is_empty() {
-            muted(ui, &p, table.about.clone());
+            // The tool of the block at the right end of its header row, as
+            // the choices of a plot and the report's Copy: not under it.
+            let row = egui::vec2(ui.available_width(), size::CONTROL_HEIGHT);
+            let tip = "Copy the table as text: a line per point, tab separated, so it\npastes into a spreadsheet as cells";
+            let copy = ui
+                .allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let copy = widgets::copy_button(ui, &p, table.len() > 0, tip);
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| muted(ui, &p, table.about.clone()));
+                    copy
+                })
+                .inner;
+            if copy.clicked() && self.copy_points(ui.ctx(), &table) {
+                widgets::mark_copied(ui.ctx(), &copy);
+            }
         }
         ui.add_space(size::GAP - size::GROUP);
-        let below = size::CONTROL_HEIGHT + size::GROUP;
-        let height = (ui.available_height() - below).max(80.0);
+        let height = ui.available_height().max(80.0);
         let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
         self.explorer.table_rect = rect;
         let radius = egui::CornerRadius::same(size::RADIUS);
@@ -1414,10 +1431,6 @@ impl App {
             }
         }
         ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, p.rule), egui::StrokeKind::Inside);
-        let tip = "Copy the table as text: a line per point, tab separated, so it\npastes into a spreadsheet as cells";
-        if widgets::push_button(ui, &p, table.len() > 0, "Copy").on_hover_text(tip).clicked() {
-            self.copy_points(ui.ctx(), &table);
-        }
     }
 
     fn filter_bar(&mut self, ui: &mut Ui) {

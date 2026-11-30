@@ -464,6 +464,42 @@ pub fn flat_icon_button(ui: &mut Ui, p: &Palette, glyph: Glyph, tooltip: &str) -
     }
 }
 
+/// How long a copy button shows that it copied, in seconds.
+const COPIED_SHOWN: f64 = 1.5;
+
+/// The button that copies the content of the block it stands in: a flat
+/// glyph of two sheets, at the right end of the block's header row and
+/// not a worded button under the block. After `mark_copied` it shows a
+/// check for a moment: the answer where it was asked.
+pub fn copy_button(ui: &mut Ui, p: &Palette, enabled: bool, tooltip: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size::CONTROL_HEIGHT), if enabled { Sense::click() } else { Sense::hover() });
+    let now = ui.input(|i| i.time);
+    let left = ui.ctx().data(|d| d.get_temp::<f64>(response.id)).map(|at| COPIED_SHOWN - (now - at)).filter(|left| *left > 0.0);
+    if let Some(left) = left {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
+    }
+    if enabled && response.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(size::RADIUS), p.field_hover);
+    }
+    let (glyph, color) = match (enabled, left.is_some()) {
+        (false, _) => (Glyph::Copy, p.text_3),
+        (true, true) => (Glyph::Check, p.text),
+        (true, false) => (Glyph::Copy, p.text_2),
+    };
+    glyph.paint(ui.painter(), rect.center(), size::GLYPH_TOOL, color);
+    // Without a text: named for assistive tools by what it does.
+    let name = if left.is_some() { "Copied" } else { "Copy" };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    response.on_hover_text(tooltip)
+}
+
+/// The copy button `button` copied: it shows so for a moment.
+pub fn mark_copied(ctx: &egui::Context, button: &Response) {
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(button.id, now));
+    ctx.request_repaint();
+}
+
 /// A square button showing a glyph.
 pub fn icon_button(ui: &mut Ui, p: &Palette, glyph: Glyph, checked: bool, tooltip: &str) -> Response {
     let side = size::CONTROL_HEIGHT;

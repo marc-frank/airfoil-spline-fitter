@@ -1190,8 +1190,36 @@ fn the_explorer_has_tables_of_the_points() {
     let last_of_one = h.get_by_label(upper[9].join(" ").as_str()).rect();
     let first_of_two = h.get_by_label(lower[0].join(" ").as_str()).rect();
     assert!(one.bottom() <= last_of_one.top() && last_of_one.bottom() <= two.top() + 0.5 && two.bottom() <= first_of_two.top() + 0.5);
-    assert!(h.query_by_label("Copy").is_some());
+    // Copy is a glyph at the right end of the header row, over the table
+    // it copies: not a worded button under it, and the table reaches down
+    // to the panel's end.
+    let (copy, panel, about) = (h.get_by_label("Copy").rect(), h.state().explorer.table_rect, h.get_by_label(table.about.as_str()).rect());
+    assert!(copy.bottom() <= panel.top() + 0.5 && panel.top() - copy.bottom() < 8.0, "{copy:?} over {panel:?}");
+    assert!((copy.right() - panel.right()).abs() < 1.0 && (copy.width() - 26.0).abs() < 0.5 && (copy.height() - 26.0).abs() < 0.5, "{copy:?}");
+    assert!((about.center().y - copy.center().y).abs() < 1.5 && (about.left() - panel.left()).abs() < 1.0 && about.right() < copy.left(), "{about:?} {copy:?}");
+    let status = h.get_by_label_contains("Completed").rect();
+    assert!(status.top() - panel.bottom() < 24.0 && status.top() > panel.bottom(), "{panel:?} down to the status line at {status:?}");
     shot(&mut h, "e_control_points");
+    // A click copies the table, and the glyph says so for a moment.
+    h.get_by_label("Copy").click();
+    h.step();
+    let copied: Vec<String> = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(copied, [table.text()]);
+    h.step();
+    assert!(h.query_by_label("Copied").is_some() && h.query_by_label("Copy").is_none());
+    assert_eq!(h.state().status, "Copied 20 control points");
+    shot(&mut h, "e_copied");
+    h.run_steps(12);
+    assert!(h.query_by_label("Copy").is_some() && h.query_by_label("Copied").is_none(), "the glyph again");
     // As text: a table after the other, each under its title.
     let text = table.text();
     assert!(text.starts_with("Section 1\nPoint\tx\ty\n1\t1.000000000000\t0.000000000000\n"), "{}", &text[..70]);

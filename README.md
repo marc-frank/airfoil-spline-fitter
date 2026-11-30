@@ -390,8 +390,10 @@ Python results), and differs on purpose where the behaviour was a defect:
   Runs, Coordinates (the points of the airfoil on screen as it is
   loaded, with the decimals of its file) and Control points (those of
   the fit on screen, a table a section, with the 12 decimals a spline
-  file has). Copy puts a table of points on the clipboard, tab
-  separated, so it pastes into a spreadsheet as cells. A click selects a
+  file has). The copy glyph at the right end of the line over a table
+  (not a button under it) puts the table on the clipboard, tab separated,
+  so it pastes into a spreadsheet as cells, and shows a check for a
+  moment. A click selects a
   cell of such a table, a Shift-click the block from the first selected
   cell to that one, a click beside the columns the row, Ctrl+A all, and
   Ctrl+C copies what is selected. In the run table Ctrl+C copies the
@@ -520,8 +522,9 @@ Python results), and differs on purpose where the behaviour was a defect:
 - The fit report is not a window: the bottom-left block has tabs for the
   convergence plot, the report and the thickness and camber chart of the
   shown fit (View > Fit report or Ctrl+R picks Report), and the chosen tab
-  is kept between sessions. Copy puts the report on the clipboard as tab
-  separated text, which pastes into a spreadsheet as cells.
+  is kept between sessions. The copy glyph at the right of the tabs puts
+  the report on the clipboard as tab separated text, which pastes into a
+  spreadsheet as cells.
 - The empty window says how to start: the main plot names the ways to load
   an airfoil (with their keys), the empty run table what it will hold.
 - A fit that missed its tolerance shows its Max deviation readout in the

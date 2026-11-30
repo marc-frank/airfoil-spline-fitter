@@ -67,8 +67,14 @@ mod native {
         file_dialog(parent).set_title(format!("{label} folder")).set_directory(home()).pick_folder()
     }
 
-    /// Puts `text` on the clipboard.
-    pub fn copy_text(_ctx: &eframe::egui::Context, text: String) -> Result<(), String> {
+    /// Puts `text` on the clipboard. Under test it is handed to the
+    /// toolkit, which the test reads: a test leaves the clipboard of the
+    /// computer it runs on alone.
+    pub fn copy_text(ctx: &eframe::egui::Context, text: String) -> Result<(), String> {
+        if cfg!(test) {
+            ctx.copy_text(text);
+            return Ok(());
+        }
         arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).map_err(|e| e.to_string())
     }
 
