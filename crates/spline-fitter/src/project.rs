@@ -1044,6 +1044,10 @@ fn decode_airfoil(json: &Json, place: &str) -> Result<AirfoilData> {
     let coordinates = part.points_of("coordinates", part.field("coordinates")?)?;
     let junction_indices = part.counts("junction_indices")?;
     let n = coordinates.len();
+    // Without points there is no section to make (and no last point).
+    if n < 2 {
+        return Err(part.error("'coordinates' holds fewer than two points"));
+    }
     let inside = junction_indices.iter().all(|&j| 1 <= j && j + 2 <= n);
     if !inside || junction_indices.windows(2).any(|w| w[1] <= w[0]) {
         return Err(part.error("the junction indices do not split the coordinates"));
@@ -2717,6 +2721,20 @@ of: {text}");
         assert!(!reader.advance());
         assert_eq!(reader.progress(), 1.0);
         assert_eq!(reader.finish().unwrap_err().0, "The file is not a project file: it holds no project.");
+    }
+
+    /// An airfoil without points is what is wrong with its file, said as
+    /// that: it did not get as far as its sections.
+    #[test]
+    fn an_airfoil_without_points_is_an_error() {
+        for points in ["[]", "[[1.0, 0.0]]"] {
+            let mut json: serde_json::Value = serde_json::from_str(&project_text(&project())).unwrap();
+            let airfoil = &mut json["airfoils"][0];
+            airfoil["coordinates"] = serde_json::from_str(points).unwrap();
+            airfoil["junction_indices"] = serde_json::json!([]);
+            let said = parse_project(&json.to_string()).unwrap_err().0;
+            assert_eq!(said, "Airfoil 1: 'coordinates' holds fewer than two points.", "{points}");
+        }
     }
 
     /// The steps of the writer write the text the file has as one JSON
