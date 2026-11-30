@@ -336,7 +336,7 @@ mod browser {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use spline_fitter::project::wire::{self, Message, OwnedUpdate};
+    use spline_fitter::project::wire::{self, Message};
     use wasm_bindgen::prelude::*;
 
     use super::*;
@@ -428,7 +428,7 @@ mod browser {
         monitor: Progress,
         options: OptimizationConfig,
         airfoil: AirfoilData,
-        last: Option<OwnedUpdate>,
+        arrived: wire::Arrived,
         done: Option<Result<Outcome>>,
     }
 
@@ -436,7 +436,7 @@ mod browser {
         /// Gives the fit to the waiting worker, or to a new one.
         pub fn start(config: SplineConfig, options: OptimizationConfig, airfoil: AirfoilData, monitor: Progress) -> Self {
             let request = wire::request(&config, &options, &airfoil);
-            let mut state = State { monitor, options, airfoil, last: None, done: None };
+            let mut state = State { monitor, options, airfoil, arrived: wire::Arrived::default(), done: None };
             let waiting = IDLE.with(|idle| idle.borrow_mut().take()).filter(|line| !line.channel.borrow().failed);
             let line = match waiting.map_or_else(Line::open, Ok) {
                 Ok(line) => {
@@ -488,9 +488,8 @@ mod browser {
                     Ok(Message::Update(u)) => {
                         // Updates between two drawings carry no curves: the
                         // last ones hold, with their degree.
-                        let u = u.holding(s.last.as_ref());
+                        let u = s.arrived.take(u);
                         s.monitor.update(&u.as_update());
-                        s.last = Some(u);
                     }
                     Ok(Message::Done(result)) => {
                         let elapsed = s.monitor.start.elapsed().as_secs_f64();
@@ -510,10 +509,11 @@ mod browser {
                 self.end();
             }
             if s.done.is_none() && s.monitor.live.cancelled() {
-                // Cancel: end the worker and keep its last step.
+                // Cancel: end the worker and keep its last step, the last
+                // that came whole: its curves with their own numbers.
                 self.end();
                 let elapsed = s.monitor.start.elapsed().as_secs_f64();
-                let done = match &s.last {
+                let done = match s.arrived.last_step() {
                     None => Err(spline_fitter::Error::new("cancelled before the first step")),
                     Some(u) => {
                         let raw = RawResult {

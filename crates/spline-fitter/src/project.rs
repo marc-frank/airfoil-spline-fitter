@@ -1866,6 +1866,37 @@ pub mod wire {
         }
     }
 
+    /// What a window keeps of the updates of a running fit as they arrive.
+    #[derive(Debug, Default)]
+    pub struct Arrived {
+        /// The latest update, as shown.
+        last: Option<OwnedUpdate>,
+        /// The latest evaluation that came with its curves.
+        step: Option<OwnedUpdate>,
+    }
+
+    impl Arrived {
+        /// Takes an update as it arrived and gives it as it is shown: one
+        /// without curves holding the last ones ([`OwnedUpdate::holding`]).
+        pub fn take(&mut self, arrived: OwnedUpdate) -> OwnedUpdate {
+            if arrived.kind == UpdateKind::Evaluation && !arrived.control_points.is_empty() {
+                self.step = Some(arrived.clone());
+            }
+            let shown = arrived.holding(self.last.as_ref());
+            self.last = Some(shown.clone());
+            shown
+        }
+
+        /// The last step of the fit that came whole: its curves with the
+        /// error and the evaluations of those very curves. What a fit that
+        /// is ended mid-way is kept as; an update shown since may hold
+        /// these curves with the numbers of a later step, or of the next
+        /// fit of a search.
+        pub fn last_step(&self) -> Option<&OwnedUpdate> {
+            self.step.as_ref()
+        }
+    }
+
     /// An update without its curves, for a window that draws less often
         /// than the fit steps: its numbers, and no control points or knots
         /// ([`OwnedUpdate::holding`] puts the last ones in their place).
@@ -2029,6 +2060,37 @@ pub mod wire {
             let options = OptimizationConfig { tolerance: Some(2e-3), ..Default::default() };
             let mut sent = Thinned(vec![]);
             run_optimization(&config, &options, &airfoil, &mut sent).unwrap();
+            // The step kept for a fit that is ended mid-way is one that was
+            // sent: its error belongs to its curves.
+            let mut whole = Thinned(vec![]);
+            let mut every = Sent(vec![]);
+            struct Both<'a>(&'a mut Thinned, &'a mut Sent);
+            impl Monitor for Both<'_> {
+                fn update(&mut self, u: &Update) -> bool {
+                    self.0.update(u);
+                    self.1.update(u)
+                }
+            }
+            run_optimization(&config, &options, &airfoil, &mut Both(&mut whole, &mut every)).unwrap();
+            let mut arrived = Arrived::default();
+            assert!(arrived.last_step().is_none());
+            let mut steps = std::collections::BTreeSet::new();
+            for (thin, full) in whole.0.iter().zip(&every.0) {
+                let (Message::Update(thin), Message::Update(full)) = (parse(thin).unwrap(), parse(full).unwrap()) else { panic!("updates") };
+                let shown = arrived.take(thin);
+                assert_eq!((shown.error, shown.evaluations), (full.error, full.evaluations), "shown with the numbers that arrived");
+                let step = arrived.last_step().expect("the first update comes whole");
+                assert_eq!(step.kind, UpdateKind::Evaluation);
+                let sent_whole = every.0.iter().filter_map(|t| match parse(t).unwrap() {
+                    Message::Update(u) => Some(u),
+                    Message::Done(_) => None,
+                });
+                assert!(sent_whole.into_iter().any(|u| &u == step), "a step as the fit made it");
+                steps.insert(step.evaluations);
+            }
+            // The thinned run sends its curves with the first update alone.
+            assert_eq!(steps.len(), 1);
+
             let (mut last, mut degrees, mut held) = (None::<OwnedUpdate>, std::collections::BTreeSet::new(), 0);
             for text in &sent.0 {
                 let Message::Update(arrived) = parse(text).unwrap() else { panic!("an update") };
