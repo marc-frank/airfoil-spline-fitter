@@ -579,7 +579,10 @@ pub fn arc_length(curve: &BSpline) -> f64 {
 /// C1 there; junction knots then keep only the multiplicity the actual
 /// continuity needs, so CAD readers do not split the curve.
 pub fn merge_curves(curves: &[BSpline]) -> Result<BSpline> {
-    let p = curves[0].degree;
+    let Some(first) = curves.first() else {
+        bail!("There are no sections to merge.");
+    };
+    let p = first.degree;
     if curves.iter().any(|c| c.degree != p) {
         bail!("All sections must have the same degree to be merged.");
     }

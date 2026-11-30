@@ -72,7 +72,8 @@ impl Naca4 {
     pub fn points(&self, n_per_side: usize) -> Vec<Vec2> {
         let sigma: Vec<f64> = linspace(0.0, PI, n_per_side).iter().map(|b| (b / 2.0).sin()).collect();
         let upper = sigma.iter().rev().map(|&s| self.surface(s, true));
-        let lower = sigma[1..].iter().map(|&s| self.surface(s, false));
+        // Without the leading edge again (no point, no surface: none).
+        let lower = sigma.iter().skip(1).map(|&s| self.surface(s, false));
         upper.chain(lower).collect()
     }
 }

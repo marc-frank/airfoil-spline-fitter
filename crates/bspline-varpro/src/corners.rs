@@ -104,6 +104,10 @@ pub fn clear_corners(points: &[Vec2]) -> Vec<usize> {
 /// the first or last point): each junction point ends one section and
 /// starts the next.
 pub fn split_at(points: &[Vec2], junctions: &[usize]) -> Vec<Vec<Vec2>> {
+    // No points, no sections (and no last point to end one at).
+    if points.is_empty() {
+        return Vec::new();
+    }
     let mut bounds = vec![0];
     bounds.extend_from_slice(junctions);
     bounds.push(points.len() - 1);
@@ -173,6 +177,19 @@ pub fn smoothest_through(points: &[Vec2], count: usize) -> Vec<Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nothing to cut, to draw or to merge is no section, no point and an
+    /// error, not the end of the program (which a caller from Python sees
+    /// as a panic).
+    #[test]
+    fn nothing_gives_nothing() {
+        assert!(split_at(&[], &[]).is_empty());
+        assert_eq!(split_at_corners(&[]), (vec![], vec![]));
+        let naca = crate::airfoil::Naca4::new("2412", true).unwrap();
+        assert!(naca.points(0).is_empty());
+        assert_eq!(naca.points(1).len(), 1);
+        assert_eq!(crate::export::merge_curves(&[]).unwrap_err().to_string(), "There are no sections to merge.");
+    }
     use crate::airfoil::Naca4;
 
     /// A wedge outline: straight sides meeting at the nose, `step` apart in x,
