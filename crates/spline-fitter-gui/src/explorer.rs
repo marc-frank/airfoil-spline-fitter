@@ -210,11 +210,13 @@ pub const EXPLORER_TABS: [&str; 3] = ["Runs", "Coordinates", "Control points"];
 /// spline file is saved with.
 const CONTROL_POINT_DECIMALS: usize = 12;
 
-/// A table of points: a column of texts a head, a row a point.
+/// Tables of points under the same heads: a column of texts a head, a row
+/// a point. One table, or one a section of the curve, each under its title.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct PointTable {
     pub heads: Vec<&'static str>,
-    pub rows: Vec<Vec<String>>,
+    /// The tables: a title (none for the only one) and its rows.
+    pub tables: Vec<(Option<String>, Vec<Vec<String>>)>,
     /// What the points are of, in a line above the table.
     pub about: String,
     /// What stands in the table's place while it has no rows.
@@ -224,15 +226,31 @@ pub(crate) struct PointTable {
 }
 
 impl PointTable {
-    /// The table as text: a line a row under the heads, tab separated, so
-    /// it pastes into a spreadsheet as cells.
+    /// Points in all its tables.
+    pub fn len(&self) -> usize {
+        self.tables.iter().map(|(_, rows)| rows.len()).sum()
+    }
+
+    /// As text: a line a row under the heads, tab separated, so it pastes
+    /// into a spreadsheet as cells; a table after the other, each under its
+    /// title, an empty line between them.
     pub fn text(&self) -> String {
-        let mut text = self.heads.join("\t");
-        for row in &self.rows {
+        let mut text = String::new();
+        for (i, (title, rows)) in self.tables.iter().enumerate() {
+            if i > 0 {
+                text.push('\n');
+            }
+            if let Some(title) = title {
+                text += title;
+                text.push('\n');
+            }
+            text += &self.heads.join("\t");
             text.push('\n');
-            text += &row.join("\t");
+            for row in rows {
+                text += &row.join("\t");
+                text.push('\n');
+            }
         }
-        text.push('\n');
         text
     }
 }
@@ -429,12 +447,23 @@ pub(crate) struct Info {
     pub pairs: Vec<(String, String)>,
 }
 
-/// A table of points in its box: a band of column heads that stays in
+/// Tables of points in their box: a band of column heads that stays in
 /// view, and under it a row a point, its numbers monospaced and
-/// right-aligned in columns as wide as their widest text. Only the rows in
-/// view are laid out. The row under the pointer is in the hover grey, as in
-/// the run table.
+/// right-aligned in columns as wide as their widest text; where there are
+/// several tables, each under its title, a caption. Only the rows in view
+/// are laid out. The row under the pointer is in the hover grey, as in the
+/// run table.
 fn point_grid(ui: &mut Ui, p: &Palette, table: &PointTable) {
+    // The lines under the heads: a title, or a point.
+    enum Line<'a> {
+        Title(&'a str),
+        Point(&'a [String]),
+    }
+    let lines: Vec<Line> = table
+        .tables
+        .iter()
+        .flat_map(|(title, rows)| title.as_deref().map(Line::Title).into_iter().chain(rows.iter().map(|row| Line::Point(row))))
+        .collect();
     let text = egui::FontId::proportional(crate::theme::typeface::BASE);
     let mono = egui::FontId::monospace(crate::theme::typeface::BASE);
     // A column: its head, or its longest cell (digits are all as wide).
@@ -444,7 +473,7 @@ fn point_grid(ui: &mut Ui, p: &Palette, table: &PointTable) {
         .iter()
         .enumerate()
         .map(|(c, head)| {
-            let longest = table.rows.iter().map(|row| row[c].chars().count()).max().unwrap_or(0);
+            let longest = table.tables.iter().flat_map(|(_, rows)| rows).map(|row| row[c].chars().count()).max().unwrap_or(0);
             (crate::fonts::layout_width(ui, head, &text, false).max(longest as f32 * digit) + CELL_EXTRA).ceil()
         })
         .collect();
@@ -459,9 +488,22 @@ fn point_grid(ui: &mut Ui, p: &Palette, table: &PointTable) {
         ui.painter().text(egui::pos2(band.left() + right, band.center().y), egui::Align2::RIGHT_CENTER, *head, text.clone(), p.text_3);
     }
     ui.painter().hline(band.x_range(), band.bottom() - 0.5, egui::Stroke::new(1.0, p.rule));
-    egui::ScrollArea::vertical().id_salt(("points", table.heads.len())).auto_shrink([false, false]).show_rows(ui, ROW_HEIGHT, table.rows.len(), |ui, range| {
-        for row in &table.rows[range] {
+    let caption_font = crate::fonts::semibold_id(crate::theme::typeface::CAPTION);
+    egui::ScrollArea::vertical().id_salt(("points", table.noun)).auto_shrink([false, false]).show_rows(ui, ROW_HEIGHT, lines.len(), |ui, range| {
+        for line in &lines[range] {
             let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+            let row = match line {
+                Line::Point(row) => row,
+                Line::Title(title) => {
+                    // A caption, at the foot of its line: it belongs to the
+                    // rows under it.
+                    let at = egui::pos2(rect.left() + size::GAP, rect.bottom() - size::TIGHT);
+                    let galley = ui.painter().layout_no_wrap(title.to_uppercase(), caption_font.clone(), p.text_3);
+                    ui.painter().galley(at - egui::vec2(0.0, galley.size().y), galley, p.text_3);
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, *title));
+                    continue;
+                }
+            };
             if response.hovered() {
                 ui.painter().rect_filled(rect, 0.0, p.field_hover);
             }
@@ -1218,9 +1260,11 @@ impl App {
             1 => {
                 let decimals = self.airfoil.as_ref().map_or(0, |a| a.precision.clamp(0, 16) as usize);
                 let points = self.airfoil.as_ref().map_or(&[][..], |a| &a.coordinates[..]);
+                let rows: Vec<Vec<String>> =
+                    points.iter().enumerate().map(|(i, q)| vec![(i + 1).to_string(), fixed(q.x, decimals), fixed(q.y, decimals)]).collect();
                 PointTable {
                     heads: vec!["Point", "x", "y"],
-                    rows: points.iter().enumerate().map(|(i, q)| vec![(i + 1).to_string(), fixed(q.x, decimals), fixed(q.y, decimals)]).collect(),
+                    tables: if rows.is_empty() { vec![] } else { vec![(None, rows)] },
                     about: if points.is_empty() { String::new() } else { named(format!("{} points", points.len())) },
                     hint: "Open or create an airfoil to see its coordinates",
                     noun: "points",
@@ -1228,13 +1272,17 @@ impl App {
             }
             _ => {
                 let sections = self.fit.as_ref().map_or(&[][..], |f| &f.section_control_points[..]);
-                let rows = sections
+                // A table a section, so that no row has to say which it is of.
+                let tables = sections
                     .iter()
                     .enumerate()
-                    .flat_map(|(s, points)| {
-                        points.iter().enumerate().map(move |(i, q)| {
-                            vec![(s + 1).to_string(), (i + 1).to_string(), fixed(q.x, CONTROL_POINT_DECIMALS), fixed(q.y, CONTROL_POINT_DECIMALS)]
-                        })
+                    .map(|(s, points)| {
+                        let rows = points
+                            .iter()
+                            .enumerate()
+                            .map(|(i, q)| vec![(i + 1).to_string(), fixed(q.x, CONTROL_POINT_DECIMALS), fixed(q.y, CONTROL_POINT_DECIMALS)])
+                            .collect();
+                        (Some(format!("Section {}", s + 1)), rows)
                     })
                     .collect();
                 let counts: Vec<usize> = sections.iter().map(Vec::len).collect();
@@ -1242,7 +1290,7 @@ impl App {
                     Some(f) => named(format!("degree {}, {} control points", f.degree, crate::sidebar::count_text(&counts))),
                     None => String::new(),
                 };
-                PointTable { heads: vec!["Section", "Point", "x", "y"], rows, about, hint: "Fit the airfoil to see the control points of its curve", noun: "control points" }
+                PointTable { heads: vec!["Point", "x", "y"], tables, about, hint: "Fit the airfoil to see the control points of its curve", noun: "control points" }
             }
         };
         let table = std::rc::Rc::new(table);
@@ -1253,7 +1301,7 @@ impl App {
     /// Copies the table of points as text.
     fn copy_points(&mut self, ctx: &egui::Context, table: &PointTable) {
         match crate::parent::copy_text(ctx, table.text()) {
-            Ok(()) => self.set_status(format!("Copied {} {}", table.rows.len(), table.noun)),
+            Ok(()) => self.set_status(format!("Copied {} {}", table.len(), table.noun)),
             Err(e) => self.fail(format!("Copy failed: {e}")),
         }
     }
@@ -1273,7 +1321,7 @@ impl App {
         self.explorer.table_rect = rect;
         let radius = egui::CornerRadius::same(size::RADIUS);
         ui.painter().rect_filled(rect, radius, p.panel);
-        if table.rows.is_empty() {
+        if table.len() == 0 {
             crate::plots::centred_hint(ui.painter(), rect, table.hint, p.text_3, size::PAD);
         } else {
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(1.0)));
@@ -1282,7 +1330,7 @@ impl App {
         }
         ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, p.rule), egui::StrokeKind::Inside);
         let tip = "Copy the table as text: a line per point, tab separated, so it\npastes into a spreadsheet as cells";
-        if widgets::push_button(ui, &p, !table.rows.is_empty(), "Copy").on_hover_text(tip).clicked() {
+        if widgets::push_button(ui, &p, table.len() > 0, "Copy").on_hover_text(tip).clicked() {
             self.copy_points(ui.ctx(), &table);
         }
     }

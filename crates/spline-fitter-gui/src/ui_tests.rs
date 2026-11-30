@@ -1075,9 +1075,9 @@ fn the_zoom_shows_every_mistake_of_a_library() {
 }
 
 /// The explorer has three tables behind tabs: the runs, the coordinates of
-/// the airfoil on screen, and the control points of the fit on screen. The
-/// two tables of points list them as text that can be copied; the tab is
-/// kept between sessions.
+/// the airfoil on screen, and the control points of the fit on screen, a
+/// table a section. The tables of points list them as text that can be
+/// copied; the tab is kept between sessions.
 #[test]
 fn the_explorer_has_tables_of_the_points() {
     use egui_kittest::kittest::Queryable;
@@ -1085,8 +1085,10 @@ fn the_explorer_has_tables_of_the_points() {
     h.run_steps(3);
     assert_eq!(h.state().explorer.tab, 0);
     // The tabs stand under the project's line, left of each other.
-    let panel = h.state().explorer.table_rect;
-    let tab = |h: &Harness<'static, App>, name: &str| h.get_all_by_label(name).map(|n| n.rect()).find(|r| r.left() >= panel.left() - 1.0 && r.bottom() < panel.top()).unwrap();
+    let tab = |h: &Harness<'static, App>, name: &str| {
+        let panel = h.state().explorer.table_rect;
+        h.get_all_by_label(name).map(|n| n.rect()).find(|r| r.left() >= panel.left() - 1.0 && r.bottom() < panel.top()).unwrap()
+    };
     let (runs, coordinates, control) = (tab(&h, "Runs"), tab(&h, "Coordinates"), tab(&h, "Control points"));
     assert!(runs.right() < coordinates.left() && coordinates.right() < control.left(), "{runs:?} {coordinates:?} {control:?}");
     assert!((runs.center().y - control.center().y).abs() < 0.5);
@@ -1094,69 +1096,83 @@ fn the_explorer_has_tables_of_the_points() {
     // Nothing loaded: each table says what will be there, and has no rows to copy.
     for (index, hint) in [(1, "Open or create an airfoil to see its coordinates"), (2, "Fit the airfoil to see the control points of its curve")] {
         let table = h.state_mut().point_table(index);
-        assert_eq!((table.rows.len(), table.hint, table.about.as_str()), (0, hint, ""));
+        assert_eq!((table.len(), table.hint, table.about.as_str()), (0, hint, ""));
     }
     h.state_mut().new_naca_airfoil("2412", 41, true);
     h.run_steps(2);
     // A click on the tab shows the airfoil's coordinates, as it is loaded.
-    let at = tab(&h, "Coordinates").center();
     // (The project's line has grown by the airfoil: the tabs stand lower.)
+    let at = tab(&h, "Coordinates").center();
     click_at(&mut h, at.x, at.y);
     assert_eq!(h.state().explorer.tab, 1);
     let table = h.state_mut().point_table(1);
     let airfoil = h.state().airfoil.clone().unwrap();
     assert_eq!(table.heads, ["Point", "x", "y"]);
-    assert_eq!(table.rows.len(), airfoil.coordinates.len());
-    assert_eq!(table.about, "naca2412: 81 points");
+    assert_eq!((table.tables.len(), table.len()), (1, airfoil.coordinates.len()));
+    let (title, rows) = &table.tables[0];
+    assert_eq!((title, table.about.as_str()), (&None, "naca2412: 81 points"));
     // A value that is nothing at the decimals shown has no sign.
-    assert_eq!(table.rows[0], ["1", "1.000000", "0.000000"]);
+    assert_eq!(rows[0], ["1", "1.000000", "0.000000"]);
     let nose = airfoil.coordinates.len() / 2;
-    assert_eq!(table.rows[nose], [(nose + 1).to_string(), "0.000000".into(), "0.000000".into()]);
-    for (row, q) in table.rows.iter().zip(&airfoil.coordinates) {
+    assert_eq!(rows[nose], [(nose + 1).to_string(), "0.000000".into(), "0.000000".into()]);
+    for (row, q) in rows.iter().zip(&airfoil.coordinates) {
         assert_eq!((row[1].parse::<f64>().unwrap(), row[2].parse::<f64>().unwrap()), (q.x, q.y), "the numbers of the airfoil");
     }
-    // The rows in view are drawn, numbers right-aligned in their columns.
-    let first = h.get_by_label(table.rows[0].join(" ").as_str()).rect();
-    let second = h.get_by_label(table.rows[1].join(" ").as_str()).rect();
+    // The rows in view are drawn, right under the band of heads.
+    let first = h.get_by_label(rows[0].join(" ").as_str()).rect();
+    let second = h.get_by_label(rows[1].join(" ").as_str()).rect();
     let table_top = h.state().explorer.table_rect.top();
-    assert!((first.top() - table_top - 29.0).abs() < 1.0, "right under the band of heads: {first:?} in a table from {table_top}");
+    assert!((first.top() - table_top - 29.0).abs() < 1.0, "{first:?} in a table from {table_top}");
     assert!((second.top() - first.bottom()).abs() < 0.5);
     assert!(h.query_by_label("Filter all columns").is_none() && h.query_by_label("Load settings").is_none(), "what is the runs' is with the runs");
     shot(&mut h, "e_coordinates");
     // As text: the heads, then a line a point, tab separated.
     let text = table.text();
-    assert!(text.starts_with(&format!("Point\tx\ty\n1\t1.000000\t{}\n2\t", table.rows[0][2])), "{}", &text[..60]);
+    assert!(text.starts_with("Point\tx\ty\n1\t1.000000\t0.000000\n2\t"), "{}", &text[..60]);
     assert_eq!(text.lines().count(), 82);
 
-    // The control points: none before a fit, then those of the fit on screen.
+    // The control points: none before a fit, then those of the fit on
+    // screen, a table a section under its title.
     h.state_mut().set_explorer_tab(2);
     h.run_steps(2);
-    assert!(h.state_mut().point_table(2).rows.is_empty());
+    assert_eq!(h.state_mut().point_table(2).len(), 0);
     h.state_mut().settings.control_points.value.set(10);
     h.run_steps(2);
     h.state_mut().on_fit();
     finish(&mut h);
     let table = h.state_mut().point_table(2);
     let fit = h.state().fit.clone().unwrap();
-    assert_eq!(table.heads, ["Section", "Point", "x", "y"]);
+    assert_eq!(table.heads, ["Point", "x", "y"], "no column says the section again in every row");
     assert_eq!(table.about, "naca2412: degree 5, 2 × 10 control points");
-    assert_eq!(table.rows.len(), 20);
-    assert_eq!(table.rows[0], ["1", "1", "1.000000000000", "0.000000000000"]);
-    assert_eq!((table.rows[9][0].as_str(), table.rows[9][1].as_str(), table.rows[10][0].as_str(), table.rows[10][1].as_str()), ("1", "10", "2", "1"));
+    assert_eq!(table.tables.iter().map(|(title, rows)| (title.as_deref(), rows.len())).collect::<Vec<_>>(), [(Some("Section 1"), 10), (Some("Section 2"), 10)]);
+    let (upper, lower) = (&table.tables[0].1, &table.tables[1].1);
+    assert_eq!(upper[0], ["1", "1.000000000000", "0.000000000000"]);
+    assert_eq!((upper[9][0].as_str(), lower[0][0].as_str()), ("10", "1"), "each section counts its own points");
     // A junction's point ends one section and begins the next.
-    assert_eq!(table.rows[9][2..], table.rows[10][2..]);
-    let all: Vec<spline_fitter::Vec2> = fit.section_control_points.iter().flatten().copied().collect();
-    for (row, q) in table.rows.iter().zip(&all) {
-        assert!((row[2].parse::<f64>().unwrap() - q.x).abs() < 1e-12 && (row[3].parse::<f64>().unwrap() - q.y).abs() < 1e-12);
+    assert_eq!(upper[9][1..], lower[0][1..]);
+    for (rows, points) in [upper, lower].into_iter().zip(&fit.section_control_points) {
+        for (row, q) in rows.iter().zip(points) {
+            assert!((row[1].parse::<f64>().unwrap() - q.x).abs() < 1e-12 && (row[2].parse::<f64>().unwrap() - q.y).abs() < 1e-12);
+        }
     }
+    // Drawn: the first title, its rows, then the second title and its rows.
+    let (one, two) = (h.get_by_label("Section 1").rect(), h.get_by_label("Section 2").rect());
+    let last_of_one = h.get_by_label(upper[9].join(" ").as_str()).rect();
+    let first_of_two = h.get_by_label(lower[0].join(" ").as_str()).rect();
+    assert!(one.bottom() <= last_of_one.top() && last_of_one.bottom() <= two.top() + 0.5 && two.bottom() <= first_of_two.top() + 0.5);
     assert!(h.query_by_label("Copy").is_some());
     shot(&mut h, "e_control_points");
+    // As text: a table after the other, each under its title.
+    let text = table.text();
+    assert!(text.starts_with("Section 1\nPoint\tx\ty\n1\t1.000000000000\t0.000000000000\n"), "{}", &text[..70]);
+    assert!(text.contains("\n\nSection 2\nPoint\tx\ty\n1\t"));
+    assert_eq!(text.lines().count(), 2 * (2 + 10) + 1);
     // Another fit, another table.
     h.state_mut().settings.control_points.value.set(8);
     h.run_steps(2);
     h.state_mut().on_fit();
     finish(&mut h);
-    assert_eq!(h.state_mut().point_table(2).rows.len(), 16);
+    assert_eq!(h.state_mut().point_table(2).len(), 16);
 
     // The tab is kept, and the runs are where they were.
     assert_eq!(h.state().store.int("explorer/tab", 0), 2);

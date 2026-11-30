@@ -385,8 +385,8 @@ Python results), and differs on purpose where the behaviour was a defect:
 - The explorer has three tables behind tabs under the project's line:
   Runs, Coordinates (the points of the airfoil on screen as it is
   loaded, with the decimals of its file) and Control points (those of
-  the fit on screen, a section after the other, with the 12 decimals a
-  spline file has). Copy puts a table of points on the clipboard, tab
+  the fit on screen, a table a section, with the 12 decimals a spline
+  file has). Copy puts a table of points on the clipboard, tab
   separated, so it pastes into a spreadsheet as cells. The tab is kept
   between sessions.
 - A project that takes longer than a second to open or to save does so
