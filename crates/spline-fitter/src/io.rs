@@ -342,8 +342,22 @@ pub fn clean_outline(coords: Vec<Vec2>) -> (Vec<Vec2>, Cleanup) {
         let turn = (ap.x * pb.y - ap.y * pb.x).atan2(ap.dot(&pb));
         out_and_back || turn * orientation < -std::f64::consts::FRAC_PI_3
     };
+    // A mistyped point is one the outline does without: taken out, the
+    // outline runs on smoothly through the points beside it. A point of
+    // the shape is one it does not do without: taken out, the points
+    // beside it are left as corners (the sharp nose of a thin wedge, whose
+    // sides would be joined by a blunt front). A sharp turn is what the
+    // test above takes for one.
+    // Between two steps of the outline; none where one of them has no length
+    // (the points beside a point written between two copies of another).
+    let angle = |u: Vec2, v: Vec2| if u.norm() > 0.0 && v.norm() > 0.0 { (u.x * v.y - u.y * v.x).atan2(u.dot(&v)).abs() } else { 0.0 };
+    let smooth_without = |i: usize| {
+        let (before, a, b, after) = (pts[i - 2], pts[i - 1], pts[i + 1], pts[i + 2]);
+        angle(a - before, b - a) < std::f64::consts::FRAC_PI_3 && angle(b - a, after - b) < std::f64::consts::FRAC_PI_3
+    };
     // The points next to the ends shape a blunt trailing edge and are kept.
-    let spikes: Vec<usize> = (2..pts.len().saturating_sub(2)).filter(|&i| is_spike(pts[i - 1], pts[i], pts[i + 1])).collect();
+    let spikes: Vec<usize> =
+        (2..pts.len().saturating_sub(2)).filter(|&i| is_spike(pts[i - 1], pts[i], pts[i + 1]) && smooth_without(i)).collect();
     // Only lone ones: two spikes side by side are a feature of the shape.
     let lone: Vec<usize> = spikes.iter().copied().filter(|i| !spikes.contains(&(i + 1)) && !spikes.contains(&(i.wrapping_sub(1)))).collect();
     if !lone.is_empty() {
@@ -862,6 +876,12 @@ mod tests {
         let mut expected = good.clone();
         expected.remove(le - 2);
         assert_eq!((pts, c.removed_by(|m| *m == Mistake::Spike)), (expected, 1));
+        // The sharp nose of a thin wedge is its nose, not a mistyped
+        // point: without it the sides would be joined by a blunt front.
+        let wedge: Vec<Vec2> = (0..=100).rev().map(|i| i as f64 / 100.0).map(|x| p(x, 0.04 * x.min(1.0 - x)))
+            .chain((1..=100).map(|i| i as f64 / 100.0).map(|x| p(x, -0.04 * x.min(1.0 - x))))
+            .collect();
+        assert_eq!(clean_outline(wedge.clone()), (wedge, Cleanup::default()));
         // A blunt trailing edge closed back to its middle keeps its closing point.
         let mut blunt = good.clone();
         let (first, last) = (blunt.len() - 1, 0);
