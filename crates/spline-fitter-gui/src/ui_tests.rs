@@ -855,6 +855,17 @@ fn kept_comb_settings_are_within_their_fields() {
     }
 }
 
+/// The New NACA airfoil dialog takes at most as many points a side as a
+/// fitted airfoil is saved with, also from a kept setting.
+#[test]
+fn naca_points_have_an_end() {
+    use crate::dialogs::Dialog;
+    let mut h = harness();
+    h.state_mut().store.set_int("naca_points", 999_999_999);
+    let dialog = Dialog::naca(&h.state().store);
+    assert!(matches!(dialog, Dialog::Naca { per_side: 100_000, .. }));
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).

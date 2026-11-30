@@ -156,7 +156,7 @@ impl Dialog {
     pub fn naca(store: &Store) -> Self {
         Dialog::Naca {
             code: store.string("naca_code", "2412"),
-            per_side: store.int("naca_points", 81).max(10) as usize,
+            per_side: store.int("naca_points", 81).clamp(10, NACA_POINTS as i64) as usize,
             closed: store.bool("naca_closed_te", true),
         }
     }
@@ -386,7 +386,7 @@ impl App {
                     });
                     form_row(ui, &p, "Points per side", true, "", |ui| {
                         let f = Field::new(form(WIDTH), "Spaced closer toward the leading and trailing edge");
-                        widgets::int_field(ui, &p, "naca_points", per_side, (10, crate::settings::UNLIMITED), f, IntOptions::default());
+                        widgets::int_field(ui, &p, "naca_points", per_side, (10, NACA_POINTS), f, IntOptions::default());
                     });
                     form_row(ui, &p, "Trailing edge", true, "", |ui| {
                         let items = [
@@ -1360,6 +1360,11 @@ pub fn curve_toggle(app: &mut App, ui: &mut Ui) {
         plot.refresh_curve();
     }
 }
+
+/// The most points a side a NACA airfoil is made with: as many as the
+/// points a fitted airfoil is saved with at most. Without an end, a slip of
+/// the hand asked for more points than the memory holds, which ends the app.
+pub const NACA_POINTS: usize = 100_000;
 
 /// What the comb's Scale and Density fields take; a kept setting outside
 /// is brought inside when it is read.
