@@ -537,8 +537,9 @@ impl App {
         if self.fitting() {
             return;
         }
-        let supported =
-            |p: &std::path::Path| p.extension().map(|e| e.to_string_lossy().to_lowercase()).is_some_and(|e| e == "dat" || e == "asfproj");
+        let supported = |p: &std::path::Path| {
+            p.extension().map(|e| e.to_string_lossy().to_lowercase()).is_some_and(|e| crate::actions::OPENABLE.contains(&e.as_str()))
+        };
         let Some(file) = files.into_iter().find(|f| supported(f.path())) else { return };
         // The browser reads the file later and hands it over (crate::web).
         #[cfg(target_arch = "wasm32")]

@@ -12,6 +12,10 @@ use crate::settings::{Change, IntSweep};
 use crate::theme::{size, typeface, Glyph, Palette};
 use crate::widgets::{self, caption, form_row, muted, Field, IntOptions};
 
+/// The tooltip of the Data section's Open button: it opens either kind of
+/// file the app opens.
+const OPEN_TIP: &str = "Open an airfoil coordinate file or a project";
+
 /// A section's margins; the bottom one holds the rule below it (Qt draws
 /// a border inside the margin).
 const SECTION_MARGIN: egui::Margin = egui::Margin { left: 12, right: 12, top: 10, bottom: 11 };
@@ -227,8 +231,8 @@ impl App {
                     egui::vec2(width, size::CONTROL_HEIGHT),
                 );
                 let mut place = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-                if widgets::push_button(&mut place, &p, !fitting, "Open...").on_hover_text("Open an airfoil coordinate file (Ctrl+O)").clicked() {
-                    self.on_open_airfoil();
+                if widgets::push_button(&mut place, &p, !fitting, "Open...").on_hover_text(OPEN_TIP).clicked() {
+                    self.on_open();
                 }
             });
         });

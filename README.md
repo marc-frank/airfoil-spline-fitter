@@ -219,6 +219,10 @@ Python results), and differs on purpose where the behaviour was a defect:
 
 - The application starts its own version numbering at 0.1.0 (the Python
   version was 2.0.0); project files record it as `app_version`.
+- The side bar's Open button opens any file the app opens, an airfoil
+  or a project, as the line beside it says (Python's opened airfoils
+  only). The menu's Open airfoil and Open project each ask for their
+  kind.
 - The version of the running copy stands at the right end of the menu
   bar (`v0.2.0`); in the desktop app a click on it checks for a newer
   release.

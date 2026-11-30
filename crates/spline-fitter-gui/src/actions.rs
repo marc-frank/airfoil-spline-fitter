@@ -145,7 +145,34 @@ fn plural(k: usize) -> &'static str {
     }
 }
 
+/// The files the app opens, by their extensions: airfoil coordinates and
+/// projects. What is dropped on the window and what the side bar's Open
+/// offers are these.
+pub const OPENABLE: [&str; 2] = ["dat", "asfproj"];
+
 impl App {
+    /// The side bar's Open: any file the app opens, an airfoil or a
+    /// project (the menu's entries each ask for one kind).
+    pub fn on_open(&mut self) {
+        if self.fitting() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = self
+            .file_dialog()
+            .set_title("Open")
+            .set_directory(crate::parent::home())
+            .add_filter("Airfoils and projects", &OPENABLE)
+            .add_filter("Airfoil data", &["dat"])
+            .add_filter("Spline project", &["asfproj"])
+            .pick_file()
+        {
+            self.open_path(&path);
+        }
+        #[cfg(target_arch = "wasm32")]
+        crate::web::pick_file("Open", "Airfoils and projects", &OPENABLE);
+    }
+
     /// File > Open airfoil.
     pub fn on_open_airfoil(&mut self) {
         if self.fitting() {

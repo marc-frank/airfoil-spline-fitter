@@ -1466,6 +1466,53 @@ fn values_are_copied_from_the_tables() {
     assert_eq!(cells[3], finding.description());
 }
 
+/// The side bar's Open offers every kind of file the app opens (an
+/// airfoil's coordinates, a project), and each kind opens by the way that
+/// button takes; another kind of file is refused by name.
+#[test]
+fn the_side_bars_open_takes_every_file_the_app_opens() {
+    use egui_kittest::kittest::Queryable;
+    assert_eq!(crate::actions::OPENABLE, ["dat", "asfproj"]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness();
+    h.run_steps(2);
+    // Under the name of what is loaded the side bar says what Open takes.
+    assert!(h.query_by_label("Open a .dat file or a project").is_some() && h.query_by_label("Open...").is_some());
+
+    // An airfoil's coordinates.
+    let naca = spline_fitter::bspline_varpro::airfoil::Naca4::new("2412", true).unwrap().points(41);
+    let text: String = std::iter::once("made up\n".to_string()).chain(naca.iter().map(|q| format!("{:.6} {:.6}\n", q.x, q.y))).collect();
+    let dat = dir.path().join("made_up.dat");
+    std::fs::write(&dat, text).unwrap();
+    h.state_mut().open_path(&dat);
+    h.run_steps(3);
+    assert_eq!(h.state().airfoil.as_ref().unwrap().display_name(), "made_up");
+    h.state_mut().on_fit();
+    finish(&mut h);
+
+    // A project: the one of this airfoil and its run, opened in a new window.
+    let project_path = dir.path().join("made_up.asfproj");
+    let mut project = h.state().projects.file.clone().unwrap();
+    spline_fitter::project::save_project(&mut project, &project_path).unwrap();
+    let mut again = harness();
+    again.run_steps(2);
+    again.state_mut().open_path(&project_path);
+    finish(&mut again);
+    assert_eq!(again.state().projects.runs().len(), 1);
+    assert_eq!(again.state().airfoil.as_ref().unwrap().display_name(), "made_up");
+
+    // Every kind offered opens; what is not offered is refused.
+    for ext in crate::actions::OPENABLE {
+        let path = dir.path().join(format!("made_up.{ext}"));
+        assert!(path.is_file(), "{ext}: one of the two above");
+    }
+    let other = dir.path().join("made_up.txt");
+    std::fs::write(&other, "1 0\n0 0\n1 0\n").unwrap();
+    again.state_mut().open_path(&other);
+    again.run_steps(2);
+    assert_eq!(again.state().status, "Unsupported file type: .txt");
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).
