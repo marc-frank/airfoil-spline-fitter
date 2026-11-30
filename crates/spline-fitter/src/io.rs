@@ -296,8 +296,13 @@ pub fn clean_outline(coords: Vec<Vec2>) -> (Vec<Vec2>, Cleanup) {
     // The outline twice: the points from the first return to the start on repeat the start.
     let n = keep.len();
     if let Some(p) = (2..n.saturating_sub(2)).find(|&p| same(keep[p], keep[0]) && (0..n - p).all(|i| same(keep[i + p], keep[i]))) {
-        found(&mut report, Mistake::RepeatedOutline { points: n - 1 - p }, keep[p + 1..].to_vec());
-        keep.truncate(p + 1);
+        // Where the copies share the point they meet at (a closed outline,
+        // its seam merged above) the first one ends with it. An outline
+        // whose ends differ is whole before it: the point there is the
+        // second copy's first, and would close the open trailing edge.
+        let first = if n == 2 * p { p } else { p + 1 };
+        found(&mut report, Mistake::RepeatedOutline { points: n - first }, keep[first..].to_vec());
+        keep.truncate(first);
     }
 
     // Strays after the trailing edge: the last surface ends at its largest x,
@@ -842,6 +847,13 @@ mod tests {
         // The whole outline twice (mh28).
         let (pts, c) = with(&|v| v.extend(good.clone()));
         assert_eq!((pts, c.removed_by(|m| matches!(m, Mistake::RepeatedOutline { .. }))), (good.clone(), good.len() - 1));
+        // Twice, with an open trailing edge: the one outline, still open.
+        let mut open = good.clone();
+        let last = open.len() - 1;
+        (open[0].y, open[last].y) = (0.001, -0.001);
+        let twice: Vec<Vec2> = open.iter().chain(&open).copied().collect();
+        let (pts, c) = clean_outline(twice);
+        assert_eq!((pts, c.removed_by(|m| matches!(m, Mistake::RepeatedOutline { .. }))), (open.clone(), open.len()));
         // A far point between two copies of the leading edge (e850).
         let (pts, c) = with(&|v| v.splice(le + 1..le + 1, [p(1.006, -0.0015), v[le]]).for_each(drop));
         assert_eq!((pts, c.removed_by(|m| *m == Mistake::Spike), c.removed_by(|m| matches!(m, Mistake::Repeated { .. }))), (good.clone(), 1, 1));
