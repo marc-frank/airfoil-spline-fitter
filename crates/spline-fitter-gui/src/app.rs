@@ -1141,8 +1141,16 @@ impl eframe::App for App {
         self.tick_job(&ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.tick_updates();
-        self.shortcuts(&ctx);
-        self.dropped_files(&ctx);
+        // A dialog is modal: the window behind it takes no shortcut and no
+        // dropped file. (Where the dialog is a window of its own the main
+        // window has no input at all, above; inside the main window, as in
+        // the browser, its keys and drops would still arrive here: Ctrl+Enter
+        // would fit behind a project being opened, a file dropped behind
+        // "Remove airfoil?" would be the one removed.)
+        if !self.modal_open() {
+            self.shortcuts(&ctx);
+            self.dropped_files(&ctx);
+        }
         #[cfg(target_arch = "wasm32")]
         for item in crate::web::take() {
             self.incoming(item);

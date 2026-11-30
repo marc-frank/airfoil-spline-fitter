@@ -700,6 +700,83 @@ fn cancel_at_the_end_of_a_fit_ends_the_sweep() {
     assert!(app.status.starts_with("Sweep cancelled"), "{}", app.status);
 }
 
+/// A dialog is modal also where it is drawn inside the main window (the
+/// browser, and here): shortcuts and dropped files do not reach the window
+/// behind it, and a project read behind a fit does not take its place.
+#[test]
+fn nothing_happens_behind_a_dialog() {
+    use crate::dialogs::Dialog;
+    /// A file dropped on the window, by its path.
+    #[derive(Debug)]
+    struct Dropped(std::path::PathBuf);
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let points = spline_fitter::bspline_varpro::airfoil::Naca4::new("0012", true).unwrap().points(41);
+    let lines: String = points.iter().map(|p| format!("{:.6} {:.6}\n", p.x, p.y)).collect();
+    let dropped = dir.path().join("dropped.dat");
+    std::fs::write(&dropped, format!("NACA 0012\n{lines}")).unwrap();
+
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(2);
+    let theme = Dialog::theme(h.state());
+    h.state_mut().dialog = Some(theme);
+    h.run_steps(3);
+    // A shortcut: Ctrl+B would hide the sidebar, Ctrl+N open another dialog.
+    key(&mut h, egui::Key::B, egui::Modifiers::COMMAND);
+    key(&mut h, egui::Key::N, egui::Modifiers::COMMAND);
+    assert!(h.state().sidebar_visible);
+    assert!(matches!(h.state().dialog, Some(Dialog::Theme { .. })));
+    // A file dropped on the window.
+    h.input_mut().dropped_files.push(std::sync::Arc::new(Dropped(dropped.clone())));
+    h.run_steps(3);
+    assert_eq!(h.state().projects.airfoils().len(), 1, "the dropped file is not opened");
+    assert_eq!(h.state().airfoil.as_ref().unwrap().name, "NACA 2412");
+    // Closed, the window takes them again.
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    h.run_steps(2);
+    assert!(h.state().dialog.is_none());
+    h.input_mut().dropped_files.push(std::sync::Arc::new(Dropped(dropped)));
+    h.run_steps(3);
+    assert_eq!(h.state().projects.airfoils().len(), 2);
+    key(&mut h, egui::Key::B, egui::Modifiers::COMMAND);
+    assert!(!h.state().sidebar_visible);
+
+    // A project read while a fit was started behind its dialog does not
+    // open: the fit's run belongs to the project that is open.
+    h.state_mut().on_fit();
+    finish(&mut h);
+    let saved = dir.path().join("other.asfproj");
+    let mut project = h.state().projects.file.clone().unwrap();
+    spline_fitter::project::save_project(&mut project, &saved).unwrap();
+    let mut behind = harness();
+    behind.state_mut().new_naca_airfoil("4415", 41, true);
+    behind.run_steps(2);
+    behind.state_mut().file_slice = Duration::ZERO;
+    assert!(behind.state_mut().open_project(&saved));
+    assert!(matches!(behind.state().dialog, Some(Dialog::Opening(_))));
+    behind.state_mut().on_fit();
+    for _ in 0..200 {
+        if behind.state().dialog.is_none() {
+            break;
+        }
+        behind.step();
+    }
+    assert_eq!(behind.state().status, "Cancel the running fit to open a file");
+    finish(&mut behind);
+    let app = behind.state();
+    assert_eq!(app.projects.airfoils().iter().map(|a| a.data.name.clone()).collect::<Vec<_>>(), ["NACA 4415"]);
+    assert_eq!(app.projects.runs().len(), 1);
+    assert_eq!(app.projects.airfoil_name(&app.projects.runs()[0].airfoil), "naca4415");
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).

@@ -676,6 +676,13 @@ impl App {
 
     /// Opens the project that is read (what is left of it is read now).
     pub fn finish_opening(&mut self, opening: Opening) -> bool {
+        // A fit started while the project was read (the Fit button behind
+        // the dialog, where the dialog is inside the window): its run
+        // belongs to the project that is open, which stays.
+        if self.fitting() {
+            self.set_status("Cancel the running fit to open a file");
+            return false;
+        }
         let Opening { reader, path, recent } = opening;
         let read = reader.finish().and_then(|l| {
             // Pre-check: every run's control points and knots are curves of
