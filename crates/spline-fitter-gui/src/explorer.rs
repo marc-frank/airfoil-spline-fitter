@@ -239,6 +239,10 @@ pub struct ExplorerState {
     /// The column whose filter glyph stands in a shaded box on this frame
     /// (under the pointer, or its drop-down open), and the box.
     pub(crate) shaded: Option<(usize, egui::Rect)>,
+    /// The column whose drop-down the press of the mouse button that is
+    /// still down closed: its release on that column's glyph is the end
+    /// of that click, not a click that opens the drop-down again.
+    closed_by_press: Option<usize>,
     /// Where the run table's own scroll bar moved its rows to.
     /// Offsets a scroll bar of the table asked for: sideways, down.
     scroll_to: [Option<f32>; 2],
@@ -312,6 +316,7 @@ impl Default for ExplorerState {
             order: (0..COLUMNS.len()).collect(),
             sections: Vec::new(),
             shaded: None,
+            closed_by_press: None,
             scroll_to: [None, None],
             reveal: false,
             expanded: BTreeSet::new(),
@@ -1201,9 +1206,13 @@ impl App {
         if response.clicked() {
             let x = response.interact_pointer_pos().map_or(0.0, |q| q.x);
             if x >= button.left() {
-                // Pivoted, the drop-down opens right of the row name.
-                let anchor = if vertical { egui::Rect::from_min_size(rect.right_top(), egui::Vec2::ZERO) } else { rect };
-                self.open_column_popup(column, anchor);
+                // A click on the glyph of the open drop-down closed it with
+                // its press; any other opens this column's.
+                if self.explorer.closed_by_press.take() != Some(column) {
+                    // Pivoted, the drop-down opens right of the row name.
+                    let anchor = if vertical { egui::Rect::from_min_size(rect.right_top(), egui::Vec2::ZERO) } else { rect };
+                    self.open_column_popup(column, anchor);
+                }
             } else {
                 let (c, asc) = self.explorer.sort;
                 self.explorer.sort = (column, if c == column { !asc } else { true });
@@ -1247,6 +1256,9 @@ impl App {
         let columns: Vec<usize> = self.explorer.order.clone();
         self.explorer.sections.clear();
         self.explorer.shaded = None;
+        if !ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+            self.explorer.closed_by_press = None;
+        }
         let text = egui::FontId::proportional(crate::theme::typeface::BASE);
         let mono = egui::FontId::monospace(crate::theme::typeface::BASE);
         let measure = |s: &str, font: &egui::FontId| crate::fonts::layout_width(ui, s, font, false);
@@ -1859,6 +1871,9 @@ impl App {
         if close || escape || clicked_outside {
             if let Some(popup) = self.explorer.popup.as_mut() {
                 popup.condition.clear();
+                if clicked_outside {
+                    self.explorer.closed_by_press = Some(popup.column);
+                }
             }
             self.apply_popup();
             self.explorer.popup = None;

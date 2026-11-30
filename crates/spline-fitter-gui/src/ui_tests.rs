@@ -866,6 +866,40 @@ fn naca_points_have_an_end() {
     assert!(matches!(dialog, Dialog::Naca { per_side: 100_000, .. }));
 }
 
+/// A click on the filter glyph opens the column's drop-down, and a click on
+/// the glyph of the open drop-down closes it; another column's glyph opens
+/// that column's.
+#[test]
+fn a_filter_glyph_closes_its_open_drop_down() {
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    let glyph = |h: &Harness<'static, App>, k: usize| {
+        let (_, section) = h.state().explorer.sections[k];
+        egui::pos2(section.right() - 9.0, section.center().y)
+    };
+    let open = |h: &Harness<'static, App>| h.state().explorer.shaded.map(|(column, _)| column);
+    let (first, second) = (h.state().explorer.sections[1].0, h.state().explorer.sections[2].0);
+    let at = glyph(&h, 1);
+    click_at(&mut h, at.x, at.y);
+    // Away from the glyph, so that only an open drop-down shades it.
+    h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(700.0, 300.0)));
+    h.run_steps(2);
+    assert_eq!(open(&h), Some(first));
+    click_at(&mut h, at.x, at.y);
+    h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(700.0, 300.0)));
+    h.run_steps(2);
+    assert_eq!(open(&h), None, "the second click closes it");
+    // And a third opens it again; then another column's glyph opens that one.
+    click_at(&mut h, at.x, at.y);
+    let other = glyph(&h, 2);
+    click_at(&mut h, other.x, other.y);
+    h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(700.0, 300.0)));
+    h.run_steps(2);
+    assert_eq!(open(&h), Some(second));
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).
