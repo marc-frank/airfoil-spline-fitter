@@ -760,6 +760,9 @@ fn nothing_happens_behind_a_dialog() {
     behind.state_mut().new_naca_airfoil("4415", 41, true);
     behind.run_steps(2);
     behind.state_mut().file_slice = Duration::ZERO;
+    // The fit draws every step, so it takes more frames than the reading
+    // and still runs when the file is read, however busy the machine is.
+    behind.state_mut().live_mode = crate::job::LiveMode::Detailed;
     assert!(behind.state_mut().open_project(&saved));
     assert!(matches!(behind.state().dialog, Some(Dialog::Opening(_))));
     behind.state_mut().on_fit();
