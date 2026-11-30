@@ -66,9 +66,9 @@ fn main() {
         let document = web_sys::window().and_then(|w| w.document()).expect("a web page");
         let canvas: web_sys::HtmlCanvasElement =
             document.get_element_by_id("app").expect("the page has a canvas with id app").unchecked_into();
-        let started = eframe::WebRunner::new()
-            .start(canvas, eframe::WebOptions::default(), Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
-            .await;
+        let runner = eframe::WebRunner::new();
+        web::keep_runner(runner.clone());
+        let started = runner.start(canvas, eframe::WebOptions::default(), Box::new(|cc| Ok(Box::new(app::App::new(cc))))).await;
         // Replace the loading text with the app, or with what went wrong.
         if let Some(loading) = document.get_element_by_id("loading") {
             match started {

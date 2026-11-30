@@ -88,6 +88,36 @@ fn deliver_file(value: &JsValue) {
 thread_local! {
     static INBOX: RefCell<Vec<Incoming>> = const { RefCell::new(Vec::new()) };
     static CONTEXT: RefCell<Option<eframe::egui::Context>> = const { RefCell::new(None) };
+    static RUNNER: RefCell<Option<eframe::WebRunner>> = const { RefCell::new(None) };
+}
+
+/// Remembers the page's runner, through which the app is reached while no
+/// frame is drawn (`follow_job_while_hidden`).
+pub fn keep_runner(runner: eframe::WebRunner) {
+    RUNNER.with(|r| *r.borrow_mut() = Some(runner));
+}
+
+/// A browser draws no frame of a page that is hidden (another tab in
+/// front, the window minimised), and the app follows its fit with its
+/// frames: a sweep or a batch stood still after the fit that ran, until
+/// the page was looked at again. While the page is hidden, what the
+/// fitting worker sent is taken in here, right after its message: the fit
+/// that ended is kept and the next one started. Nothing is drawn.
+pub fn follow_job_while_hidden() {
+    let hidden = web_sys::window().and_then(|w| w.document()).is_some_and(|d| d.hidden());
+    if !hidden {
+        return;
+    }
+    // After the worker's message has been dealt with, not within it: the
+    // worker that sent it may be ended by what follows.
+    wasm_bindgen_futures::spawn_local(async {
+        let Some(ctx) = CONTEXT.with(|c| c.borrow().clone()) else { return };
+        RUNNER.with(|r| {
+            if let Some(mut app) = r.borrow().as_ref().and_then(|runner| runner.app_mut::<crate::app::App>()) {
+                app.tick_job(&ctx);
+            }
+        });
+    });
 }
 
 /// Remembers the window, so an answer arriving later repaints it.

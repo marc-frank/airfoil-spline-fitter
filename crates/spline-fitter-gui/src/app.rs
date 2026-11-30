@@ -1139,6 +1139,13 @@ fn menu_separator(ui: &mut Ui) {
 
 impl eframe::App for App {
     /// The browser's wheel events as the desktop's, before anything reads them.
+    /// The app itself, for the page's code that reaches it between frames
+    /// (crate::web::follow_job_while_hidden).
+    #[cfg(target_arch = "wasm32")]
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     #[cfg(target_arch = "wasm32")]
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         widgets::wheel_as_desktop(&mut raw_input.events);

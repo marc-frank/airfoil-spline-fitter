@@ -389,7 +389,9 @@ mod browser {
                     }
                 } else {
                     c.inbox.push(text);
+                    drop(c);
                     crate::web::repaint();
+                    crate::web::follow_job_while_hidden();
                 }
             });
             let c = channel.clone();
