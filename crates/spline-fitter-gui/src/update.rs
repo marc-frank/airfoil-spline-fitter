@@ -193,9 +193,28 @@ pub fn newer_release(json: &str, current: &str, build: Option<Build>) -> Result<
     Ok(Some(Release { version: tag.trim_start_matches(['v', 'V']).to_string(), notes, file }))
 }
 
-/// A command that shows no console window of its own.
+/// Where a tool of the system is, where the system has a fixed place for
+/// it. Windows looks for a program started by its bare name in the folder
+/// of the app first, so a file named `curl.exe` beside a copy of the app
+/// (the program that runs as it is, in a Downloads folder) would be run in
+/// the tool's place, at every start.
+fn tool(name: &str) -> PathBuf {
+    if cfg!(target_os = "windows") {
+        let windows = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        // Explorer is the one that is not among the system's tools.
+        let folder = if name == "explorer" { windows } else { windows.join("System32") };
+        folder.join(format!("{name}.exe"))
+    } else if cfg!(target_os = "macos") && matches!(name, "curl" | "open") {
+        Path::new("/usr/bin").join(name)
+    } else {
+        // Elsewhere a bare name is looked for along the PATH alone.
+        PathBuf::from(name)
+    }
+}
+
+/// A command of a tool of the system that shows no console window of its own.
 fn quiet(program: &str) -> Command {
-    let mut command = Command::new(program);
+    let mut command = Command::new(tool(program));
     command.stdin(Stdio::null());
     #[cfg(windows)]
     {
@@ -754,6 +773,25 @@ mod tests {
         assert!(same_folder(&folder, r"\\?\C:\Program Files\Airfoil Spline Fitter"));
         assert!(!same_folder(&folder, r"C:\Users\someone\Downloads"));
         assert_eq!(recorded_folder("ERROR: The system was unable to find the specified registry key or value."), None);
+    }
+
+    /// The tools are started from the system's own folders, not by a name
+    /// the folder of the app could answer to.
+    #[test]
+    fn tools_are_the_system_s() {
+        for name in ["curl", "reg", "msiexec", "explorer", "open"] {
+            let path = tool(name);
+            if cfg!(target_os = "windows") {
+                assert!(path.is_absolute(), "{path:?}");
+                assert_eq!(path.file_name().unwrap().to_string_lossy(), format!("{name}.exe"));
+                // What this system has of them is where they are looked for.
+                assert!(name == "open" || path.is_file(), "{path:?}");
+            } else if cfg!(target_os = "macos") && matches!(name, "curl" | "open") {
+                assert!(path.is_file(), "{path:?}");
+            } else {
+                assert_eq!(path, Path::new(name));
+            }
+        }
     }
 
     #[test]
