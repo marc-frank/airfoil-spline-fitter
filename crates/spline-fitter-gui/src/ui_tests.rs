@@ -1343,6 +1343,72 @@ fn values_are_copied_from_the_tables() {
     let two = copied(&mut h);
     assert_eq!(two[0].lines().count(), 3);
     assert_eq!(h.state().status, "Copied 2 runs");
+
+    // A value of the info box, a readout and the status line are texts
+    // that can be selected (a double-click takes a word) and copied.
+    click_at(&mut h, cell.center().x, cell.center().y);
+    let word = |h: &mut Harness<'static, App>, at: egui::Pos2| {
+        double_click_at(h, at.x, at.y);
+        h.run_steps(2);
+        let texts = copied(h);
+        // The click after leaves the selection.
+        click_at(h, 700.0, 300.0);
+        texts
+    };
+    let in_info = h.get_all_by_label("VarPro LM").map(|n| n.rect()).max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+    assert!(in_info.top() > h.state().explorer.table_rect.bottom(), "the info box's value, under the table");
+    assert_eq!(word(&mut h, in_info.left_center() + egui::vec2(8.0, 0.0)), ["VarPro"]);
+    // The readout of the result (in the side bar, at the left) and the
+    // same value in the info box.
+    let mut counts: Vec<egui::Rect> = h.get_all_by_label("2 × 10").map(|n| n.rect()).collect();
+    counts.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    assert_eq!(counts.len(), 2, "{counts:?}");
+    for at in counts {
+        assert_eq!(word(&mut h, at.right_center() - egui::vec2(6.0, 0.0)), ["10"]);
+    }
+    let status = h.get_by_label("Copied 2 runs").rect();
+    assert_eq!(word(&mut h, status.left_center() + egui::vec2(8.0, 0.0)), ["Copied"]);
+
+    // The report's values, those of its table of junctions too.
+    h.state_mut().on_report();
+    h.run_steps(4);
+    let junction = h.state().report_panel.as_ref().unwrap().report.junction_rows()[0].clone();
+    // The table is under the rows: wheel the report down to it.
+    let heading = h.get_all_by_label("Junctions").map(|n| n.rect()).next().expect("the table's heading");
+    h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(heading.left() + 40.0, 740.0)));
+    h.run_steps(1);
+    h.input_mut().events.push(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, -40.0),
+        modifiers: Default::default(),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    });
+    h.run_steps(30);
+    let angle = h.get_all_by_label(junction[2].as_str()).map(|n| n.rect()).next().expect("the junction's tangent angle");
+    assert!(angle.bottom() < 800.0, "in view: {angle:?}");
+    let part = word(&mut h, angle.left_center() + egui::vec2(4.0, 0.0));
+    assert!(part.len() == 1 && !part[0].is_empty() && junction[2].starts_with(part[0].as_str()), "{part:?} of {}", junction[2]);
+
+    // The mistakes of a file: Ctrl+C copies the row shown in the preview.
+    let mut points: Vec<(f64, f64)> = spline_fitter::bspline_varpro::airfoil::Naca4::new("2412", true).unwrap().points(41).iter().map(|q| (q.x, q.y)).collect();
+    points.insert(8, points[8]);
+    let text: String = std::iter::once("made up\n".to_string()).chain(points.iter().map(|(x, y)| format!("{x:.6} {y:.6}\n"))).collect();
+    let parsed = spline_fitter::io::parse_airfoil_text(&text, Some("made_up")).unwrap();
+    let finding = parsed.cleanup.findings[0].clone();
+    h.state_mut().dialog = Some(crate::dialogs::Dialog::ReadReport(crate::dialogs::ReadReport::new(parsed, "made_up", "made_up", "made_up", "", "Opened", |p| p)));
+    h.run_steps(2);
+    assert!(copied(&mut h).is_empty(), "no row is selected yet");
+    if let Some(crate::dialogs::Dialog::ReadReport(r)) = &mut h.state_mut().dialog {
+        r.toggle_selected(0);
+    }
+    h.run_steps(2);
+    let row = copied(&mut h);
+    assert_eq!(row.len(), 1);
+    let cells: Vec<&str> = row[0].split('\t').collect();
+    assert_eq!(cells.len(), 4, "{row:?}");
+    assert_eq!((cells[0], cells[1].parse::<f64>().unwrap(), cells[2].parse::<f64>().unwrap()), (finding.line.unwrap().to_string().as_str(), finding.point.x, finding.point.y));
+    assert_eq!(cells[3], finding.description());
 }
 
 /// Presses a key with modifiers.

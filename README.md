@@ -391,7 +391,11 @@ Python results), and differs on purpose where the behaviour was a defect:
   cell of such a table, a Shift-click the block from the first selected
   cell to that one, a click beside the columns the row, Ctrl+A all, and
   Ctrl+C copies what is selected. In the run table Ctrl+C copies the
-  selected runs under the heads of their columns. The tab is kept
+  selected runs under the heads of their columns. The values elsewhere
+  (the info box, the result, the report with its junctions, the status
+  line) are text that is selected with the pointer and copied with
+  Ctrl+C; in the window of a file's mistakes Ctrl+C copies the row shown
+  in the preview. The tab is kept
   between sessions.
 - A project that takes longer than a second to open or to save does so
   behind a progress bar with Cancel, the window drawn ten times a second

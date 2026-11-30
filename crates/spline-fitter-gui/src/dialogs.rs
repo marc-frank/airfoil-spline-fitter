@@ -1094,7 +1094,15 @@ fn report_document(ui: &mut Ui, p: &Palette, rect: egui::Rect, title: &str, repo
                         } else {
                             (mono.clone(), p.text)
                         };
-                        ui.painter().text(egui::pos2(x, r.center().y), egui::Align2::LEFT_CENTER, text, font, color);
+                        if header {
+                            ui.painter().text(egui::pos2(x, r.center().y), egui::Align2::LEFT_CENTER, text, font, color);
+                        } else {
+                            // A value: a label of the toolkit's, so that it
+                            // can be selected and copied.
+                            let cell = egui::Rect::from_min_size(egui::pos2(x, r.top()), egui::vec2(widths[c], ROW));
+                            let mut place = ui.new_child(egui::UiBuilder::new().max_rect(cell).layout(Layout::left_to_right(Align::Center)));
+                            place.add(egui::Label::new(RichText::new(text).font(font).color(color)).selectable(true));
+                        }
                         x += widths[c];
                     }
                     if header {
@@ -1207,6 +1215,13 @@ fn read_report_content(ui: &mut Ui, p: &Palette, report: &mut ReadReport, motion
             }
         }
     });
+    // Ctrl+C copies the row shown in the preview, tab separated as the
+    // rows of the explorer's tables.
+    if let Some(row) = report.selected.and_then(|i| rows.get(i)) {
+        if ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy))) {
+            ui.ctx().copy_text(row.join("	"));
+        }
+    }
     ui.spacing_mut().item_spacing.y = size::GAP;
     ui.add_space(size::GROUP - size::GAP);
 

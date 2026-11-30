@@ -973,7 +973,11 @@ pub fn readout_list(ui: &mut Ui, p: &Palette, pairs: &[(String, String)]) {
         let y = rect.top() + row as f32 * (line + 1.0);
         let (lh, vh) = (label.size().y, value.size().y);
         painter.galley(egui::pos2(x, y + (line - lh) / 2.0), label, p.text_3);
-        painter.galley(egui::pos2(x + columns[c].0 + size::GROUP, y + (line - vh) / 2.0), value, p.text);
+        // The value as a label of the toolkit's, so that it can be selected
+        // and copied (a painted text cannot).
+        let at = egui::pos2(x + columns[c].0 + size::GROUP, y + (line - vh) / 2.0);
+        let mut place = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(at, value.size())));
+        place.add(egui::Label::new(value).selectable(true));
     }
 }
 
