@@ -221,8 +221,11 @@ impl App {
         m.show_extrema = s.bool("display/extrema", d.extrema);
         m.comb_on = s.bool("display/comb", d.comb);
         m.comb.quantity = (s.int("display/comb_quantity", d.comb_quantity as i64).max(0) as usize).min(crate::overlays::QUANTITIES.len() - 1);
-        m.comb.height = s.float("display/comb_height", d.comb_height).max(0.0);
-        m.comb.density = s.int("display/comb_density", d.comb_density as i64).clamp(10, 100_000) as usize;
+        // As their fields take them (dialogs::comb_toggle).
+        let (heights, densities) = (crate::dialogs::COMB_HEIGHTS, crate::dialogs::COMB_DENSITIES);
+        let height = s.float("display/comb_height", d.comb_height);
+        m.comb.height = if height.is_finite() { height.clamp(heights.0, heights.1) } else { d.comb_height };
+        m.comb.density = s.int("display/comb_density", d.comb_density as i64).clamp(densities.0 as i64, densities.1 as i64) as usize;
         m.deviation_on = s.bool("display/deviation", d.deviation);
         m.deviation_scale = s.float("display/deviation_scale", d.deviation_scale);
         if !(m.deviation_scale.is_finite() && m.deviation_scale > 0.0) {

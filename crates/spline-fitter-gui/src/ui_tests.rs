@@ -840,6 +840,21 @@ fn a_sweep_ends_on_its_best_run() {
     assert_eq!(shown.optimization_config.smoothing_weight, 0.001);
 }
 
+/// Kept comb settings outside what their fields take (a settings file of
+/// another version, or edited) are brought inside when they are read.
+#[test]
+fn kept_comb_settings_are_within_their_fields() {
+    let mut h = harness();
+    for (density, height, want) in [(7, 0.5, (7, 0.5)), (1, -3.0, (5, 0.0)), (100_000, 1e9, (2000, 1000.0))] {
+        let store = &mut h.state_mut().store;
+        store.set_int("display/comb_density", density);
+        store.set_float("display/comb_height", height);
+        h.state_mut().load_display();
+        let comb = h.state().main_plot.comb;
+        assert_eq!((comb.density, comb.height), want);
+    }
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).

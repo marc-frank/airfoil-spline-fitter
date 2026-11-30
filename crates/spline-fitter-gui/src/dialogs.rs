@@ -1361,6 +1361,11 @@ pub fn curve_toggle(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// What the comb's Scale and Density fields take; a kept setting outside
+/// is brought inside when it is read.
+pub const COMB_HEIGHTS: (f64, f64) = (0.0, 1000.0);
+pub const COMB_DENSITIES: (usize, usize) = (5, 2000);
+
 /// The Curvature comb toggle and its settings.
 pub fn comb_toggle(app: &mut App, ui: &mut Ui) {
     let p = app.palette.clone();
@@ -1383,7 +1388,7 @@ pub fn comb_toggle(app: &mut App, ui: &mut Ui) {
             let parse = |t: &str| widgets::parse_scientific(t);
             let step = |v: f64, k: i32| v + 0.01 * k as f64;
             let f = widgets::NumberFormat { format: &fmt, parse: &parse, step: &step };
-            changed |= widgets::number_field(ui, &p, "comb_height", &mut h, (0.0, 1000.0), Field::new(widgets::spin_width(ui, &[&fmt(0.0), &fmt(1000.0)]), "Length of a tooth, in chords, where the quantity is 1 on the airfoil\nscaled to a unit chord. The comb looks the same at any size of the data."), &f);
+            changed |= widgets::number_field(ui, &p, "comb_height", &mut h, COMB_HEIGHTS, Field::new(widgets::spin_width(ui, &[&fmt(0.0), &fmt(1000.0)]), "Length of a tooth, in chords, where the quantity is 1 on the airfoil\nscaled to a unit chord. The comb looks the same at any size of the data."), &f);
             settings.height = h;
         });
         form_row(ui, &p, "Density", true, "", |ui| {
@@ -1392,7 +1397,7 @@ pub fn comb_toggle(app: &mut App, ui: &mut Ui) {
                 &p,
                 "comb_density",
                 &mut settings.density,
-                (5, 2000),
+                COMB_DENSITIES,
                 Field::new(widgets::spin_width(ui, &["5", "2000"]), ""),
                 IntOptions::default(),
             )
