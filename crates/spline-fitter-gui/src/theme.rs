@@ -203,6 +203,9 @@ pub mod size {
     /// than its text, a tool button 31 px).
     pub const BUTTON_PADDING: f32 = 11.0;
     pub const TOOL_BUTTON_PADDING: f32 = 15.5;
+    /// The widest a box under a bar's item is before its text wraps.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub const ANSWER_WIDTH: f32 = 280.0;
     /// The drop-down half of a split toggle.
     pub const ARROW_BUTTON_WIDTH: f32 = 24.0;
     /// A combo box is this much wider than its longest item's ink.

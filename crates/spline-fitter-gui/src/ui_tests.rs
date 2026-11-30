@@ -559,23 +559,75 @@ fn the_curve_and_its_polygon_can_be_hidden() {
 
 /// The version of this copy stands at the right end of the menu bar,
 /// always, in the quiet grey; a click on it checks for a newer release
-/// as Help > Check for updates does.
+/// as Help > Check for updates does, and the answer is said in a box
+/// right under it: where it was asked.
 #[test]
 fn the_version_stands_at_the_right_end_of_the_menu_bar() {
+    use crate::dialogs::Dialog;
+    use crate::update::{Check, Release};
     use egui_kittest::kittest::Queryable;
     let mut h = harness();
     h.run_steps(3);
     let text = format!("v{}", spline_fitter::VERSION);
+    let name = format!("Airfoil Spline Fitter {}", spline_fitter::VERSION);
     let (version, help) = (h.get_by_label(&text).rect(), h.get_by_label("Help").rect());
     assert!(version.right() > 1500.0 - 12.0 && version.left() > help.right(), "{version:?}");
     assert!((version.center().y - help.center().y).abs() < 1.0, "{version:?} {help:?}");
-    assert!(!h.state().updates.asked && h.state().dialog.is_none());
+    assert!(!h.state().updates.asked && !h.state().updates.shown && h.state().dialog.is_none());
+    assert!(h.query_by_label(&name).is_none(), "no box before it is asked");
     shot(&mut h, "u_version");
+
+    // A click asks, and the box under the version says so.
     h.get_by_label(&text).click();
     h.run_steps(3);
-    assert!(h.state().updates.asked, "the answer will be said");
-    assert_eq!(h.state().status, "Checking for updates...");
-    // It is there with an airfoil, a fit and a project too.
+    assert!(h.state().updates.asked && h.state().updates.shown);
+    let under = |h: &Harness<'static, App>, said: &str| {
+        let (title, line) = (h.get_by_label(&name).rect(), h.get_by_label(said).rect());
+        assert!(title.top() >= version.bottom() && title.top() - version.bottom() < 24.0, "under the version: {title:?}");
+        assert!(line.top() >= title.bottom() - 0.5 && line.right() <= 1500.0 && title.left() > 1500.0 - 320.0, "{title:?} {line:?}");
+    };
+    under(&h, "Checking for updates...");
+    shot(&mut h, "u_version_checking");
+    // The answer takes the place of the wait.
+    h.state_mut().updates.check = Some(Check::answered(Ok(None)));
+    h.run_steps(3);
+    assert!(!h.state().updates.asked && h.state().updates.shown);
+    under(&h, "This is the latest release.");
+    assert!(h.query_by_label("Checking for updates...").is_none());
+    shot(&mut h, "u_version_latest");
+    // A click elsewhere puts the box away; so does a click on the version.
+    click_at(&mut h, 700.0, 300.0);
+    assert!(!h.state().updates.shown && h.query_by_label(&name).is_none());
+    h.get_by_label(&text).click();
+    h.run_steps(3);
+    assert!(h.state().updates.shown);
+    h.get_by_label(&text).click();
+    h.run_steps(3);
+    assert!(!h.state().updates.shown && h.query_by_label(&name).is_none());
+
+    // A check that fails says why, there too.
+    h.get_by_label(&text).click();
+    h.run_steps(3);
+    h.state_mut().updates.check = Some(Check::answered(Err("no answer from api.github.com".into())));
+    h.run_steps(3);
+    under(&h, "Could not check for updates: no answer from api.github.com");
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!h.state().updates.shown);
+
+    // Asked from the Help menu, the answer is said in the same place.
+    let ctx = h.ctx.clone();
+    h.state_mut().check_for_updates(&ctx);
+    h.run_steps(3);
+    under(&h, "Checking for updates...");
+    // A newer release: its window opens and says the rest.
+    h.state_mut().updates.check = Some(Check::answered(Ok(Some(Release { version: "9.9.9".into(), notes: "Changes.".into(), file: None }))));
+    h.run_steps(3);
+    assert!(matches!(h.state().dialog, Some(Dialog::Update(_))) && !h.state().updates.shown);
+    assert!(h.query_by_label("Checking for updates...").is_none());
+    h.get_by_label("Later").click();
+    h.run_steps(3);
+
+    // The version is there with an airfoil and a fit too.
     h.state_mut().new_naca_airfoil("2412", 41, true);
     h.run_steps(2);
     h.state_mut().on_fit();

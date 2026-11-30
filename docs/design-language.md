@@ -248,6 +248,7 @@ takes the `Palette`; none sets colors of its own.
 | Toggle | `egui::Button::selected`; checked state is `select` |
 | Toggle with settings | `dialogs::split_toggle`: a toggle and an arrow opening a popup |
 | Version in the menu bar | at the right end of the menu bar, always: `v0.2.0` in `text_3`, flat as a menu's title; a click checks for a newer release (in the browser it is a text) |
+| Answer to a bar's item | said where it was asked: a popup under the item, its edge on the item's (`size::ANSWER_WIDTH` at most, the text wraps), a line in `text` saying what it is about and the answer in `text_2` (`warn` when it failed); it stays until a click elsewhere, a click on the item, or Escape. Not the status line, which is at the other end of the window |
 | Offer in the menu bar | a flat button left of the version, as a menu's title, only while there is something to offer (`Update to 0.3.0`); it opens a dialog. Grey, not ink |
 | Choice of 2-4 short options | `widgets::segmented` (not a combo box) in the sidebar and dialogs; the plot toolbars keep compact combo boxes (`widgets::combo`) |
 | Numeric range sweep | `widgets::sweep_toggle` beside the field and its end field |

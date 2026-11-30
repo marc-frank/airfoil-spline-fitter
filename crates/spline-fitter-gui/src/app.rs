@@ -747,8 +747,33 @@ impl App {
                         Some(version) => format!("{name}. {version} is available. Click to check again."),
                         None => format!("{name}. Click to check for a newer release."),
                     };
-                    if ui.add(egui::Button::new(RichText::new(this).color(p.text_3))).on_hover_text(tip).clicked() {
-                        self.check_for_updates(ui.ctx());
+                    let mut shown = self.updates.shown;
+                    let button = ui.add(egui::Button::new(RichText::new(this).color(if shown { p.text } else { p.text_3 })).selected(shown));
+                    if button.clicked() {
+                        // A click asks; a click while the answer shows puts it away.
+                        match shown {
+                            true => self.updates.shown = false,
+                            false => self.check_for_updates(ui.ctx()),
+                        }
+                        shown = self.updates.shown;
+                    }
+                    // The answer is said here, under what was clicked (and
+                    // for Help > Check for updates too): a box that stays
+                    // until a click elsewhere or Escape.
+                    let (answer, failed) = self.update_answer();
+                    egui::Popup::from_response(&button)
+                        .id(egui::Id::unique("update_answer"))
+                        .open_bool(&mut shown)
+                        .align(egui::RectAlign::BOTTOM_END)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            ui.set_max_width(size::ANSWER_WIDTH);
+                            ui.label(RichText::new(name.as_str()).color(p.text));
+                            ui.label(RichText::new(answer).color(if failed { p.warn } else { p.text_2 }));
+                        });
+                    self.updates.shown = shown;
+                    if !shown {
+                        button.on_hover_text(tip);
                     }
                     if let Some(version) = latest {
                         let tip = format!("{} {version} is available: see what changed and download it.", spline_fitter::APP_NAME);
