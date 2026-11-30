@@ -729,17 +729,35 @@ impl App {
                     }
                 }
             }));
-            // A newer release: offered at the right end of the bar.
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some(version) = self.updates.latest.as_ref().map(|release| release.version.clone()) {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_space(size::GAP);
-                    let tip = format!("{} {version} is available: see what changed and download it.", spline_fitter::APP_NAME);
-                    if ui.button(format!("Update to {version}")).on_hover_text(tip).clicked() {
-                        self.open_update();
+            // The right end of the bar: the version of this copy, always
+            // there and quiet (the third text grey); a click on it checks
+            // for a newer release. A newer release that is known is
+            // offered left of it.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(size::GAP);
+                let this = format!("v{}", spline_fitter::VERSION);
+                let name = format!("{} {}", spline_fitter::APP_NAME, spline_fitter::VERSION);
+                // In the browser the page is the release: nothing to check.
+                #[cfg(target_arch = "wasm32")]
+                ui.label(RichText::new(this).color(p.text_3)).on_hover_text(name);
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let latest = self.updates.latest.as_ref().map(|release| release.version.clone());
+                    let tip = match &latest {
+                        Some(version) => format!("{name}. {version} is available. Click to check again."),
+                        None => format!("{name}. Click to check for a newer release."),
+                    };
+                    if ui.add(egui::Button::new(RichText::new(this).color(p.text_3))).on_hover_text(tip).clicked() {
+                        self.check_for_updates(ui.ctx());
                     }
-                });
-            }
+                    if let Some(version) = latest {
+                        let tip = format!("{} {version} is available: see what changed and download it.", spline_fitter::APP_NAME);
+                        if ui.button(format!("Update to {version}")).on_hover_text(tip).clicked() {
+                            self.open_update();
+                        }
+                    }
+                }
+            });
         });
         // Alt and a menu's access key opens the menu.
         for (title, button) in titles {

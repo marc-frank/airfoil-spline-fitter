@@ -219,8 +219,12 @@ Python results), and differs on purpose where the behaviour was a defect:
 
 - The application starts its own version numbering at 0.1.0 (the Python
   version was 2.0.0); project files record it as `app_version`.
+- The version of the running copy stands at the right end of the menu
+  bar (`v0.2.0`); in the desktop app a click on it checks for a newer
+  release.
 - The desktop app looks for a newer release when it starts and offers it
-  at the right end of the menu bar (`Update to 0.3.0`). Its window shows
+  at the right end of the menu bar, left of the version (`Update to
+  0.3.0`). Its window shows
   the release's notes and downloads the file of this copy: the installer
   is run when the app was installed, the disk image or package opened,
   the standalone program shown in the Downloads folder. The check asks

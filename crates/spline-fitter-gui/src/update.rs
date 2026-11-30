@@ -395,7 +395,7 @@ pub struct Updates {
     /// The check that runs.
     check: Option<Check>,
     /// The user asked for that check: its answer is said, whatever it is.
-    asked: bool,
+    pub(crate) asked: bool,
     /// The release that is newer than the app: the menu bar offers it.
     pub latest: Option<Release>,
     /// Check when the app starts.
@@ -423,7 +423,8 @@ impl App {
     /// Help > Check for updates: the answer is said, whatever it is.
     pub fn check_for_updates(&mut self, ctx: &egui::Context) {
         self.updates.asked = true;
-        if self.updates.check.is_none() {
+        // Not under test: a test asks nothing of the network.
+        if self.updates.check.is_none() && !cfg!(test) {
             self.updates.check = Some(Check::start(ctx.clone()));
         }
         self.set_status("Checking for updates...");

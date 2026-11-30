@@ -557,6 +557,32 @@ fn the_curve_and_its_polygon_can_be_hidden() {
     assert_eq!(h.state().main_plot.curve_density, 50);
 }
 
+/// The version of this copy stands at the right end of the menu bar,
+/// always, in the quiet grey; a click on it checks for a newer release
+/// as Help > Check for updates does.
+#[test]
+fn the_version_stands_at_the_right_end_of_the_menu_bar() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.run_steps(3);
+    let text = format!("v{}", spline_fitter::VERSION);
+    let (version, help) = (h.get_by_label(&text).rect(), h.get_by_label("Help").rect());
+    assert!(version.right() > 1500.0 - 12.0 && version.left() > help.right(), "{version:?}");
+    assert!((version.center().y - help.center().y).abs() < 1.0, "{version:?} {help:?}");
+    assert!(!h.state().updates.asked && h.state().dialog.is_none());
+    shot(&mut h, "u_version");
+    h.get_by_label(&text).click();
+    h.run_steps(3);
+    assert!(h.state().updates.asked, "the answer will be said");
+    assert_eq!(h.state().status, "Checking for updates...");
+    // It is there with an airfoil, a fit and a project too.
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    assert_eq!(h.get_by_label(&text).rect(), version);
+}
+
 /// A newer release is offered at the right end of the menu bar; its
 /// button opens a window with what changed and the download of the file
 /// for this copy of the app. Under test nothing is asked of the network.
@@ -580,9 +606,10 @@ fn a_newer_release_is_offered_in_the_menu_bar() {
     let release = Release { version: "9.9.9".into(), notes: notes.into(), file: Some(file) };
     h.state_mut().updates.latest = Some(release.clone());
     h.run_steps(3);
-    // At the right end of the bar, on the line of the menus.
+    // At the right end of the bar, left of the version, on the line of the menus.
     let (button, help) = (h.get_by_label("Update to 9.9.9").rect(), h.get_by_label("Help").rect());
-    assert!(button.right() > 1500.0 - 12.0 && button.left() > help.right(), "{button:?}");
+    let version = h.get_by_label(format!("v{}", spline_fitter::VERSION).as_str()).rect();
+    assert!(button.right() <= version.left() && version.left() - button.right() < 12.0 && button.left() > help.right(), "{button:?} {version:?}");
     assert!((button.center().y - help.center().y).abs() < 1.0, "{button:?} {help:?}");
     shot(&mut h, "u_menu_bar");
 

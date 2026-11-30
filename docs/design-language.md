@@ -247,7 +247,8 @@ takes the `Palette`; none sets colors of its own.
 | Icon-only button | `widgets::icon_button` with a `Glyph`; square |
 | Toggle | `egui::Button::selected`; checked state is `select` |
 | Toggle with settings | `dialogs::split_toggle`: a toggle and an arrow opening a popup |
-| Offer in the menu bar | a flat button at the right end of the menu bar, as a menu's title, only while there is something to offer (`Update to 0.3.0`); it opens a dialog. Grey, not ink |
+| Version in the menu bar | at the right end of the menu bar, always: `v0.2.0` in `text_3`, flat as a menu's title; a click checks for a newer release (in the browser it is a text) |
+| Offer in the menu bar | a flat button left of the version, as a menu's title, only while there is something to offer (`Update to 0.3.0`); it opens a dialog. Grey, not ink |
 | Choice of 2-4 short options | `widgets::segmented` (not a combo box) in the sidebar and dialogs; the plot toolbars keep compact combo boxes (`widgets::combo`) |
 | Numeric range sweep | `widgets::sweep_toggle` beside the field and its end field |
 | Numbers spanning decades | `widgets::scientific_field` |
