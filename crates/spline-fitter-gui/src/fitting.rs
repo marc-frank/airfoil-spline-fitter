@@ -354,7 +354,15 @@ impl App {
     fn finish_fit(&mut self, job: &mut FitJob) {
         let log = job.live.log();
         self.loss.set_data(log.history().collect());
+        let stopped = job.live.cancelled();
         match job.join() {
+            // Cancelled before its first step: nothing to keep, no failure.
+            Err(_) if stopped => {
+                self.set_status("Cancelled");
+                self.show_current_fit();
+                self.explorer.forget_points();
+                self.refresh_comparison();
+            }
             Err(e) => {
                 eprintln!("Fitting error: {e}");
                 self.fail(format!("Fitting error: {e}"));
@@ -530,7 +538,12 @@ impl App {
         sweep.index += 1;
         let mut status =
             format!("Sweep: {}/{total} ({}%) | {label}", sweep.index, number(100.0 * sweep.index as f64 / total as f64, ".0f"));
+        // Cancel ends the sweep with the fit that runs, whenever in that
+        // fit it came: also when the fit had just ended, or had not made
+        // its first step (the fit itself then does not say it was cancelled).
+        let stopped = job.live.cancelled();
         match job.join() {
+            Err(_) if stopped => status += " | Cancelled",
             Err(e) => {
                 eprintln!("Sweep fit failed: {e}");
                 sweep.failed += 1;
@@ -557,6 +570,7 @@ impl App {
                 }
             }
         }
+        sweep.cancelled |= stopped;
         status += &format!(" | {}", format_duration(sweep.started.elapsed().as_secs_f64()));
         self.set_status(status);
         self.next_sweep_step(sweep);

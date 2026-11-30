@@ -674,6 +674,32 @@ fn a_run_that_is_no_curve_fails_to_load() {
     assert_eq!(sound.state().projects.runs().len(), 2);
 }
 
+/// Cancel ends a sweep also when it comes as a fit has just ended: the
+/// fit is kept, and the next combination does not start.
+#[test]
+fn cancel_at_the_end_of_a_fit_ends_the_sweep() {
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(2);
+    {
+        let app = h.state_mut();
+        app.settings.control_points.value.set(10);
+        app.settings.control_points.toggle(true);
+        app.settings.control_points.end.set(13);
+    }
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    // The first fit starts with the next frame and ends on its own thread,
+    // while no frame looks at it; then Cancel, before the window sees its end.
+    h.run_steps(2);
+    std::thread::sleep(Duration::from_secs(4));
+    h.state().running.as_ref().expect("the sweep runs").cancel();
+    finish(&mut h);
+    let app = h.state();
+    assert_eq!(app.projects.runs().len(), 1, "the fit that had ended is kept, no other started");
+    assert!(app.status.starts_with("Sweep cancelled"), "{}", app.status);
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).
