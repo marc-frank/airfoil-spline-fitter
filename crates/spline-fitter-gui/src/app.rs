@@ -20,6 +20,16 @@ use crate::widgets;
 /// The browser version (packaging/web): no Exit.
 const WEB: bool = cfg!(target_arch = "wasm32");
 
+/// A shortcut a browser keeps to itself (a new window): no page is told of
+/// the keys, so the browser version's menu does not name it.
+fn browsers_own(shortcut: &'static str) -> &'static str {
+    if WEB {
+        ""
+    } else {
+        shortcut
+    }
+}
+
 /// Whether files and folders can be kept and written back: always on the
 /// desktop, in Chrome and Edge in the browser (recent files, batch).
 fn keeps_files() -> bool {
@@ -562,13 +572,13 @@ impl App {
             titles.push(bar_menu(ui, "&File", |ui| {
                 let has_project = self.projects.file.is_some();
                 let entries = [
-                    ("&New NACA airfoil...", "Ctrl+N"),
+                    ("&New NACA airfoil...", browsers_own("Ctrl+N")),
                     ("&Open airfoil...", "Ctrl+O"),
                     ("Open &recent", ""),
                     ("Save fitted airfoil (.dat)...", ""),
                     ("Save spline (.spline.dat)...", ""),
                     ("Export CAD (STEP, IGES, DXF)...", "Ctrl+E"),
-                    ("Ne&w project", "Ctrl+Shift+N"),
+                    ("Ne&w project", browsers_own("Ctrl+Shift+N")),
                     ("Open &project...", "Ctrl+Shift+O"),
                     ("&Save project", "Ctrl+S"),
                     ("Save project &as...", ""),
