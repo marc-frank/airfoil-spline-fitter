@@ -39,14 +39,14 @@ struct Poster<'a> {
 #[cfg(target_arch = "wasm32")]
 impl spline_fitter::optimize::Monitor for Poster<'_> {
     fn update(&mut self, u: &spline_fitter::optimize::Update) -> bool {
-        use spline_fitter::optimize::{Update, UpdateKind};
+        use spline_fitter::optimize::UpdateKind;
         let now = web_time::Instant::now();
         let curves = u.kind == UpdateKind::Refit || self.last_points.is_none_or(|t| (now - t).as_millis() >= 30);
         let text = if curves {
             self.last_points = Some(now);
             spline_fitter::project::wire::update(u)
         } else {
-            spline_fitter::project::wire::update(&Update { control_points: &[], knots: &[], ..*u })
+            spline_fitter::project::wire::numbers(u)
         };
         let _ = self.scope.post_message(&wasm_bindgen::JsValue::from_str(&text));
         false

@@ -1846,7 +1846,28 @@ pub mod wire {
                 evaluations: self.evaluations,
             }
         }
+
+        /// An update that came without curves ([`numbers`]) holds those of
+        /// the update before it: its control points and knots with their
+        /// degree, which belong together. A Bezier search changes the
+        /// degree from fit to fit, so the degree such an update names is
+        /// not that of the curves it is drawn with.
+        pub fn holding(mut self, last: Option<&OwnedUpdate>) -> Self {
+            if let (true, Some(last)) = (self.control_points.is_empty(), last) {
+                self.control_points = last.control_points.clone();
+                self.knots = last.knots.clone();
+                self.degree = last.degree;
+            }
+            self
+        }
     }
+
+    /// An update without its curves, for a window that draws less often
+        /// than the fit steps: its numbers, and no control points or knots
+        /// ([`OwnedUpdate::holding`] puts the last ones in their place).
+        pub fn numbers(u: &Update) -> String {
+            update(&Update { control_points: &[], knots: &[], ..*u })
+        }
 
     /// What the worker reports.
     #[derive(Debug, Clone, PartialEq)]
@@ -1978,6 +1999,51 @@ pub mod wire {
                 self.0.push(update(u));
                 false
             }
+        }
+
+        /// Sends the curves only with the first update and with every
+        /// finished fit, the numbers alone otherwise: the least a worker
+        /// sends that draws at most every 30 ms.
+        struct Thinned(Vec<String>);
+
+        impl Monitor for Thinned {
+            fn update(&mut self, u: &Update) -> bool {
+                let curves = self.0.is_empty() || u.kind == UpdateKind::Refit;
+                self.0.push(if curves { update(u) } else { numbers(u) });
+                false
+            }
+        }
+
+        /// What the window draws of a fit is a curve at every update, also
+        /// where the updates came without curves and the degree changed
+        /// meanwhile, as in a Bezier search.
+        #[test]
+        fn updates_without_curves_hold_the_last_curves_with_their_degree() {
+            let coords = bspline_varpro::airfoil::Naca4::new("2412", true).unwrap().points(40);
+            let airfoil = AirfoilData::new(coords, 1, "naca2412", "NACA 2412", 6).unwrap();
+            let config = SplineConfig { degree: 3, num_control_points: 4, num_sections: 1, bezier: true, ..SplineConfig::default() };
+            let options = OptimizationConfig { tolerance: Some(2e-3), ..Default::default() };
+            let mut sent = Thinned(vec![]);
+            run_optimization(&config, &options, &airfoil, &mut sent).unwrap();
+            let (mut last, mut degrees, mut held) = (None::<OwnedUpdate>, std::collections::BTreeSet::new(), 0);
+            for text in &sent.0 {
+                let Message::Update(arrived) = parse(text).unwrap() else { panic!("an update") };
+                let (named, without) = (arrived.degree, arrived.control_points.is_empty());
+                let u = arrived.holding(last.as_ref());
+                held += usize::from(without && named != u.degree);
+                assert!(!u.control_points.is_empty());
+                for (points, knots) in u.control_points.iter().zip(&u.knots) {
+                    bspline_varpro::BSpline::new(u.degree, knots.clone(), points.clone()).expect("curves of their degree");
+                }
+                degrees.insert(u.degree);
+                last = Some(u);
+            }
+            assert!(degrees.len() > 2, "a search through several degrees: {degrees:?}");
+            assert!(held > 0, "updates of the next degree arrived while the curves were of the last");
+            // With curves, an update is as it arrived.
+            let whole = last.clone().unwrap();
+            assert_eq!(whole.clone().holding(None), whole);
+            assert_eq!(whole.clone().holding(Some(&OwnedUpdate { degree: 99, ..whole.clone() })), whole);
         }
 
         #[test]

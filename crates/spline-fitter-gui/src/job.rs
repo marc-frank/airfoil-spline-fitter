@@ -485,14 +485,10 @@ mod browser {
                     break;
                 }
                 match wire::parse(&text) {
-                    Ok(Message::Update(mut u)) => {
-                        // Updates between two drawings carry no curves: the last ones hold.
-                        if u.control_points.is_empty() {
-                            if let Some(last) = &s.last {
-                                u.control_points = last.control_points.clone();
-                                u.knots = last.knots.clone();
-                            }
-                        }
+                    Ok(Message::Update(u)) => {
+                        // Updates between two drawings carry no curves: the
+                        // last ones hold, with their degree.
+                        let u = u.holding(s.last.as_ref());
                         s.monitor.update(&u.as_update());
                         s.last = Some(u);
                     }

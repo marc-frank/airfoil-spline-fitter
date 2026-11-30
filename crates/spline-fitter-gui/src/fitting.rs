@@ -91,13 +91,21 @@ fn plural_noun(k: usize, noun: &str) -> String {
 }
 
 /// Curves of a live preview.
+/// The curves of a step of a running fit. A step whose control points and
+/// knots are not those of curves of its degree has none: nothing is drawn
+/// of it, where evaluating such a curve would end the app.
 fn preview_curves(preview: &crate::job::Preview) -> Vec<BSpline> {
-    preview
+    let curves: Vec<BSpline> = preview
         .control_points
         .iter()
         .zip(&preview.knots)
-        .map(|(c, k)| BSpline { degree: preview.degree, knots: k.clone(), control_points: c.clone() })
-        .collect()
+        .filter_map(|(c, k)| BSpline::new(preview.degree, k.clone(), c.clone()).ok())
+        .collect();
+    if curves.len() == preview.control_points.len() && preview.knots.len() == preview.control_points.len() {
+        curves
+    } else {
+        Vec::new()
+    }
 }
 
 impl App {
