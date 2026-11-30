@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "bspline-varpro"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "chrono",
  "nalgebra",
@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "bspline-varpro-py"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "bspline-varpro",
  "pyo3",
@@ -3436,7 +3436,7 @@ dependencies = [
 
 [[package]]
 name = "spline-fitter"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bspline-varpro",
  "chrono",
@@ -3451,7 +3451,7 @@ dependencies = [
 
 [[package]]
 name = "spline-fitter-gui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "arboard",
  "dirs",
@@ -3476,7 +3476,7 @@ dependencies = [
 
 [[package]]
 name = "spline-fitter-worker"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "js-sys",
  "spline-fitter",

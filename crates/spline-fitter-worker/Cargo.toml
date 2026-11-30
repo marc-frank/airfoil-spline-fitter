@@ -1,6 +1,6 @@
 [package]
 name = "spline-fitter-worker"
-version = "0.2.0"
+version = "0.2.1"
 description = "The browser version's fitting worker: runs fits off the page's thread"
 edition.workspace = true
 license.workspace = true
