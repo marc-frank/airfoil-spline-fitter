@@ -270,14 +270,6 @@ impl Check {
         Check(check)
     }
 
-    /// A check that has its answer already.
-    #[cfg(test)]
-    pub fn answered(found: Result<Option<Release>, String>) -> Self {
-        let (answer, check) = mpsc::channel();
-        let _ = answer.send(found);
-        Check(check)
-    }
-
     /// The answer, once it is there.
     fn poll(&self) -> Option<Result<Option<Release>, String>> {
         match self.0.try_recv() {
@@ -401,19 +393,13 @@ fn open_page() -> Result<(), String> {
 #[derive(Default)]
 pub struct Updates {
     /// The check that runs.
-    pub(crate) check: Option<Check>,
+    check: Option<Check>,
     /// The user asked for that check: its answer is said, whatever it is.
     pub(crate) asked: bool,
     /// The release that is newer than the app: the menu bar offers it.
     pub latest: Option<Release>,
     /// Check when the app starts.
     pub on_start: bool,
-    /// The box under the version in the menu bar is open: it says the
-    /// answer of a check that was asked for, where it was asked.
-    pub(crate) shown: bool,
-    /// The answer of the last check that was asked for: the newer
-    /// release's version, none, or why the check failed.
-    pub(crate) said: Option<Result<Option<String>, String>>,
 }
 
 /// The window of a newer release: what changed, and its download.
@@ -434,19 +420,14 @@ impl App {
         }
     }
 
-    /// Help > Check for updates, and a click on the version in the menu
-    /// bar: the answer is said, whatever it is, in the box under the
-    /// version (not in the status line, at the other end of the window
-    /// from where it was asked).
+    /// Help > Check for updates: the answer is said, whatever it is.
     pub fn check_for_updates(&mut self, ctx: &egui::Context) {
         self.updates.asked = true;
-        self.updates.said = None;
-        self.updates.shown = true;
         // Not under test: a test asks nothing of the network.
         if self.updates.check.is_none() && !cfg!(test) {
             self.updates.check = Some(Check::start(ctx.clone()));
         }
-        ctx.request_repaint();
+        self.set_status("Checking for updates...");
     }
 
     /// Help > Check when the app starts.
@@ -460,33 +441,18 @@ impl App {
         let Some(found) = self.updates.check.as_ref().and_then(Check::poll) else { return };
         self.updates.check = None;
         let asked = std::mem::take(&mut self.updates.asked);
-        if asked {
-            self.updates.said = Some(found.as_ref().map(|release| release.as_ref().map(|r| r.version.clone())).map_err(String::clone));
-        }
         match found {
             Ok(Some(release)) => {
                 self.updates.latest = Some(release);
                 if asked {
-                    // Its window says the rest.
-                    self.updates.shown = false;
+                    self.set_status("Ready");
                     self.open_update();
                 }
             }
-            // Nothing newer, or no answer: the box says it when it was
-            // asked for; a check nobody asked for says nothing.
-            Ok(None) | Err(_) => {}
-        }
-    }
-
-    /// What the box under the version says of the check that was asked
-    /// for, and whether that is a failure.
-    pub fn update_answer(&self) -> (String, bool) {
-        match &self.updates.said {
-            _ if self.updates.asked => ("Checking for updates...".into(), false),
-            Some(Ok(Some(version))) => (format!("{version} is available."), false),
-            Some(Ok(None)) => ("This is the latest release.".into(), false),
-            Some(Err(e)) => (format!("Could not check for updates: {e}"), true),
-            None => (String::new(), false),
+            Ok(None) if asked => self.set_status(format!("{} {} is the latest release", spline_fitter::APP_NAME, spline_fitter::VERSION)),
+            Err(e) if asked => self.fail(format!("Could not check for updates: {e}")),
+            // A check nobody asked for says nothing when there is nothing.
+            _ => {}
         }
     }
 
