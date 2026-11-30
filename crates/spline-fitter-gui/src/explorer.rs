@@ -225,7 +225,40 @@ pub(crate) struct PointTable {
     pub noun: &'static str,
 }
 
+/// The cells selected in the tables of points: the cell the selection
+/// began at and the one it reaches to, each a line under the heads (a
+/// title counts as one) and a column. All the cells between them, across
+/// and down, are selected.
+pub(crate) type PointSelection = ((usize, usize), (usize, usize));
+
 impl PointTable {
+    /// The lines under the heads, in the order drawn: a title (`None`), or
+    /// a point's cells.
+    fn lines(&self) -> Vec<Option<&[String]>> {
+        self.tables.iter().flat_map(|(title, rows)| title.as_ref().map(|_| None).into_iter().chain(rows.iter().map(|row| Some(&row[..])))).collect()
+    }
+
+    /// The selected cells as text, and how many: a line a row, tab
+    /// separated across, so they paste into a spreadsheet as cells.
+    pub fn selected_text(&self, selection: PointSelection) -> (String, usize) {
+        let ((a, b), (c, d)) = selection;
+        let (rows, columns) = (a.min(c)..=a.max(c), b.min(d)..=b.max(d));
+        let lines = self.lines();
+        let picked: Vec<Vec<&str>> = rows
+            .filter_map(|line| lines.get(line).copied().flatten())
+            .map(|cells| columns.clone().filter_map(|k| cells.get(k).map(String::as_str)).collect())
+            .collect();
+        let count = picked.iter().map(Vec::len).sum();
+        (picked.iter().map(|cells| cells.join("\t")).collect::<Vec<_>>().join("\n"), count)
+    }
+
+    /// Every cell.
+    pub fn everything(&self) -> Option<PointSelection> {
+        let lines = self.lines();
+        let first = lines.iter().position(Option::is_some)?;
+        Some(((first, 0), (lines.len() - 1, self.heads.len().saturating_sub(1))))
+    }
+
     /// Points in all its tables.
     pub fn len(&self) -> usize {
         self.tables.iter().map(|(_, rows)| rows.len()).sum()
@@ -262,6 +295,10 @@ pub struct ExplorerState {
     pub tab: usize,
     /// The table of points last made, with what it was made of.
     point_table: Option<(u64, std::rc::Rc<PointTable>)>,
+    /// The cells selected in it.
+    pub(crate) point_selection: Option<PointSelection>,
+    /// It has the keys (Ctrl+C, Ctrl+A): the last click was in it.
+    pub(crate) points_have_keys: bool,
     pub pivot: bool,
     /// Sort column and whether ascending.
     pub sort: (usize, bool),
@@ -360,6 +397,8 @@ impl Default for ExplorerState {
             filters: Filters::default(),
             tab: 0,
             point_table: None,
+            point_selection: None,
+            points_have_keys: false,
             pivot: false,
             sort: (0, true),
             x_axis: XAxis::Column(CONTROL_POINTS_COLUMN),
@@ -452,8 +491,11 @@ pub(crate) struct Info {
 /// right-aligned in columns as wide as their widest text; where there are
 /// several tables, each under its title, a caption. Only the rows in view
 /// are laid out. The row under the pointer is in the hover grey, as in the
-/// run table.
-fn point_grid(ui: &mut Ui, p: &Palette, table: &PointTable) {
+/// run table. A click selects a cell and a Shift-click all the cells from
+/// the selection's first to that one (in the selection grey); a click
+/// beside the columns takes the whole row. True when it was clicked.
+fn point_grid(ui: &mut Ui, p: &Palette, table: &PointTable, selection: &mut Option<PointSelection>) -> bool {
+    let mut clicked = false;
     // The lines under the heads: a title, or a point.
     enum Line<'a> {
         Title(&'a str),
@@ -490,8 +532,8 @@ fn point_grid(ui: &mut Ui, p: &Palette, table: &PointTable) {
     ui.painter().hline(band.x_range(), band.bottom() - 0.5, egui::Stroke::new(1.0, p.rule));
     let caption_font = crate::fonts::semibold_id(crate::theme::typeface::CAPTION);
     egui::ScrollArea::vertical().id_salt(("points", table.noun)).auto_shrink([false, false]).show_rows(ui, ROW_HEIGHT, lines.len(), |ui, range| {
-        for line in &lines[range] {
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+        for (index, line) in lines[range.clone()].iter().enumerate().map(|(k, line)| (range.start + k, line)) {
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
             let row = match line {
                 Line::Point(row) => row,
                 Line::Title(title) => {
@@ -507,6 +549,27 @@ fn point_grid(ui: &mut Ui, p: &Palette, table: &PointTable) {
             if response.hovered() {
                 ui.painter().rect_filled(rect, 0.0, p.field_hover);
             }
+            // The column under the pointer; beside them all, the whole row.
+            let cell_at = |x: f32| rights.iter().position(|right| x <= rect.left() + right + size::GAP);
+            if response.clicked() {
+                clicked = true;
+                let at = response.interact_pointer_pos().and_then(|q| cell_at(q.x));
+                let (from, to) = at.map_or((0, row.len() - 1), |k| (k, k));
+                let extend = ui.input(|i| i.modifiers.shift);
+                *selection = match (*selection, extend) {
+                    (Some((began, _)), true) => Some((began, (index, to))),
+                    _ => Some(((index, from), (index, to))),
+                };
+            }
+            if let Some(((a, b), (c, d))) = *selection {
+                if (a.min(c)..=a.max(c)).contains(&index) {
+                    for k in b.min(d)..=b.max(d).min(row.len() - 1) {
+                        let left = if k == 0 { 0.0 } else { rights[k - 1] + size::GAP };
+                        let cell = egui::Rect::from_min_max(egui::pos2(rect.left() + left, rect.top()), egui::pos2(rect.left() + rights[k] + size::GAP, rect.bottom()));
+                        ui.painter().rect_filled(cell, 0.0, p.select);
+                    }
+                }
+            }
             for (cell, right) in row.iter().zip(&rights) {
                 ui.painter().text(egui::pos2(rect.left() + right, rect.center().y), egui::Align2::RIGHT_CENTER, cell, mono.clone(), p.text);
             }
@@ -514,6 +577,7 @@ fn point_grid(ui: &mut Ui, p: &Palette, table: &PointTable) {
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, row.join(" ")));
         }
     });
+    clicked
 }
 
 /// The height of the run table's box: what the pivoted table needs, a row
@@ -1295,6 +1359,8 @@ impl App {
         };
         let table = std::rc::Rc::new(table);
         self.explorer.point_table = Some((key, table.clone()));
+        // Other points: what was selected of the last ones is not of these.
+        self.explorer.point_selection = None;
         table
     }
 
@@ -1326,7 +1392,26 @@ impl App {
         } else {
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(1.0)));
             inside.set_clip_rect(rect.shrink(1.0));
-            point_grid(&mut inside, &p, &table);
+            let clicked = point_grid(&mut inside, &p, &table, &mut self.explorer.point_selection);
+            // The table has the keys from a click in it to a click elsewhere.
+            let pressed = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+            if clicked {
+                self.explorer.points_have_keys = true;
+            } else if pressed.is_some_and(|at| !rect.contains(at)) {
+                self.explorer.points_have_keys = false;
+            }
+        }
+        if self.explorer.points_have_keys && !ui.ctx().egui_wants_keyboard_input() {
+            // Ctrl+A selects every cell, Ctrl+C copies the selected ones.
+            if ui.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::A))) {
+                self.explorer.point_selection = table.everything();
+            }
+            let copy = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
+            if let (true, Some(selection)) = (copy, self.explorer.point_selection) {
+                let (text, count) = table.selected_text(selection);
+                ui.ctx().copy_text(text);
+                self.set_status(format!("Copied {count} value{}", if count == 1 { "" } else { "s" }));
+            }
         }
         ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, p.rule), egui::StrokeKind::Inside);
         let tip = "Copy the table as text: a line per point, tab separated, so it\npastes into a spreadsheet as cells";
@@ -1589,6 +1674,23 @@ impl App {
         let page = (viewport.height() / ROW_HEIGHT).floor().max(1.0) as usize;
         let reveal = self.table_keys(ui, order, pivoted, if pivoted { 1 } else { page }).or_else(|| self.take_reveal(order));
         let delete = ui.input(|i| i.key_pressed(egui::Key::Delete));
+        // Ctrl+C copies the selected runs while the table has the keys: the
+        // heads of the columns in the order shown, then a line a run, tab
+        // separated, so they paste into a spreadsheet as cells.
+        let copy = ui.memory(|m| m.has_focus(table_focus())) && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
+        if copy {
+            let picked: Vec<String> = rows
+                .iter()
+                .filter(|(id, _)| self.projects.selected.contains(id))
+                .map(|(_, cells)| columns.iter().map(|&c| cells[c].1.as_str()).collect::<Vec<_>>().join("\t"))
+                .collect();
+            if !picked.is_empty() {
+                let heads = columns.iter().map(|&c| COLUMNS[c].name).collect::<Vec<_>>().join("\t");
+                ui.ctx().copy_text(format!("{heads}\n{}\n", picked.join("\n")));
+                self.status = format!("Copied {} run{}", picked.len(), if picked.len() == 1 { "" } else { "s" });
+                self.status_failed = false;
+            }
+        }
         let mut clicked: Option<(String, egui::Modifiers)> = None;
         let mut double: Option<String> = None;
         let mut toggle: Option<(String, bool)> = None;

@@ -1241,6 +1241,110 @@ fn stepping_through_the_runs_does_not_move_the_table_sideways() {
     assert!(along > 0.0, "the runs further on came into view");
 }
 
+/// Values are copied out of the explorer's tables: a click selects a cell
+/// of a table of points and a Shift-click a block of them, Ctrl+A all, and
+/// Ctrl+C puts what is selected on the clipboard, tab separated. In the run
+/// table Ctrl+C copies the selected runs under the heads of their columns.
+#[test]
+fn values_are_copied_from_the_tables() {
+    use egui_kittest::kittest::Queryable;
+    let copied = |h: &mut Harness<'static, App>| {
+        h.input_mut().events.push(egui::Event::Copy);
+        h.step();
+        let texts: Vec<String> = h
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        h.run_steps(2);
+        texts
+    };
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(2);
+    for count in [10, 12] {
+        h.state_mut().settings.control_points.value.set(count);
+        h.run_steps(2);
+        h.state_mut().on_fit();
+        finish(&mut h);
+    }
+
+    // The coordinates: a cell, then a block from it.
+    h.state_mut().set_explorer_tab(1);
+    h.run_steps(3);
+    let table = h.state_mut().point_table(1);
+    let rows = table.tables[0].1.clone();
+    let row = |h: &Harness<'static, App>, k: usize| h.get_by_label(rows[k].join(" ").as_str()).rect();
+    // Where the columns stand: the heads end where their numbers do.
+    let left = h.state().explorer.table_rect.left();
+    let (x_of_x, x_of_y) = (left + 90.0, left + 160.0);
+    assert!(copied(&mut h).is_empty(), "nothing is selected yet");
+    let third = row(&h, 2);
+    click_at(&mut h, x_of_x, third.center().y);
+    assert_eq!(copied(&mut h), [rows[2][1].clone()], "the x of the third point");
+    assert_eq!(h.state().status, "Copied 1 value");
+    let fifth = row(&h, 4);
+    h.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    click_at(&mut h, x_of_y, fifth.center().y);
+    h.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.run_steps(1);
+    let block = (2..=4).map(|k| format!("{}\t{}", rows[k][1], rows[k][2])).collect::<Vec<_>>().join("\n");
+    assert_eq!(copied(&mut h), [block]);
+    assert_eq!(h.state().status, "Copied 6 values");
+    shot(&mut h, "e_cells_selected");
+    // Beside the columns: the whole row.
+    let right = h.state().explorer.table_rect.right() - 30.0;
+    click_at(&mut h, right, third.center().y);
+    assert_eq!(copied(&mut h), [rows[2].join("\t")]);
+    // Ctrl+A: every cell.
+    key(&mut h, egui::Key::A, egui::Modifiers::COMMAND);
+    let all = copied(&mut h);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].lines().count(), rows.len());
+    assert_eq!(all[0].lines().next(), Some(rows[0].join("\t").as_str()));
+    // A click elsewhere takes the keys from the table: Ctrl+C is not its.
+    click_at(&mut h, 700.0, 300.0);
+    assert!(copied(&mut h).is_empty());
+
+    // The control points: a block across the two sections' tables leaves
+    // the title between them out.
+    h.state_mut().set_explorer_tab(2);
+    h.run_steps(3);
+    let table = h.state_mut().point_table(2);
+    assert!(h.state().explorer.point_selection.is_none(), "other points, nothing selected");
+    let (upper, lower) = (table.tables[0].1.clone(), table.tables[1].1.clone());
+    let last = h.get_by_label(upper[upper.len() - 1].join(" ").as_str()).rect();
+    let first = h.get_by_label(lower[0].join(" ").as_str()).rect();
+    click_at(&mut h, left + 40.0, last.center().y);
+    h.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    click_at(&mut h, right, first.center().y);
+    h.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.run_steps(1);
+    assert_eq!(copied(&mut h), [format!("{}\n{}", upper[upper.len() - 1].join("\t"), lower[0].join("\t"))]);
+
+    // The runs: the selected ones, under the heads of their columns.
+    h.state_mut().set_explorer_tab(0);
+    h.run_steps(3);
+    let cell = h.query_all_by_label("1").map(|n| n.rect()).rfind(|r| r.min.x > 700.0 && r.min.x < 1010.0).expect("run 1 in the Run column");
+    click_at(&mut h, cell.center().x, cell.center().y);
+    let one = copied(&mut h);
+    assert_eq!(one.len(), 1);
+    let lines: Vec<&str> = one[0].lines().collect();
+    assert_eq!(lines.len(), 2, "the heads and the run");
+    assert!(lines[0].starts_with("Run\tAirfoil\tOptimizer\t") && lines[1].starts_with("1\tnaca2412\tVarPro LM\t"), "{lines:?}");
+    assert_eq!(lines[0].split('\t').count(), lines[1].split('\t').count());
+    assert_eq!(h.state().status, "Copied 1 run");
+    key(&mut h, egui::Key::ArrowDown, egui::Modifiers::SHIFT);
+    let two = copied(&mut h);
+    assert_eq!(two[0].lines().count(), 3);
+    assert_eq!(h.state().status, "Copied 2 runs");
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).

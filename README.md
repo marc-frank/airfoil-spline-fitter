@@ -387,7 +387,11 @@ Python results), and differs on purpose where the behaviour was a defect:
   loaded, with the decimals of its file) and Control points (those of
   the fit on screen, a table a section, with the 12 decimals a spline
   file has). Copy puts a table of points on the clipboard, tab
-  separated, so it pastes into a spreadsheet as cells. The tab is kept
+  separated, so it pastes into a spreadsheet as cells. A click selects a
+  cell of such a table, a Shift-click the block from the first selected
+  cell to that one, a click beside the columns the row, Ctrl+A all, and
+  Ctrl+C copies what is selected. In the run table Ctrl+C copies the
+  selected runs under the heads of their columns. The tab is kept
   between sessions.
 - A project that takes longer than a second to open or to save does so
   behind a progress bar with Cancel, the window drawn ten times a second
