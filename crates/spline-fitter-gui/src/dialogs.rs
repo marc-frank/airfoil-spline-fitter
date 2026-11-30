@@ -604,6 +604,12 @@ impl App {
                                 saving.then = Some(c.then);
                                 return;
                             }
+                            // Or handed to the browser, which finishes the
+                            // save in its own time: it goes on then.
+                            if let Some(later) = &mut self.saved_later {
+                                later.then = Some(c.then);
+                                return;
+                            }
                             if self.projects.modified {
                                 // Not saved (Save as was cancelled): nothing goes on.
                                 return;

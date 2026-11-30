@@ -900,6 +900,44 @@ fn a_filter_glyph_closes_its_open_drop_down() {
     assert_eq!(open(&h), Some(second));
 }
 
+/// A save the browser finishes in its own time: the project is saved, and
+/// what waited for the save goes on, only if nothing changed since the text
+/// that was written was made.
+#[test]
+fn a_save_finished_later_is_of_the_project_as_it_was() {
+    use crate::actions::SavedLater;
+    let made = || {
+        let mut h = harness();
+        h.state_mut().new_naca_airfoil("2412", 41, true);
+        h.run_steps(2);
+        h.state_mut().on_fit();
+        finish(&mut h);
+        assert!(h.state().projects.modified);
+        h
+    };
+    let went_on: Box<dyn FnOnce(&mut App)> = Box::new(|app| app.set_status("Went on"));
+    // Nothing changed: saved, and the action that waited goes on.
+    let mut h = made();
+    let stamp = h.state().projects.stamp;
+    h.state_mut().saved_later = Some(SavedLater { stamp, then: Some(went_on) });
+    h.state_mut().project_saved("fsa/1/saved.asfproj".into());
+    assert!(!h.state().projects.modified && h.state().saved_later.is_none());
+    assert_eq!(h.state().status, "Went on");
+    assert_eq!(h.state().projects.path.as_deref(), Some(std::path::Path::new("fsa/1/saved.asfproj")));
+    // A fit ended while the browser wrote: its run is not in the file, the
+    // project stays unsaved and nothing goes on.
+    let mut h = made();
+    let stamp = h.state().projects.stamp;
+    h.state_mut().saved_later = Some(SavedLater { stamp, then: Some(Box::new(|app| app.set_status("Went on"))) });
+    h.state_mut().settings.control_points.value.set(12);
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    h.state_mut().project_saved("fsa/1/saved.asfproj".into());
+    assert!(h.state().projects.modified, "the second run is not saved");
+    assert_ne!(h.state().status, "Went on");
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).

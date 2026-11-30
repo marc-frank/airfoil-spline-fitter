@@ -106,6 +106,17 @@ impl Saving {
     }
 }
 
+/// A save the browser finishes later (it asks where to save, or writes
+/// the file in its own time, and then says so): what the save was of, and
+/// what goes on when it is done.
+pub struct SavedLater {
+    /// The project's stamp when its text was made: what changed since is
+    /// not in the file.
+    pub stamp: u64,
+    /// The action that asked whether to save first.
+    pub then: Option<Box<dyn FnOnce(&mut App)>>,
+}
+
 /// Where a project comes from: a file, or the text of one the browser read.
 enum ProjectSource {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -859,8 +870,8 @@ impl App {
     pub fn finish_saving(&mut self, saving: Saving) {
         let Saving { writer, path, becomes, stamp, then } = saving;
         match write_project(&writer.finish(), &path) {
-            // The browser saves it and says so later (crate::web::Incoming::Saved).
-            Ok(false) => {}
+            // The browser saves it and says so later (`project_saved`).
+            Ok(false) => self.saved_later = Some(SavedLater { stamp, then }),
             Ok(true) => {
                 if becomes {
                     self.projects.path = Some(path.clone());
@@ -877,6 +888,23 @@ impl App {
                 }
             }
             Err(e) => self.fail(format!("Save failed: {e}")),
+        }
+    }
+
+    /// The browser has written the project, to `path`, which is its file
+    /// from now on. The project is saved only if it did not change since
+    /// the text that was written was made (a fit that ended meanwhile is
+    /// not in the file), and what waited for the save goes on only then.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn project_saved(&mut self, path: PathBuf) {
+        self.projects.path = Some(path.clone());
+        self.store.add_recent(&path);
+        let later = self.saved_later.take();
+        if later.as_ref().is_none_or(|l| l.stamp == self.projects.stamp) {
+            self.projects.modified = false;
+        }
+        if let Some(then) = later.and_then(|l| l.then).filter(|_| !self.projects.modified) {
+            then(self);
         }
     }
 

@@ -109,6 +109,8 @@ pub struct App {
     pub batch_target: String,
     /// The main window, which owns the native file pickers (none under test).
     pub parent: Option<crate::parent::ParentWindow>,
+    /// A save of the project the browser has yet to finish.
+    pub saved_later: Option<crate::actions::SavedLater>,
     /// The check for a newer release, and the one it found.
     #[cfg(not(target_arch = "wasm32"))]
     pub updates: crate::update::Updates,
@@ -185,6 +187,7 @@ impl App {
             batch_source: String::new(),
             batch_target: String::new(),
             parent: crate::parent::ParentWindow::of(cc),
+            saved_later: None,
             #[cfg(not(target_arch = "wasm32"))]
             updates: Default::default(),
         };
@@ -506,15 +509,17 @@ impl App {
             Incoming::File { name, bytes, path } => self.open_bytes(&name, &bytes, path.as_deref()),
             Incoming::Text(text) => self.paste_text(&text),
             Incoming::Saved { path, project } => {
-                if project {
-                    self.projects.path = Some(std::path::PathBuf::from(&path));
-                    self.projects.modified = false;
-                    self.store.add_recent(std::path::Path::new(&path));
-                }
                 self.set_status(format!("Saved: {}", crate::web::name_of(&path)));
+                if project {
+                    self.project_saved(std::path::PathBuf::from(&path));
+                }
             }
             Incoming::Status(text) => self.set_status(text),
-            Incoming::Failed(text) => self.fail(text),
+            Incoming::Failed(text) => {
+                // A save that did not end: nothing waits for it any more.
+                self.saved_later = None;
+                self.fail(text);
+            }
             Incoming::Folder { target, path } => {
                 if target {
                     self.batch_target = path;
