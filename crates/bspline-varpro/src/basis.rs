@@ -293,13 +293,18 @@ impl SparseRows {
 /// Gram matrix `S_ij = ∫ B_i'' B_j'' du`, scaled to trace `n` (so the
 /// smoothing weight hardly depends on the control-point count).
 pub fn bending_energy_matrix(knots: &[f64], degree: usize) -> DMatrix<f64> {
-    const QUAD_ORDER: usize = 8;
+    // The integrand is a polynomial of degree 2 (p - 2) on every span,
+    // which a Gauss rule of p - 1 points integrates exactly; 8 points do
+    // up to degree 9, and are kept there. With 8 points at any degree, the
+    // matrix of a Bezier section of a high degree had rank 8 and weighed
+    // most of its control points' ways to bend as nothing.
+    let order = 8.max(degree.saturating_sub(1));
     let n = num_control_points(knots, degree);
     let mut s = DMatrix::zeros(n, n);
     if degree < 2 {
         return s;
     }
-    let (nodes, weights) = gauss_legendre(QUAD_ORDER);
+    let (nodes, weights) = gauss_legendre(order);
     let breaks = distinct(knots);
     for w in breaks.windows(2) {
         let (a, b) = (w[0], w[1]);
@@ -408,6 +413,33 @@ mod tests {
             "Interior knot multiplicity must not exceed the degree."
         );
         assert!(validate_knots(&open_uniform_knots(5, 25).unwrap(), 5).is_ok());
+    }
+
+    /// The matrix is the integral itself at any degree, not a rule's
+    /// estimate of it. (A rule of 8 points is exact up to degree 9; at
+    /// degree 20 its matrix had rank 8 and entries off by several percent.)
+    #[test]
+    fn bending_energy_is_exact_at_any_degree() {
+        for degree in [5, 9, 10, 20, 30] {
+            let n = degree + 1;
+            let t = open_uniform_knots(degree, n).unwrap();
+            let s = bending_energy_matrix(&t, degree);
+            // Exact: a rule of more points gives the same matrix.
+            let (nodes, weights) = gauss_legendre(2 * degree);
+            let mut finer = DMatrix::zeros(n, n);
+            for (u, weight) in on_interval(&nodes, &weights, 0.0, 1.0) {
+                let span = find_span(&t, degree, u);
+                let d2 = &basis_derivatives(&t, degree, span, u, 2)[2];
+                for (i, &bi) in d2.iter().enumerate() {
+                    for (j, &bj) in d2.iter().enumerate() {
+                        finer[(span - degree + i, span - degree + j)] += weight * bi * bj;
+                    }
+                }
+            }
+            finer *= n as f64 / finer.trace();
+            let off = (&s - &finer).abs().max() / finer.abs().max();
+            assert!(off < 1e-9, "degree {degree}: off by {off:.2e}");
+        }
     }
 
     #[test]
