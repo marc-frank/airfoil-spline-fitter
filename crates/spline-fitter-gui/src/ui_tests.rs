@@ -1166,6 +1166,62 @@ fn the_explorer_has_tables_of_the_points() {
     assert_eq!(h.state().projects.runs().len(), 2);
 }
 
+/// Stepping through the runs with the arrow keys, or by clicking them,
+/// leaves the table where it is scrolled to sideways: the run that becomes
+/// current is brought into view along the runs only. Pivoted, where the
+/// runs lie side by side, it is the settings that stay put.
+#[test]
+fn stepping_through_the_runs_does_not_move_the_table_sideways() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(2);
+    {
+        let app = h.state_mut();
+        app.settings.control_points.value.set(8);
+        app.settings.control_points.toggle(true);
+        app.settings.control_points.end.set(40);
+    }
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    assert!(h.state().projects.runs().len() > 30, "more runs than the table shows at once");
+    let cell = h.query_all_by_label("1").map(|n| n.rect()).rfind(|r| r.min.x > 700.0 && r.min.x < 1010.0).expect("run 1 in the Run column");
+    click_at(&mut h, cell.center().x, cell.center().y);
+    // At several places sideways, also ones between whole pixels and
+    // between two columns.
+    for offset in [0.0, 37.0, 151.3, 260.5, 333.7] {
+        h.state_mut().explorer.scroll_across_to(offset);
+        h.run_steps(3);
+        let across = h.state().explorer.scrolled_across;
+        assert!((across - offset).abs() < 1.0, "scrolled to {offset}: {across}");
+        let mut down = h.state().explorer.scrolled;
+        for step in 0..40 {
+            let back = step >= 28;
+            key(&mut h, if back { egui::Key::ArrowUp } else { egui::Key::ArrowDown }, egui::Modifiers::NONE);
+            h.run_steps(3);
+            assert_eq!(h.state().explorer.scrolled_across, across, "step {step} at {offset}: the table moved sideways");
+            down = down.max(h.state().explorer.scrolled);
+        }
+        assert!(down > 0.0, "the runs below came into view");
+        key(&mut h, egui::Key::Home, egui::Modifiers::NONE);
+        h.run_steps(3);
+        assert_eq!(h.state().explorer.scrolled_across, across);
+    }
+    // Pivoted: the runs lie side by side, and the settings stay where they are.
+    h.state_mut().explorer.pivot = true;
+    h.run_steps(3);
+    let settings = h.state().explorer.scrolled_across;
+    let mut along = 0.0f32;
+    for step in 0..30 {
+        key(&mut h, egui::Key::ArrowRight, egui::Modifiers::NONE);
+        h.run_steps(3);
+        assert_eq!(h.state().explorer.scrolled_across, settings, "step {step}, pivoted: the settings moved");
+        along = along.max(h.state().explorer.scrolled);
+    }
+    assert!(along > 0.0, "the runs further on came into view");
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).

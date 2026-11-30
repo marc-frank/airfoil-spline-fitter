@@ -374,6 +374,12 @@ impl ExplorerState {
         self.popup = None;
     }
 
+    /// Scrolls the run table sideways to `offset`, as its scroll bar does.
+    #[cfg(test)]
+    pub fn scroll_across_to(&mut self, offset: f32) {
+        self.scroll_to[0] = Some(offset);
+    }
+
     /// Forgets the plotted points, so the next update redraws the runs.
     pub fn forget_points(&mut self) {
         self.points = None;
@@ -1631,9 +1637,15 @@ impl App {
                     double = Some(id.clone());
                 }
             }
-            // The run to bring into view, in view or not.
+            // The run to bring into view, in view or not: along the runs
+            // only. Across the settings it is a line in the middle of what
+            // shows, which is in view wherever the table is scrolled to;
+            // the run across all the settings in view reached to the view's
+            // very edges, and a fraction of a pixel beyond one of them moved
+            // the table sideways with every step through the runs.
             if let Some(i) = reveal.filter(|&i| i < rows.len()) {
-                ui.scroll_to_rect(run_rect(i), None);
+                let line = egui::Rect::from_min_size(all.min + xy(runs.start(i), setting_view.center()), xy(runs.size(i), 0.0));
+                ui.scroll_to_rect(line, None);
             }
         });
         let offset = scrolled.state.clamped_offset();
