@@ -429,6 +429,29 @@ impl FitResult {
         }
     }
 
+    /// Whether its control points and knots are curves of its degree. A
+    /// fit's are; a project file that was damaged or edited can hold a run
+    /// whose are not, and such a run cannot be drawn or measured
+    /// ([`Self::knots`] and [`Self::curves`] take them as they are).
+    pub fn check(&self) -> crate::Result<()> {
+        let sections = self.section_control_points.len();
+        if sections == 0 {
+            crate::bail!("it has no control points");
+        }
+        if self.section_knots.as_ref().is_some_and(|k| k.len() != sections) {
+            crate::bail!("it has {sections} sections of control points but not as many knot vectors");
+        }
+        for (i, points) in self.section_control_points.iter().enumerate() {
+            let knots = match &self.section_knots {
+                Some(k) => k[i].clone(),
+                None => bspline_varpro::open_uniform_knots(self.degree, points.len())?,
+            };
+            BSpline::new(self.degree, knots, points.clone())
+                .map_err(|e| crate::Error::new(format!("section {} is no curve of degree {} ({e})", i + 1, self.degree)))?;
+        }
+        Ok(())
+    }
+
     pub fn all_knots(&self) -> Vec<Vec<f64>> {
         (0..self.section_control_points.len()).map(|i| self.knots(i)).collect()
     }

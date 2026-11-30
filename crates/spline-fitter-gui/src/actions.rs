@@ -678,14 +678,16 @@ impl App {
     pub fn finish_opening(&mut self, opening: Opening) -> bool {
         let Opening { reader, path, recent } = opening;
         let read = reader.finish().and_then(|l| {
-            // Pre-check: the last run's airfoil splits as the run says and
-            // its curves build.
+            // Pre-check: every run's control points and knots are curves of
+            // its degree (any run can be shown, and one that is not ends the
+            // app when it is drawn), and the last run's airfoil splits as
+            // the run says.
+            for run in &l.project.runs {
+                run.result.check().map_err(|e| spline_fitter::Error::new(format!("Run {}: {e}", run.number)))?;
+            }
             if let Some(last) = l.project.runs.last() {
                 if let Some(a) = l.project.airfoil(&last.airfoil) {
                     a.resplit(last.spline_config.split())?;
-                }
-                for (i, c) in last.result.section_control_points.iter().enumerate() {
-                    spline_fitter::BSpline::new(last.result.degree, last.result.knots(i), c.clone())?;
                 }
             }
             Ok(l)

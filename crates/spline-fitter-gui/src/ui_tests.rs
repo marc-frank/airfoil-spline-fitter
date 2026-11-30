@@ -621,6 +621,59 @@ fn a_newer_release_is_offered_in_the_menu_bar() {
     assert!(h.state().store.bool("updates/on_start", false));
 }
 
+/// A project file whose run does not hold curves of its degree (a damaged
+/// or edited file) fails to load and says which run; shown, such a run
+/// would end the app. Any run counts, not the last alone.
+#[test]
+fn a_run_that_is_no_curve_fails_to_load() {
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(2);
+    for count in [10, 12] {
+        h.state_mut().settings.control_points.value.set(count);
+        h.run_steps(2);
+        h.state_mut().on_fit();
+        finish(&mut h);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let whole = dir.path().join("whole.asfproj");
+    let mut project = h.state().projects.file.clone().unwrap();
+    spline_fitter::project::save_project(&mut project, &whole).unwrap();
+    let text = std::fs::read_to_string(&whole).unwrap();
+    let damaged = |name: &str, edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        edit(&mut json);
+        let path = dir.path().join(name);
+        std::fs::write(&path, json.to_string()).unwrap();
+        let mut h = harness();
+        h.state_mut().open_project(&path);
+        h.run_steps(3);
+        assert!(h.state().projects.file.is_none(), "{name}: not opened");
+        h.state().status.clone()
+    };
+    // The first run a point short: its knots are for one more.
+    let short = damaged("short.asfproj", &|json| {
+        json["optimization_runs"][0]["section_control_points"][0].as_array_mut().unwrap().pop();
+    });
+    assert!(short.starts_with("Failed to load project: Run 1: section 1 is no curve of degree 5"), "{short}");
+    // A knot vector missing.
+    let fewer = damaged("fewer.asfproj", &|json| {
+        json["optimization_runs"][1]["result"]["section_knots"].as_array_mut().unwrap().pop();
+    });
+    assert_eq!(fewer, "Failed to load project: Run 2: it has 2 sections of control points but not as many knot vectors");
+    // No knots, and too few control points for the degree.
+    let few = damaged("few.asfproj", &|json| {
+        json["optimization_runs"][1]["result"]["section_knots"] = serde_json::Value::Null;
+        json["optimization_runs"][1]["section_control_points"][0].as_array_mut().unwrap().truncate(3);
+    });
+    assert!(few.starts_with("Failed to load project: Run 2: "), "{few}");
+    // The file as saved opens.
+    let mut sound = harness();
+    assert!(sound.state_mut().open_project(&whole));
+    sound.run_steps(3);
+    assert_eq!(sound.state().projects.runs().len(), 2);
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).
