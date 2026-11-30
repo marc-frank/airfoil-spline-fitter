@@ -6,6 +6,24 @@
 // IndexedDB under that id, so Save writes back to the opened file and the
 // recent files reopen after a reload (the browser asks for permission again).
 (() => {
+  // The app's shortcuts are the app's: the browser does not act on them
+  // too. Ctrl+R shows the fit report, where the browser would reload the
+  // page and with it lose the session; Ctrl+E exports, Ctrl+B is the
+  // sidebar, Ctrl+Shift+E the explorer, Ctrl+Shift+O opens a project.
+  // (Ctrl+O and Ctrl+S are kept from it by the toolkit. Ctrl+N and
+  // Ctrl+Shift+N are the browser's alone: no page is told of them.)
+  const OWN = { r: [false], e: [false, true], b: [false], o: [true] };
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      const shifts = OWN[event.key.toLowerCase()];
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && shifts && shifts.includes(event.shiftKey)) {
+        event.preventDefault();
+      }
+    },
+    { capture: true },
+  );
+
   const DB = "airfoil-spline-fitter";
   const STORE = "handles";
 
