@@ -107,16 +107,26 @@ if has appimage; then
   if [ -z "$TOOL" ]; then
     TOOL="$CARGO_TARGET_DIR/appimagetool-$ARCH.AppImage"
     if [ ! -x "$TOOL" ]; then
-      curl -fsSL -o "$TOOL" "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$ARCH.AppImage"
+      curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$TOOL" \
+        "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$ARCH.AppImage"
       chmod +x "$TOOL"
     fi
   fi
+  # The runtime the tool puts before the image. Fetched here, with retries, and handed to the
+  # tool: left to itself the tool asks once, and a release build failed when the server
+  # answered that one request with an error. APPIMAGE_RUNTIME names a file to use instead.
+  RUNTIME="${APPIMAGE_RUNTIME:-$CARGO_TARGET_DIR/appimage-runtime-$ARCH}"
+  if [ ! -s "$RUNTIME" ]; then
+    curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$RUNTIME" \
+      "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-$ARCH"
+  fi
+  RUNTIME="$(cd "$(dirname "$RUNTIME")" && pwd)/$(basename "$RUNTIME")"
   OUT="$DIST/$BASENAME.AppImage"
   APPDIR="$(cd "$APPDIR" && pwd)"
   TOOL="$(cd "$(dirname "$TOOL")" && pwd)/$(basename "$TOOL")"
   # No update information: a release has no .zsync files (a new version is a new download).
   # Extract-and-run works without FUSE (containers, CI).
-  (cd "$DIST" && ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream "$APPDIR" "$OUT")
+  (cd "$DIST" && ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream --runtime-file "$RUNTIME" "$APPDIR" "$OUT")
   echo "wrote $OUT"
 fi
 
