@@ -42,6 +42,8 @@ fn caption_tab_row(ui: &mut Ui, p: &Palette, current: &mut usize, names: &[&str]
             p.text_3
         };
         ui.painter().galley(rect.min, galley, color);
+        // Painted, not a widget of egui's: named for a screen reader here.
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *name));
         if response.clicked() && i != *current {
             *current = i;
             changed = true;

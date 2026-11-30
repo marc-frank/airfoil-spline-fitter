@@ -799,6 +799,45 @@ impl App {
         }
     }
 
+    /// The runs plot's choices, laid out from the right: the x axis first,
+    /// then the y axis. Any column up either; along x also the runs in the
+    /// order of their y values.
+    fn runs_choices(&mut self, ui: &mut Ui, p: &crate::theme::Palette) {
+        let columns: Vec<&str> = COLUMNS.iter().map(|c| c.name).collect();
+        let along: Vec<&str> = std::iter::once(crate::runs::SORTED).chain(columns.iter().copied()).collect();
+        let mut x = match self.explorer.x_axis {
+            XAxis::Sorted => 0,
+            XAxis::Column(c) => c + 1,
+        };
+        let tip = "The column the runs are plotted along, or Sorted: the runs one after\nthe other, in the order of their y values.\nOnly the runs that pass the explorer's filter are shown.";
+        if widgets::combo(ui, p, "cmp_x", &mut x, &along, 0.0, tip) {
+            self.explorer.x_axis = x.checked_sub(1).map_or(XAxis::Sorted, XAxis::Column);
+            self.explorer.forget_points();
+            self.refresh_comparison();
+        }
+        widgets::toolbar_label(ui, p, "X axis");
+        let mut y = self.explorer.y_column;
+        if widgets::combo(ui, p, "cmp_y", &mut y, &columns, 0.0, "The column plotted for each run") {
+            self.explorer.y_column = y;
+            self.explorer.forget_points();
+            self.refresh_comparison();
+        }
+        widgets::toolbar_label(ui, p, "Y axis");
+    }
+
+    /// The convergence plot's choices, laid out from the right: the x axis
+    /// first, at the right as the runs plot's.
+    fn loss_choices(&mut self, ui: &mut Ui, p: &crate::theme::Palette) {
+        if widgets::named_combo(ui, p, "loss_x", "X axis", &mut self.loss.x_axis, &LOSS_X, 0.0, "") {
+            self.loss.view.follow = true;
+        }
+        widgets::toolbar_label(ui, p, "X axis");
+        if widgets::named_combo(ui, p, "loss_log", "Log scale", &mut self.loss.log_mode, &LOSS_LOG, 0.0, "") {
+            self.loss.view.follow = true;
+        }
+        widgets::toolbar_label(ui, p, "Log scale");
+    }
+
     /// The fit report: a window of its own with the report as a document
     /// above the thickness and camber chart, and a Close button.
     pub fn comparison_block(&mut self, ui: &mut Ui) {
@@ -807,39 +846,38 @@ impl App {
             // As the block beside it: the caption at the left, the axis
             // choices compact at the right.
             let row = egui::vec2(ui.available_width(), size::CONTROL_HEIGHT);
+            // The choices beside the caption, or in a row of their own
+            // where the block is too narrow for both.
+            let mut wraps = false;
             ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
                 widgets::caption(ui, &p, "Runs");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    // Laid out from the right: the y axis first, then the x
-                    // axis. Any column up either; along x also the runs in
-                    // the order of their y values.
-                    let columns: Vec<&str> = COLUMNS.iter().map(|c| c.name).collect();
-                    let along: Vec<&str> = std::iter::once(crate::runs::SORTED).chain(columns.iter().copied()).collect();
-                    let mut x = match self.explorer.x_axis {
-                        XAxis::Sorted => 0,
-                        XAxis::Column(c) => c + 1,
-                    };
-                    let tip = "The column the runs are plotted along, or Sorted: the runs one after\nthe other, in the order of their y values.\nOnly the runs that pass the explorer's filter are shown.";
-                    if widgets::combo(ui, &p, "cmp_x", &mut x, &along, 0.0, tip) {
-                        self.explorer.x_axis = x.checked_sub(1).map_or(XAxis::Sorted, XAxis::Column);
-                        self.explorer.forget_points();
-                        self.refresh_comparison();
-                    }
-                    widgets::toolbar_label(ui, &p, "X axis");
-                    let mut y = self.explorer.y_column;
-                    if widgets::combo(ui, &p, "cmp_y", &mut y, &columns, 0.0, "The column plotted for each run") {
-                        self.explorer.y_column = y;
-                        self.explorer.forget_points();
-                        self.refresh_comparison();
-                    }
-                    widgets::toolbar_label(ui, &p, "Y axis");
-                });
+                let columns: Vec<&str> = COLUMNS.iter().map(|c| c.name).collect();
+                let along: Vec<&str> = std::iter::once(crate::runs::SORTED).chain(columns.iter().copied()).collect();
+                wraps = ui.available_width() < choices_width(ui, &[("Y axis", &columns), ("X axis", &along)]);
+                if !wraps {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.runs_choices(ui, &p));
+                }
             });
+            if wraps {
+                ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| self.runs_choices(ui, &p));
+            }
             if let Some(i) = self.comparison.show(ui, &p, self.zoom_ms) {
                 self.click_plotted_run(i);
             }
         });
     }
+}
+
+/// What the convergence plot's choices offer.
+const LOSS_X: [&str; 2] = ["Iterations", "Time"];
+const LOSS_LOG: [&str; 4] = ["None", "X only", "Y only", "Both"];
+
+/// The width a header's choices take: each a label and its combo box, a
+/// gap between all and before the first.
+fn choices_width(ui: &Ui, choices: &[(&str, &[&str])]) -> f32 {
+    let font = egui::FontId::proportional(crate::theme::typeface::BASE);
+    let gap = ui.spacing().item_spacing.x;
+    choices.iter().map(|(label, items)| crate::fonts::layout_width(ui, label, &font, false) + gap + widgets::combo_width(ui, items) + gap).sum::<f32>() + gap
 }
 
 /// The report of the shown fit, for the Report and Shape views of the
@@ -859,6 +897,9 @@ impl App {
         let p = self.palette.clone();
         ui.vertical(|ui| {
             let row = egui::vec2(ui.available_width(), size::CONTROL_HEIGHT);
+            // The choices beside the tabs, or in a row of their own where
+            // the block is too narrow for both.
+            let mut wraps = false;
             ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
                 let mut view = self.bottom_view;
                 if widgets::caption_tabs(ui, &p, &mut view, &BOTTOM_VIEWS) {
@@ -874,20 +915,15 @@ impl App {
                     });
                 }
                 if self.bottom_view == 0 {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        // Laid out from the right: the x axis first, at the
-                        // right as the runs plot's.
-                        if widgets::named_combo(ui, &p, "loss_x", "X axis", &mut self.loss.x_axis, &["Iterations", "Time"], 0.0, "") {
-                            self.loss.view.follow = true;
-                        }
-                        widgets::toolbar_label(ui, &p, "X axis");
-                        if widgets::named_combo(ui, &p, "loss_log", "Log scale", &mut self.loss.log_mode, &["None", "X only", "Y only", "Both"], 0.0, "") {
-                            self.loss.view.follow = true;
-                        }
-                        widgets::toolbar_label(ui, &p, "Log scale");
-                    });
+                    wraps = ui.available_width() < choices_width(ui, &[("Log scale", &LOSS_LOG), ("X axis", &LOSS_X)]);
+                    if !wraps {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.loss_choices(ui, &p));
+                    }
                 }
             });
+            if wraps {
+                ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| self.loss_choices(ui, &p));
+            }
             if self.bottom_view == 0 {
                 self.loss.show(ui, &p, self.zoom_ms);
                 return;

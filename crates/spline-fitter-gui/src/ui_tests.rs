@@ -777,6 +777,39 @@ fn nothing_happens_behind_a_dialog() {
     assert_eq!(app.projects.airfoil_name(&app.projects.runs()[0].airfoil), "naca4415");
 }
 
+/// The headers of the two plots under the main one keep their choices
+/// clear of their caption: where a plot is too narrow for both in one row,
+/// as in a window of a 1366 wide screen, the choices take a row of their own.
+#[test]
+fn plot_headers_do_not_overlap_when_narrow() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    for width in [1500.0, 1366.0, 1280.0] {
+        let mut h = harness();
+        h.set_size(egui::vec2(width, 800.0));
+        h.run_steps(4);
+        let combos: Vec<egui::Rect> = ["Log scale", "X axis"].iter().map(|name| h.get_by_role_and_label(Role::ComboBox, name).rect()).collect();
+        let tabs: Vec<egui::Rect> = ["Convergence", "Report", "Shape"].iter().map(|name| h.get_by_label(name).rect()).collect();
+        for tab in &tabs {
+            for combo in &combos {
+                assert!(!tab.expand(2.0).intersects(*combo), "{width}: {tab:?} under {combo:?}");
+            }
+        }
+        // The runs plot's two choices stay inside its block.
+        let left = tabs[0].left();
+        let runs: Vec<egui::Rect> = h.get_all_by_role(Role::ComboBox).map(|n| n.rect()).filter(|r| r.top() > combos[1].bottom() && r.right() <= combos[1].right() + 0.5 && r.left() >= left - 1.0).collect();
+        assert_eq!(runs.len(), 2, "{width}: {runs:?}");
+        // Within the plot's width, beside each other.
+        assert!(runs[0].right() <= runs[1].left() || runs[1].right() <= runs[0].left(), "{width}: {runs:?}");
+        for combo in &runs {
+            assert!(combo.left() >= left - 1.0, "{width}: {combo:?} left of the plot");
+        }
+        if width == 1366.0 {
+            shot(&mut h, "n_narrow_headers");
+        }
+    }
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).
