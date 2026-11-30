@@ -810,6 +810,36 @@ fn plot_headers_do_not_overlap_when_narrow() {
     }
 }
 
+/// After a sweep the best fit is on screen, and it is the run that is
+/// shown: what is saved of it takes that run's settings, not those of the
+/// last step.
+#[test]
+fn a_sweep_ends_on_its_best_run() {
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(2);
+    {
+        // More smoothing fits worse: the first step is the best.
+        let smoothing = &mut h.state_mut().settings.smoothing;
+        smoothing.value = 0.001;
+        smoothing.toggle(true);
+        smoothing.end = 0.5;
+        smoothing.step = 0.249;
+    }
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    let app = h.state();
+    assert!(app.status.starts_with("Sweep complete: 3 fits"), "{}", app.status);
+    let runs = app.projects.runs();
+    let deviations: Vec<f64> = runs.iter().map(|r| r.result.rms_deviation()).collect();
+    assert!(deviations[0] < deviations[1] && deviations[1] < deviations[2], "{deviations:?}");
+    let shown = app.projects.shown().expect("a run is shown");
+    assert_eq!(shown.run_id, runs[0].run_id, "the best run, not the last step");
+    assert_eq!(app.fit.as_ref(), Some(&shown.result));
+    assert_eq!(shown.optimization_config.smoothing_weight, 0.001);
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).

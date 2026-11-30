@@ -693,6 +693,11 @@ impl App {
                     self.apply_best(combo);
                 }
                 self.fit = Some(fit.clone());
+                // The run on screen is the best fit's, not the last step's:
+                // what is saved or exported of it takes its settings.
+                if let Some(run) = self.projects.runs().iter().rev().find(|r| &r.result == fit).map(|r| r.run_id.clone()) {
+                    self.projects.shown_run = Some(run);
+                }
                 self.show_current_fit();
                 format!(
                     "Sweep {}: {} in {duration} | Best: {}, RMS deviation {}",
