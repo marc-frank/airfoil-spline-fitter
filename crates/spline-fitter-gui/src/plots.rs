@@ -41,6 +41,9 @@ pub struct View {
     /// Where the autoscale button was last drawn.
     #[cfg(test)]
     pub autoscale_at: Option<egui::Pos2>,
+    /// The range the plot showed on the last frame.
+    #[cfg(test)]
+    pub shown: Option<PlotBounds>,
     /// Width of the left axis's labels and height of the bottom axis's.
     left_text: f32,
     bottom_text: f32,
@@ -55,6 +58,8 @@ impl Default for View {
             home: None,
             #[cfg(test)]
             autoscale_at: None,
+            #[cfg(test)]
+            shown: None,
             left_text: 30.0,
             bottom_text: 18.0,
         }
@@ -324,8 +329,23 @@ pub fn show_plot(
         axes::padded(lo - pad * px, hi + pad * px, axes::auto_padding(pixels as f64))
     };
     let pending = view.pending.take().map(|b| {
-        let (x0, x1) = range(b.min()[0], b.max()[0], frame.width());
-        let (y0, y1) = range(b.min()[1], b.max()[1], frame.height());
+        let (mut x0, mut x1) = range(b.min()[0], b.max()[0], frame.width());
+        let (mut y0, mut y1) = range(b.min()[1], b.max()[1], frame.height());
+        // With equal scales the range has the frame's shape. The axis with
+        // room to spare is widened to it here; left to the plot, the height
+        // is cut to the width about its middle, and what was asked for at
+        // the top and bottom (the point a zoom is on) is out of view.
+        if axes.equal_aspect && frame.width() > 0.0 && frame.height() > 0.0 && x1 > x0 && y1 > y0 {
+            let shape = (frame.width() / frame.height()) as f64;
+            let (width, height) = (x1 - x0, y1 - y0);
+            if width < height * shape {
+                let middle = (x0 + x1) / 2.0;
+                (x0, x1) = (middle - height * shape / 2.0, middle + height * shape / 2.0);
+            } else {
+                let middle = (y0 + y1) / 2.0;
+                (y0, y1) = (middle - width / shape / 2.0, middle + width / shape / 2.0);
+            }
+        }
         PlotBounds::from_min_max([x0, y0], [x1, y1])
     });
     let glide = &mut view.glide;
@@ -398,6 +418,10 @@ pub fn show_plot(
     let transform = response.transform;
     let frame = *transform.frame();
     let bounds = *transform.bounds();
+    #[cfg(test)]
+    {
+        view.shown = Some(bounds);
+    }
     let tick_font = egui::FontId::proportional(TICK_FONT);
     // Label boxes as Qt measures them: every glyph hinted to whole pixels.
     let line = ui.painter().layout_no_wrap("0".to_string(), tick_font.clone(), p.text_2).size().y.ceil();

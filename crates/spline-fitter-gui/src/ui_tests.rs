@@ -938,6 +938,142 @@ fn a_save_finished_later_is_of_the_project_as_it_was() {
     assert_ne!(h.state().status, "Went on");
 }
 
+/// What the mistakes window's preview shows for `parsed`: of the whole
+/// file first, then zoomed to each mistake in turn. Checks, for every
+/// mistake, that the points it removes are in view with other points of the
+/// outline around them, zoomed in where the mistake is small; and gives the
+/// range shown of the whole file.
+#[cfg(test)]
+fn zoom_to_every_mistake(h: &mut Harness<'static, App>, parsed: spline_fitter::io::ParsedAirfoil, name: &str) -> egui_plot::PlotBounds {
+    use crate::dialogs::{Dialog, ReadReport};
+    let points = parsed.read_points.clone();
+    let all = crate::plots::bounds_of(points.iter().map(|q| [q.x, q.y])).unwrap();
+    let span = all.width().max(all.height());
+    let list = parsed.cleanup.findings.clone();
+    assert!(!list.is_empty(), "{name}: a file with mistakes");
+    h.state_mut().dialog = Some(Dialog::ReadReport(ReadReport::new(parsed, name, name, name, "", "Opened", |p| p)));
+    h.run_steps(2);
+    let shown = |h: &Harness<'static, App>| match &h.state().dialog {
+        Some(Dialog::ReadReport(r)) => r.view.shown.expect("a frame was drawn"),
+        _ => panic!("the mistakes window"),
+    };
+    let toggle = |h: &mut Harness<'static, App>, i: usize| {
+        if let Some(Dialog::ReadReport(r)) = &mut h.state_mut().dialog {
+            r.toggle_selected(i);
+        }
+        h.run_steps(2);
+    };
+    let inside = |b: &egui_plot::PlotBounds, q: &spline_fitter::Vec2| q.x >= b.min()[0] && q.x <= b.max()[0] && q.y >= b.min()[1] && q.y <= b.max()[1];
+    let whole = shown(h);
+    assert!(points.iter().all(|q| inside(&whole, q)), "{name}: the whole file is in view");
+    for (i, f) in list.iter().enumerate() {
+        toggle(h, i);
+        let zoomed = shown(h);
+        let missing = f.removes.iter().filter(|&&k| !inside(&zoomed, &points[k])).count();
+        assert_eq!(missing, 0, "{name} mistake {i} ({:?}): {missing} of its {} points are not in view", f.mistake, f.removes.len());
+        let around = (0..points.len()).filter(|k| !f.removes.contains(k) && inside(&zoomed, &points[*k])).count();
+        assert!(around > 0, "{name} mistake {i} ({:?}): no other point in view", f.mistake);
+        // Zoomed in, where the mistake and the points beside it are close.
+        let (first, last) = (f.removes[0], *f.removes.last().unwrap());
+        let beside = first.checked_sub(1).into_iter().chain((last + 1 < points.len()).then_some(last + 1));
+        let reach = beside.map(|k| (points[k] - points[first]).norm()).fold(0.0, f64::max);
+        if f.removes.len() <= 3 && reach < 0.1 * span {
+            assert!(zoomed.width() < 0.5 * span, "{name} mistake {i} ({:?}): shown {} wide of {span}", f.mistake, zoomed.width());
+        }
+        // Again: the whole file.
+        toggle(h, i);
+        let back = shown(h);
+        assert!(points.iter().all(|q| inside(&back, q)), "{name} mistake {i}: back to the whole file");
+    }
+    h.state_mut().dialog = None;
+    whole
+}
+
+/// The preview of the mistakes window draws the points as the file has
+/// them (not scaled to a unit chord, moved or turned, as the loaded airfoil
+/// is), and a click on a mistake zooms to it: the mistake is in view with
+/// the outline around it, whatever the mistake and wherever the file's
+/// airfoil lies.
+#[test]
+fn the_mistakes_preview_is_of_the_file_and_zooms_to_each_mistake() {
+    use spline_fitter::io::{parse_airfoil_text, Mistake};
+    let naca = spline_fitter::bspline_varpro::airfoil::Naca4::new("2412", true).unwrap().points(41);
+    // As files have them: a unit chord; a chord of 250 moved off the origin;
+    // that turned by 12 degrees; and a small one far off.
+    let (sin, cos) = 12f64.to_radians().sin_cos();
+    type Place = Box<dyn Fn(f64, f64) -> (f64, f64)>;
+    let places: Vec<(&str, Place)> = vec![
+        ("unit", Box::new(|x, y| (x, y))),
+        ("scaled and moved", Box::new(|x, y| (250.0 * x + 40.0, 250.0 * y - 15.0))),
+        ("turned", Box::new(move |x, y| (250.0 * (x * cos - y * sin) + 40.0, 250.0 * (x * sin + y * cos) - 15.0))),
+        ("small and far", Box::new(|x, y| (0.02 * x + 7.0, 0.02 * y + 3.0))),
+    ];
+    let le = naca.len() / 2;
+    type Edit = Box<dyn Fn(&mut Vec<(f64, f64)>)>;
+    let mistakes: Vec<(&str, Edit, fn(&Mistake) -> bool)> = vec![
+        ("the leading edge twice", Box::new(move |v| v.insert(le, v[le])), |m| matches!(m, Mistake::Repeated { .. })),
+        ("a point three times", Box::new(|v| { let q = v[8]; v.splice(8..8, [q, q]); }), |m| matches!(m, Mistake::Repeated { .. })),
+        // At an end of the file its neighbours all lie to one side of it.
+        ("the first point twice", Box::new(|v| v.insert(0, v[0])), |m| matches!(m, Mistake::Repeated { .. })),
+        ("the last point twice", Box::new(|v| { let q = v[v.len() - 1]; v.push(q); }), |m| matches!(m, Mistake::Repeated { .. })),
+        // In a file that starts at the nose, the points after it run down
+        // and back from it: it stands at the corner of what the zoom takes in.
+        ("the nose twice, the file starting there", Box::new(move |v| { v.rotate_left(le); v.insert(0, v[0]); }), |m| matches!(m, Mistake::Repeated { .. })),
+        ("a mistyped point", Box::new(move |v| { let (a, b) = (v[le - 6], v[le + 6]); v[12] = (a.0 + (b.0 - a.0) * 0.5, b.1 + (b.1 - a.1) * 0.6); }), |m| *m == Mistake::Spike),
+        ("a stray point after the trailing edge", Box::new(move |v| { let q = v[le]; v.push(q); }), |m| *m == Mistake::AfterTrailingEdge),
+        ("the outline twice", Box::new(|v| { let again = v.clone(); v.extend(again); }), |m| matches!(m, Mistake::RepeatedOutline { .. })),
+        ("several at once", Box::new(move |v| { v.insert(le, v[le]); let q = v[4]; v.insert(4, q); let stray = v[le + 1]; v.push(stray); }), |m| matches!(m, Mistake::Repeated { .. })),
+    ];
+    let mut h = harness();
+    h.run_steps(2);
+    for (place, to_file) in &places {
+        for (what, edit, expected) in &mistakes {
+            let mut points: Vec<(f64, f64)> = naca.iter().map(|q| to_file(q.x, q.y)).collect();
+            edit(&mut points);
+            let text: String = std::iter::once("made up\n".to_string()).chain(points.iter().map(|(x, y)| format!("{x:.6} {y:.6}\n"))).collect();
+            let parsed = parse_airfoil_text(&text, Some("made_up")).unwrap();
+            let name = format!("{what}, {place}");
+            assert!(parsed.cleanup.findings.iter().any(|f| expected(&f.mistake)), "{name}: {:?}", parsed.cleanup.findings.iter().map(|f| f.mistake).collect::<Vec<_>>());
+            // The points drawn and listed are the file's own.
+            let file: Vec<(f64, f64)> = points.iter().map(|(x, y)| (format!("{x:.6}").parse().unwrap(), format!("{y:.6}").parse().unwrap())).collect();
+            assert_eq!(parsed.read_points.iter().map(|q| (q.x, q.y)).collect::<Vec<_>>(), file, "{name}");
+            for f in &parsed.cleanup.findings {
+                assert_eq!((f.point.x, f.point.y), file[f.index], "{name}: the mistake's place as the file has it");
+            }
+            let whole = zoom_to_every_mistake(&mut h, parsed, &name);
+            // In the file's coordinates: the range shown is where the file's
+            // airfoil is, not a unit chord at the origin.
+            let (x, y) = to_file(0.5, 0.0);
+            assert!(whole.min()[0] < x && x < whole.max()[0] && whole.min()[1] < y && y < whole.max()[1], "{name}: {whole:?}");
+        }
+    }
+    shot(&mut h, "m_mistakes_done");
+}
+
+/// The same for every file of a folder of airfoils that holds mistakes:
+/// `SPLINE_FITTER_LIBRARY=<folder> cargo test -- --ignored every_mistake_of_a_library`.
+#[test]
+#[ignore = "reads a folder of airfoil files"]
+fn the_zoom_shows_every_mistake_of_a_library() {
+    let Some(dir) = std::env::var_os("SPLINE_FITTER_LIBRARY") else { panic!("SPLINE_FITTER_LIBRARY names no folder") };
+    let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "dat")).collect();
+    names.sort();
+    let mut h = harness();
+    h.run_steps(2);
+    let (mut files, mut mistakes) = (0, 0);
+    for path in names {
+        let Ok(Some(parsed)) = spline_fitter::io::parse_airfoil_file(&path) else { continue };
+        if parsed.cleanup.findings.is_empty() {
+            continue;
+        }
+        files += 1;
+        mistakes += parsed.cleanup.findings.len();
+        zoom_to_every_mistake(&mut h, parsed, &path.file_name().unwrap().to_string_lossy());
+    }
+    println!("{files} files with mistakes, {mistakes} mistakes: each in view when zoomed to");
+    assert!(files > 0);
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).

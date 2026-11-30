@@ -97,8 +97,9 @@ impl ReadReport {
     }
 
     /// Zooms the preview to finding `i`: its points and the neighbours
-    /// within a tenth of the airfoil, at least 2 % of the airfoil across.
-    /// For the selected one, back to the whole airfoil.
+    /// within a tenth of the airfoil, at least 2 % of the airfoil across;
+    /// where no other point is that near, with the points beside it in the
+    /// file. For the selected one, back to the whole airfoil.
     pub fn toggle_selected(&mut self, i: usize) {
         self.selected = if self.selected == Some(i) { None } else { Some(i) };
         let points = &self.parsed.read_points;
@@ -115,10 +116,23 @@ impl ReadReport {
         let near = |k: usize| ((points[k].x - centre.x).hypot(points[k].y - centre.y)) <= 0.1 * span;
         let (first, last) = (f.removes[0], *f.removes.last().unwrap());
         let neighbours = (first.saturating_sub(3)..=(last + 3).min(points.len() - 1)).filter(|&k| near(k));
-        let b = crate::plots::bounds_of(f.removes.iter().copied().chain(neighbours).map(xy)).expect("not empty");
-        let c = b.center();
-        let (w, h) = (b.width().max(0.02 * span) / 2.0, b.height().max(0.02 * span) / 2.0);
-        self.view.fit(Some(egui_plot::PlotBounds::from_min_max([c.x - w, c.y - h], [c.x + w, c.y + h])));
+        let boxed = |with: &[usize]| {
+            let b = crate::plots::bounds_of(f.removes.iter().chain(with).map(|&k| xy(k))).expect("not empty");
+            let c = b.center();
+            let (w, h) = (b.width().max(0.02 * span) / 2.0, b.height().max(0.02 * span) / 2.0);
+            egui_plot::PlotBounds::from_min_max([c.x - w, c.y - h], [c.x + w, c.y + h])
+        };
+        let mut b = boxed(&neighbours.collect::<Vec<_>>());
+        // A mistake far from every other point (a mistyped point inside the
+        // airfoil) would show alone, with nothing to say where it belongs:
+        // then with the points beside it in the file's order, the outline
+        // it leaves and comes back to.
+        let inside = |k: usize| points[k].x >= b.min()[0] && points[k].x <= b.max()[0] && points[k].y >= b.min()[1] && points[k].y <= b.max()[1];
+        if !(0..points.len()).any(|k| !f.removes.contains(&k) && inside(k)) {
+            let beside: Vec<usize> = first.checked_sub(1).into_iter().chain((last + 1 < points.len()).then_some(last + 1)).collect();
+            b = boxed(&beside);
+        }
+        self.view.fit(Some(b));
         self.view.follow = false;
     }
 
