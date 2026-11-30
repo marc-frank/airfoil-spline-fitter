@@ -201,9 +201,49 @@ fn same_settings(run: &OptimizationRun, config: &SplineConfig, opt: &Optimizatio
         && (opt.tolerance.is_none() || run.result.section_counts() == fit.section_counts())
 }
 
+/// The explorer's tables, chosen by the tabs under the project's line: the
+/// runs, the coordinates of the airfoil on screen, and the control points
+/// of the fit on screen.
+pub const EXPLORER_TABS: [&str; 3] = ["Runs", "Coordinates", "Control points"];
+
+/// Decimals of a control point's coordinates in its table: as many as a
+/// spline file is saved with.
+const CONTROL_POINT_DECIMALS: usize = 12;
+
+/// A table of points: a column of texts a head, a row a point.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct PointTable {
+    pub heads: Vec<&'static str>,
+    pub rows: Vec<Vec<String>>,
+    /// What the points are of, in a line above the table.
+    pub about: String,
+    /// What stands in the table's place while it has no rows.
+    pub hint: &'static str,
+    /// What its rows are called when they are counted.
+    pub noun: &'static str,
+}
+
+impl PointTable {
+    /// The table as text: a line a row under the heads, tab separated, so
+    /// it pastes into a spreadsheet as cells.
+    pub fn text(&self) -> String {
+        let mut text = self.heads.join("\t");
+        for row in &self.rows {
+            text.push('\n');
+            text += &row.join("\t");
+        }
+        text.push('\n');
+        text
+    }
+}
+
 /// View state of the explorer.
 pub struct ExplorerState {
     pub filters: Filters,
+    /// Which of `EXPLORER_TABS` shows.
+    pub tab: usize,
+    /// The table of points last made, with what it was made of.
+    point_table: Option<(u64, std::rc::Rc<PointTable>)>,
     pub pivot: bool,
     /// Sort column and whether ascending.
     pub sort: (usize, bool),
@@ -300,6 +340,8 @@ impl Default for ExplorerState {
     fn default() -> Self {
         ExplorerState {
             filters: Filters::default(),
+            tab: 0,
+            point_table: None,
             pivot: false,
             sort: (0, true),
             x_axis: XAxis::Column(CONTROL_POINTS_COLUMN),
@@ -379,6 +421,51 @@ pub(crate) struct Info {
     pub airfoil: Option<(String, Option<String>)>,
     pub note: Option<String>,
     pub pairs: Vec<(String, String)>,
+}
+
+/// A table of points in its box: a band of column heads that stays in
+/// view, and under it a row a point, its numbers monospaced and
+/// right-aligned in columns as wide as their widest text. Only the rows in
+/// view are laid out. The row under the pointer is in the hover grey, as in
+/// the run table.
+fn point_grid(ui: &mut Ui, p: &Palette, table: &PointTable) {
+    let text = egui::FontId::proportional(crate::theme::typeface::BASE);
+    let mono = egui::FontId::monospace(crate::theme::typeface::BASE);
+    // A column: its head, or its longest cell (digits are all as wide).
+    let digit = crate::fonts::layout_width(ui, "0", &mono, false);
+    let widths: Vec<f32> = table
+        .heads
+        .iter()
+        .enumerate()
+        .map(|(c, head)| {
+            let longest = table.rows.iter().map(|row| row[c].chars().count()).max().unwrap_or(0);
+            (crate::fonts::layout_width(ui, head, &text, false).max(longest as f32 * digit) + CELL_EXTRA).ceil()
+        })
+        .collect();
+    let rights: Vec<f32> = widths.iter().scan(0.0, |at, w| {
+        *at += w;
+        Some(*at - size::GAP)
+    }).collect();
+    let full = ui.available_rect_before_wrap();
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let (band, _) = ui.allocate_exact_size(egui::vec2(full.width(), ROW_HEIGHT), Sense::hover());
+    for (head, right) in table.heads.iter().zip(&rights) {
+        ui.painter().text(egui::pos2(band.left() + right, band.center().y), egui::Align2::RIGHT_CENTER, *head, text.clone(), p.text_3);
+    }
+    ui.painter().hline(band.x_range(), band.bottom() - 0.5, egui::Stroke::new(1.0, p.rule));
+    egui::ScrollArea::vertical().id_salt(("points", table.heads.len())).auto_shrink([false, false]).show_rows(ui, ROW_HEIGHT, table.rows.len(), |ui, range| {
+        for row in &table.rows[range] {
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+            if response.hovered() {
+                ui.painter().rect_filled(rect, 0.0, p.field_hover);
+            }
+            for (cell, right) in row.iter().zip(&rights) {
+                ui.painter().text(egui::pos2(rect.left() + right, rect.center().y), egui::Align2::RIGHT_CENTER, cell, mono.clone(), p.text);
+            }
+            // Painted: the row's text for a screen reader.
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, row.join(" ")));
+        }
+    });
 }
 
 /// The height of the run table's box: what the pivoted table needs, a row
@@ -1009,6 +1096,13 @@ impl App {
                 });
             });
             muted(ui, &p, self.projects.label());
+            let mut tab = self.explorer.tab;
+            if ui.horizontal(|ui| widgets::caption_tabs(ui, &p, &mut tab, &EXPLORER_TABS)).inner {
+                self.set_explorer_tab(tab);
+            }
+            if self.explorer.tab != 0 {
+                return self.points_tab(ui);
+            }
             self.filter_bar(ui);
             ui.add_space(size::GAP - size::GROUP);
             // The table is as tall as its pivoted view needs, less where the
@@ -1074,6 +1168,117 @@ impl App {
             ui.ctx().request_repaint();
         }
         self.column_popup(ui.ctx());
+    }
+
+    /// Chooses the explorer's table, kept between sessions.
+    pub fn set_explorer_tab(&mut self, tab: usize) {
+        self.explorer.tab = tab.min(EXPLORER_TABS.len() - 1);
+        self.store.set_int("explorer/tab", self.explorer.tab as i64);
+    }
+
+    /// The table of points of tab `tab`: the coordinates of the airfoil on
+    /// screen as it is loaded (with the decimals of its file), or the
+    /// control points of the fit on screen, a section after the other (a
+    /// junction's point ends one and begins the next). Made when its points
+    /// change, not on every frame.
+    pub(crate) fn point_table(&mut self, tab: usize) -> std::rc::Rc<PointTable> {
+        use std::hash::{Hash, Hasher};
+        let mut of = std::collections::hash_map::DefaultHasher::new();
+        (tab, spline_fitter::formatting::decimal_point()).hash(&mut of);
+        let bits = |points: &[spline_fitter::Vec2], of: &mut std::collections::hash_map::DefaultHasher| {
+            points.len().hash(of);
+            points.iter().for_each(|q| (q.x.to_bits(), q.y.to_bits()).hash(of));
+        };
+        let name = self.airfoil.as_ref().map(|a| a.display_name().to_string());
+        name.hash(&mut of);
+        match (tab, &self.airfoil, &self.fit) {
+            (1, Some(a), _) => (a.precision, bits(&a.coordinates, &mut of)).hash(&mut of),
+            (2, _, Some(f)) => (f.degree, f.section_control_points.iter().for_each(|s| bits(s, &mut of))).hash(&mut of),
+            _ => {}
+        }
+        let key = of.finish();
+        if let Some((_, table)) = self.explorer.point_table.as_ref().filter(|(k, _)| *k == key) {
+            return table.clone();
+        }
+        // With as many decimals; a value that is nothing at those decimals
+        // is written without the sign its rounding left it.
+        let fixed = |v: f64, decimals: usize| {
+            let text = number(v, &format!(".{decimals}f"));
+            let nothing = text.starts_with('-') && text[1..].chars().all(|c| !c.is_ascii_digit() || c == '0');
+            if nothing { text[1..].to_string() } else { text }
+        };
+        let named = |about: String| name.as_ref().map_or(String::new(), |n| format!("{n}: {about}"));
+        let table = match tab {
+            1 => {
+                let decimals = self.airfoil.as_ref().map_or(0, |a| a.precision.clamp(0, 16) as usize);
+                let points = self.airfoil.as_ref().map_or(&[][..], |a| &a.coordinates[..]);
+                PointTable {
+                    heads: vec!["Point", "x", "y"],
+                    rows: points.iter().enumerate().map(|(i, q)| vec![(i + 1).to_string(), fixed(q.x, decimals), fixed(q.y, decimals)]).collect(),
+                    about: if points.is_empty() { String::new() } else { named(format!("{} points", points.len())) },
+                    hint: "Open or create an airfoil to see its coordinates",
+                    noun: "points",
+                }
+            }
+            _ => {
+                let sections = self.fit.as_ref().map_or(&[][..], |f| &f.section_control_points[..]);
+                let rows = sections
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(s, points)| {
+                        points.iter().enumerate().map(move |(i, q)| {
+                            vec![(s + 1).to_string(), (i + 1).to_string(), fixed(q.x, CONTROL_POINT_DECIMALS), fixed(q.y, CONTROL_POINT_DECIMALS)]
+                        })
+                    })
+                    .collect();
+                let counts: Vec<usize> = sections.iter().map(Vec::len).collect();
+                let about = match &self.fit {
+                    Some(f) => named(format!("degree {}, {} control points", f.degree, crate::sidebar::count_text(&counts))),
+                    None => String::new(),
+                };
+                PointTable { heads: vec!["Section", "Point", "x", "y"], rows, about, hint: "Fit the airfoil to see the control points of its curve", noun: "control points" }
+            }
+        };
+        let table = std::rc::Rc::new(table);
+        self.explorer.point_table = Some((key, table.clone()));
+        table
+    }
+
+    /// Copies the table of points as text.
+    fn copy_points(&mut self, ctx: &egui::Context, table: &PointTable) {
+        match crate::parent::copy_text(ctx, table.text()) {
+            Ok(()) => self.set_status(format!("Copied {} {}", table.rows.len(), table.noun)),
+            Err(e) => self.fail(format!("Copy failed: {e}")),
+        }
+    }
+
+    /// The Coordinates and Control points tabs: a line saying what the
+    /// points are of, their table down to the panel's end, and Copy.
+    fn points_tab(&mut self, ui: &mut Ui) {
+        let p = self.palette.clone();
+        let table = self.point_table(self.explorer.tab);
+        if !table.about.is_empty() {
+            muted(ui, &p, table.about.clone());
+        }
+        ui.add_space(size::GAP - size::GROUP);
+        let below = size::CONTROL_HEIGHT + size::GROUP;
+        let height = (ui.available_height() - below).max(80.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
+        self.explorer.table_rect = rect;
+        let radius = egui::CornerRadius::same(size::RADIUS);
+        ui.painter().rect_filled(rect, radius, p.panel);
+        if table.rows.is_empty() {
+            crate::plots::centred_hint(ui.painter(), rect, table.hint, p.text_3, size::PAD);
+        } else {
+            let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(1.0)));
+            inside.set_clip_rect(rect.shrink(1.0));
+            point_grid(&mut inside, &p, &table);
+        }
+        ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, p.rule), egui::StrokeKind::Inside);
+        let tip = "Copy the table as text: a line per point, tab separated, so it\npastes into a spreadsheet as cells";
+        if widgets::push_button(ui, &p, !table.rows.is_empty(), "Copy").on_hover_text(tip).clicked() {
+            self.copy_points(ui.ctx(), &table);
+        }
     }
 
     fn filter_bar(&mut self, ui: &mut Ui) {

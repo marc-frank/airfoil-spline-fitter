@@ -135,6 +135,7 @@ impl App {
         let zoom_ms = (store.int("motion/zoom_ms", DEFAULT_ZOOM_MS as i64).clamp(0, MAX_MOTION_MS as i64)) as u64;
         let mut explorer = ExplorerState::with_column_names(&store.string("explorer/columns", ""));
         explorer.pivot = store.bool("explorer/pivot", false);
+        explorer.tab = store.int("explorer/tab", 0).clamp(0, crate::explorer::EXPLORER_TABS.len() as i64 - 1) as usize;
         let (explorer_visible, sidebar_visible) = (store.bool("panels/explorer", true), store.bool("panels/sidebar", true));
         let bottom_view = store.int("view/bottom", 0).clamp(0, 2) as usize;
         let mut settings = Settings::default();

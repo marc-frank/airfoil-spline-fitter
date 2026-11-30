@@ -1074,6 +1074,98 @@ fn the_zoom_shows_every_mistake_of_a_library() {
     assert!(files > 0);
 }
 
+/// The explorer has three tables behind tabs: the runs, the coordinates of
+/// the airfoil on screen, and the control points of the fit on screen. The
+/// two tables of points list them as text that can be copied; the tab is
+/// kept between sessions.
+#[test]
+fn the_explorer_has_tables_of_the_points() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    h.run_steps(3);
+    assert_eq!(h.state().explorer.tab, 0);
+    // The tabs stand under the project's line, left of each other.
+    let panel = h.state().explorer.table_rect;
+    let tab = |h: &Harness<'static, App>, name: &str| h.get_all_by_label(name).map(|n| n.rect()).find(|r| r.left() >= panel.left() - 1.0 && r.bottom() < panel.top()).unwrap();
+    let (runs, coordinates, control) = (tab(&h, "Runs"), tab(&h, "Coordinates"), tab(&h, "Control points"));
+    assert!(runs.right() < coordinates.left() && coordinates.right() < control.left(), "{runs:?} {coordinates:?} {control:?}");
+    assert!((runs.center().y - control.center().y).abs() < 0.5);
+
+    // Nothing loaded: each table says what will be there, and has no rows to copy.
+    for (index, hint) in [(1, "Open or create an airfoil to see its coordinates"), (2, "Fit the airfoil to see the control points of its curve")] {
+        let table = h.state_mut().point_table(index);
+        assert_eq!((table.rows.len(), table.hint, table.about.as_str()), (0, hint, ""));
+    }
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(2);
+    // A click on the tab shows the airfoil's coordinates, as it is loaded.
+    let at = tab(&h, "Coordinates").center();
+    // (The project's line has grown by the airfoil: the tabs stand lower.)
+    click_at(&mut h, at.x, at.y);
+    assert_eq!(h.state().explorer.tab, 1);
+    let table = h.state_mut().point_table(1);
+    let airfoil = h.state().airfoil.clone().unwrap();
+    assert_eq!(table.heads, ["Point", "x", "y"]);
+    assert_eq!(table.rows.len(), airfoil.coordinates.len());
+    assert_eq!(table.about, "naca2412: 81 points");
+    // A value that is nothing at the decimals shown has no sign.
+    assert_eq!(table.rows[0], ["1", "1.000000", "0.000000"]);
+    let nose = airfoil.coordinates.len() / 2;
+    assert_eq!(table.rows[nose], [(nose + 1).to_string(), "0.000000".into(), "0.000000".into()]);
+    for (row, q) in table.rows.iter().zip(&airfoil.coordinates) {
+        assert_eq!((row[1].parse::<f64>().unwrap(), row[2].parse::<f64>().unwrap()), (q.x, q.y), "the numbers of the airfoil");
+    }
+    // The rows in view are drawn, numbers right-aligned in their columns.
+    let first = h.get_by_label(table.rows[0].join(" ").as_str()).rect();
+    let second = h.get_by_label(table.rows[1].join(" ").as_str()).rect();
+    let table_top = h.state().explorer.table_rect.top();
+    assert!((first.top() - table_top - 29.0).abs() < 1.0, "right under the band of heads: {first:?} in a table from {table_top}");
+    assert!((second.top() - first.bottom()).abs() < 0.5);
+    assert!(h.query_by_label("Filter all columns").is_none() && h.query_by_label("Load settings").is_none(), "what is the runs' is with the runs");
+    shot(&mut h, "e_coordinates");
+    // As text: the heads, then a line a point, tab separated.
+    let text = table.text();
+    assert!(text.starts_with(&format!("Point\tx\ty\n1\t1.000000\t{}\n2\t", table.rows[0][2])), "{}", &text[..60]);
+    assert_eq!(text.lines().count(), 82);
+
+    // The control points: none before a fit, then those of the fit on screen.
+    h.state_mut().set_explorer_tab(2);
+    h.run_steps(2);
+    assert!(h.state_mut().point_table(2).rows.is_empty());
+    h.state_mut().settings.control_points.value.set(10);
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    let table = h.state_mut().point_table(2);
+    let fit = h.state().fit.clone().unwrap();
+    assert_eq!(table.heads, ["Section", "Point", "x", "y"]);
+    assert_eq!(table.about, "naca2412: degree 5, 2 × 10 control points");
+    assert_eq!(table.rows.len(), 20);
+    assert_eq!(table.rows[0], ["1", "1", "1.000000000000", "0.000000000000"]);
+    assert_eq!((table.rows[9][0].as_str(), table.rows[9][1].as_str(), table.rows[10][0].as_str(), table.rows[10][1].as_str()), ("1", "10", "2", "1"));
+    // A junction's point ends one section and begins the next.
+    assert_eq!(table.rows[9][2..], table.rows[10][2..]);
+    let all: Vec<spline_fitter::Vec2> = fit.section_control_points.iter().flatten().copied().collect();
+    for (row, q) in table.rows.iter().zip(&all) {
+        assert!((row[2].parse::<f64>().unwrap() - q.x).abs() < 1e-12 && (row[3].parse::<f64>().unwrap() - q.y).abs() < 1e-12);
+    }
+    assert!(h.query_by_label("Copy").is_some());
+    shot(&mut h, "e_control_points");
+    // Another fit, another table.
+    h.state_mut().settings.control_points.value.set(8);
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    assert_eq!(h.state_mut().point_table(2).rows.len(), 16);
+
+    // The tab is kept, and the runs are where they were.
+    assert_eq!(h.state().store.int("explorer/tab", 0), 2);
+    h.state_mut().set_explorer_tab(0);
+    h.run_steps(2);
+    assert!(h.query_by_label("Load settings").is_some());
+    assert_eq!(h.state().projects.runs().len(), 2);
+}
+
 /// Presses a key with modifiers.
 /// Alt and a menu's underlined letter opens the menu; an entry's letter
 /// chooses it, a submenu's opens the submenu (Qt's access keys).
@@ -1604,12 +1696,14 @@ fn pivot_is_an_icon_toggle_that_is_kept() {
     h.state_mut().new_naca_airfoil("2412", 41, true);
     h.run_steps(3);
     assert!(!h.state().explorer.pivot);
-    // The square button at the right end of the filter row (no project yet).
-    click_at(&mut h, 1475.0, 104.0);
+    // The square button at the right end of the filter row, above the table.
+    let table = h.state().explorer.table_rect;
+    let (x, y) = (table.right() - 13.0, table.top() - 20.0);
+    click_at(&mut h, x, y);
     h.run_steps(2);
     assert!(h.state().explorer.pivot);
     assert!(h.state().store.bool("explorer/pivot", false));
-    click_at(&mut h, 1475.0, 104.0);
+    click_at(&mut h, x, y);
     h.run_steps(2);
     assert!(!h.state().explorer.pivot && !h.state().store.bool("explorer/pivot", true));
 }

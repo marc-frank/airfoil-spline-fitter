@@ -1860,6 +1860,8 @@ The run's result becomes the current fit; the loss data become its history (iter
 
 ### 19.17 Project explorer table (`RunTable`)
 
+[Rust: under the project's line the explorer has three tabs (captions in a row, the chosen one in the text colour): `RUNS`, the table of this section with its filter row, info box and buttons; `COORDINATES`; and `CONTROL POINTS`. The tab is kept as `explorer/tab` (0, 1, 2). Coordinates lists the points of the airfoil on screen as it is loaded: columns `Point` (from 1), `x`, `y`, with as many decimals as the airfoil's precision; above it the line `{name}: {n} points`; without an airfoil the box says `Open or create an airfoil to see its coordinates`. Control points lists those of the fit on screen, a section after the other (a junction's point ends one section and begins the next): columns `Section`, `Point` (each from 1), `x`, `y` with 12 decimals; above it `{name}: degree {p}, {counts} control points` (counts as in the readout, `2 × 10`); without a fit `Fit the airfoil to see the control points of its curve`. A value that is nothing at its decimals is written without a sign. Numbers are monospaced and right-aligned, each column as wide as its widest text; the heads stay in view; only the rows in view are laid out. Below either table a `Copy` button (disabled without rows; tooltip `Copy the table as text: a line per point, tab separated, so it` / `pastes into a spreadsheet as cells`) puts the heads and the rows on the clipboard, a line each, tab separated; status `Copied {n} points` or `Copied {n} control points`, or `Copy failed: {e}` (error chime).]
+
 #### 19.17.1 Columns
 
 | # | Name | Value | Format | Log | Metric | Blank unless | Tooltip |
