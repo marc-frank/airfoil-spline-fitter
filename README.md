@@ -1275,12 +1275,13 @@ Python results), and differs on purpose where the behaviour was a defect:
     new run's row comes into view as it is added, wherever the sort puts
     it (in the Columns view its column, sideways; in the chart the range
     takes in its point). Scrolled away, the view stays where the user put
-    it and a round button with an arrow at the rows' lower right brings the
-    newest run back and follows again, as does a scroll back to it. Runs
-    appended below the rows in view and not followed are counted in a
-    ribbon at the rows' foot ("248 new runs below. Ctrl+End shows them", or
-    "12 new runs below, in 3 airfoils" where they are inside closed rows);
-    outside a batch the view keeps its place, as it did.
+    it and a round button with an arrow at the middle of the rows' foot
+    (at the right edge in the Columns view) brings the newest run back and
+    follows again, as does a scroll back to it. Runs appended below the
+    rows in view and not followed bring up the same button, its tooltip
+    counting them ("248 new runs below. Ctrl+End shows them", or "12 new
+    runs below, in 3 airfoils" where they are inside closed rows), and a
+    click shows them; outside a batch the view keeps its place, as it did.
   - The Columns view greys the settings every run shares and can hide them (Only
     differences).
   - Along a setting, the chart joins only the runs of one sweep series

@@ -1029,12 +1029,16 @@ cost 0.3 to 0.7 s (`perf_tests`, the frame times of the real window).
   row says "Cancel the fit (Esc) to show another airfoil". The shown
   run's bar stands on the nearest row listed that holds it, not bold. Runs appended below the rows in view
   (a batch's the user scrolled away from, see While fitting, or a single
-  fit's) are counted in a 26-tall ribbon at the rows' foot, on the frame
-  under a rule, "248 new runs below. Ctrl+End shows them"; a run inside a
-  closed row (a search's, an airfoil's) is counted at that row, "12 new
-  runs below, in 3 airfoils" (`log::ribbon_text`). Outside a batch the
-  view keeps its place (as before), a row scrolled into view leaves the
-  count, and a click on the ribbon or Ctrl+End shows them.
+  fit's; in the Columns view, to the right of the columns in view) bring
+  up the log's round button (see Following a batch; no ribbon across the
+  rows' foot since 2026-12-10, the owner's request: one control), its
+  arrow down (right), its tooltip and its name for a screen reader
+  counting them, "248 new runs below. Ctrl+End shows them" ("... to the
+  right ..." in the Columns view); a run inside a closed row (a search's,
+  an airfoil's) is counted at that row, "12 new runs below, in 3
+  airfoils" (`log::new_runs_text`). Outside a batch the view keeps its
+  place (as before), a row (column) scrolled into view leaves the count,
+  and a click on the button or Ctrl+End shows them.
 - **Profiles** (`profiles.rs`): each airfoil's outline in a 64 x 18 box
   before its name, 1.5 times as tall as true, at its own scale: the
   largest at which it fits the box less `PROFILE_INSET` (half its line
@@ -1140,15 +1144,21 @@ cost 0.3 to 0.7 s (`perf_tests`, the frame times of the real window).
   columns, followed sideways. A scroll of the user's (the wheel, the
   ruler or scroll bar, the keys, a row revealed) that leaves the newest
   run's row out of view stops following: the view stays where they put
-  it, the ribbon counts what comes below, and a round button
-  (`widgets::round_icon_button`, 26, on the frame in a rule border, 12 in
-  from the rows' lower right corner, above the ribbon) has an arrow
-  pointing to the newest run (`Glyph::ArrowDown`, up where the sort puts
-  it above, left and right in the Columns view). Its tooltip, and its name
-  for a screen reader, "Show the newest run and follow the runs as they
-  are added"; a click, or Enter or Space with the keys (Shift+Tab from the
-  rows reaches it), brings the newest run into view, follows again and
-  gives the keys back to the log. A scroll that brings the newest run's
+  it, and the round button (`widgets::round_icon_button`, 26, on the frame
+  in a rule border) shows: at the middle of the rows' foot, 12 up from it
+  (in the Columns view at the middle of the right edge of the runs'
+  columns, 12 in from it). It is the log's one control for runs out of
+  view (`log::new_runs_button`): it shows while new runs are past the
+  view's end (as above) or a batch's newest run is out of view, and its
+  arrow points the way to them: to the newest run where that is away
+  (`Glyph::ArrowDown`, up where the sort puts it above, left and right in
+  the Columns view), else down (right). Its tooltip, and its name for a
+  screen reader, counts the new runs where there are any
+  (`log::new_runs_text`), else says "Show the newest run and follow the
+  runs as they are added"; a click, or Enter or Space with the keys
+  (Shift+Tab from the rows reaches it), brings the newest run into view
+  and follows again where it is away, else scrolls to the end (as
+  Ctrl+End), clears the count and gives the keys back to the log. A scroll that brings the newest run's
   row back into view (to the end) follows again too. The batch over, its
   last run in view, new runs leave the view where it is. The chart
   follows by its range, which takes in each new point (during a batch it
@@ -1221,8 +1231,8 @@ are filled.
   (cancelled) in pencil.
 - **The sweep toggle is a dimension line** (`Glyph::Sweep`, |←→|).
 - **An arrow points to the newest run** (`ArrowDown`, `ArrowUp`,
-  `ArrowRight`, `ArrowLeft`), in the log's round button while a batch adds
-  runs.
+  `ArrowRight`, `ArrowLeft`), in the log's round button while a batch's
+  newest run or new runs are out of view.
 - **Three lines are the message log** (`Glyph::Messages`), at the status
   line's right.
 - Text symbols are limited to → (from one value to the next), Greek
@@ -1252,11 +1262,11 @@ that takes the `Palette`; none sets colours of its own.
 | Field | `widgets::number_field`, `int_field`, `scientific_field`, `text_field`, `clearable_field`: field fill, rule sides, an edge bottom, step chevrons only under the pointer or with focus. With the keys, the edge all round and the caret, no focus ring, so nothing beside a field is covered (a note under it, as the example under the column popup's Condition) |
 | Dropdown | `widgets::named_combo`: drawn as a field with a chevron, named by its label; with the keys, Space, Enter or Alt+Down opens it (`widgets::alt_down_opens`, also for the searchable one and the curvature channel's title) |
 | Checkbox | `widgets::checkbox`: a 14 box with an edge border; checked it is ink with a check in the sheet colour; with the keys, the box's own border shows it: ink round an empty box (as under the pointer), the edge grey round a checked one. Named, with its state, for a screen reader |
-| Focus | Shown as a field shows it, and nothing else: with the keys a control's own border, whole, 1 point (`Line::Thin`), in the edge grey, on the control's edge and inside it, so it covers nothing in the control or beside it; never a ring. `widgets::focus_border` draws it for a control without a border of its own (the primary and busy buttons, over their ink too; icon buttons, the legend strip's toggles and split arrow, tokens and their ×, a number field's chevron and a clearable field's ×, section heads, the report's group heads, the log's heads, the log's focus row and column, rows of the Points table, of the recent files and of the read report, links and disclosures, the message log's button; the report's and the sheet's caption tabs, each a control's height round its word with room either side; a log row's disclosure chevron; the ribbon's misses ("1 missed") and the trace's curvature title, their words with room; the log's new-runs ribbon). The trace's side names and Whole outline, words of its axis under the tick labels, have no room for a border round them: with the keys a 1-point line in the edge grey runs under the word, the border's foot. A control with a border of its own draws that one so: a secondary button, a key button, a chip, a dropdown (as a field: the field fill and the edge all round), the plots' autoscale button, the log's round button. Where the border is the edge grey already it turns ink (a check box's empty box, a segmented choice's and the continuity matrix's outline); where it is ink already the control is raised instead (a chip set apart). A dialog's focused button is its default and shows it by the default's 1.5 border. The temperature slider's handle takes the edge grey for its border. The profile and the trace show none (their keys are their own); the edge of the settings column (egui's grab) shows them by its edge line in the edge grey. What the keys cannot work is not a Tab stop: the scroll bars and the ruler, the rules between regions, the size grip, the log's click areas under its rows and columns. A control Tab reaches in a scrolled column (the settings, the report, a junction popover) is scrolled into view by as little as shows it (`widgets::keys_into_view`); menu items are raised, as under the pointer; egui's own buttons left in the menu bar and the context menus show the keys as pressed |
+| Focus | Shown as a field shows it, and nothing else: with the keys a control's own border, whole, 1 point (`Line::Thin`), in the edge grey, on the control's edge and inside it, so it covers nothing in the control or beside it; never a ring. `widgets::focus_border` draws it for a control without a border of its own (the primary and busy buttons, over their ink too; icon buttons, the legend strip's toggles and split arrow, tokens and their ×, a number field's chevron and a clearable field's ×, section heads, the report's group heads, the log's heads, the log's focus row and column, rows of the Points table, of the recent files and of the read report, links and disclosures, the message log's button; the report's and the sheet's caption tabs, each a control's height round its word with room either side; a log row's disclosure chevron; the ribbon's misses ("1 missed") and the trace's curvature title, their words with room). The trace's side names and Whole outline, words of its axis under the tick labels, have no room for a border round them: with the keys a 1-point line in the edge grey runs under the word, the border's foot. A control with a border of its own draws that one so: a secondary button, a key button, a chip, a dropdown (as a field: the field fill and the edge all round), the plots' autoscale button, the log's round button. Where the border is the edge grey already it turns ink (a check box's empty box, a segmented choice's and the continuity matrix's outline); where it is ink already the control is raised instead (a chip set apart). A dialog's focused button is its default and shows it by the default's 1.5 border. The temperature slider's handle takes the edge grey for its border. The profile and the trace show none (their keys are their own); the edge of the settings column (egui's grab) shows them by its edge line in the edge grey. What the keys cannot work is not a Tab stop: the scroll bars and the ruler, the rules between regions, the size grip, the log's click areas under its rows and columns. A control Tab reaches in a scrolled column (the settings, the report, a junction popover) is scrolled into view by as little as shows it (`widgets::keys_into_view`); menu items are raised, as under the pointer; egui's own buttons left in the menu bar and the context menus show the keys as pressed |
 | Not available | the control keeps its place: no fill, a rule outline, its value, labels and glyphs in `disabled`; a checked box in `disabled` |
 | Locked (a fit runs) | `widgets::lock_form` around the settings: the labels in `disabled`, fields and dropdowns with no fill and no border and their values in pencil, so they stay readable and nothing looks editable; a checked box in pencil; choices as not available |
 | Icon button | `widgets::icon_button` (can be on) and `flat_icon_button`: 26 square, the glyph in ink, raised under the pointer. Always with a tooltip, and named for a screen reader by it. `named_icon_button` keeps an action's old name ("Load settings", "Delete", "Export") and dims with the reason in its tooltip |
-| Round button | `widgets::round_icon_button`: a 26 circle that floats over a list (the log's, back to a batch's newest run), on the frame in a 1-point rule border, the glyph in ink; raised under the pointer, `selected` pressed; with the keys its border in the edge grey, as a field's. Always with a tooltip, and named by it |
+| Round button | `widgets::round_icon_button`: a 26 circle that floats over a list (the log's, back to a batch's newest run or to the new runs), on the frame in a 1-point rule border, the glyph in ink; raised under the pointer, `selected` pressed; with the keys its border in the edge grey, as a field's. Always with a tooltip, and named by it |
 | Tool of a block | `widgets::copy_button`: a flat glyph at the block's top right, never a worded button under it; a check shows for 1.5 s after a copy |
 | Tabs of a block | `widgets::caption_tabs`: Base text, pencil or ink, a 2-point ink underline under the current tab |
 | Report facts | `report.rs`: a group head (chevron, Base Bold name, its values in pencil while closed), then label (Base pencil, 112 wide) and value (Base ink, selectable) rows; a value that needs attention in alert with a 3-point bar, and a Micro pencil note under it. A block head (a junction's: "Junction at the nose, fitted G3") is a Base ink line across the width over its facts; a cautioned junction's begins with the hollow-triangle lamp in alert, and says what was found on hover. Closed, a group with a caution inside begins its values with that lamp and says it on hover: "1 junction, fitted G2, jumps", "3 junctions, fitted G3; 1 jumps" |

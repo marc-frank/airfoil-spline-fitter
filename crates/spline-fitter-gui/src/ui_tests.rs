@@ -4101,17 +4101,19 @@ fn another_project_starts_with_its_rows_closed() {
 }
 
 /// Phase 10 review: new runs inside a closed row (an airfoil's, grouped)
-/// are counted in the ribbon at that row, and said so.
+/// are counted by the round button at that row, and said so (in the
+/// Columns view, to the right).
 #[test]
 fn new_runs_inside_closed_airfoils_are_counted() {
     use std::collections::BTreeMap;
     let unseen: BTreeMap<Row, usize> = [(Row::Run(9), 1), (Row::Run(10), 1)].into_iter().collect();
-    assert_eq!(crate::log::ribbon_text(&unseen), "2 new runs below. Ctrl+End shows them");
+    assert_eq!(crate::log::new_runs_text(&unseen, false), "2 new runs below. Ctrl+End shows them");
+    assert_eq!(crate::log::new_runs_text(&unseen, true), "2 new runs to the right. Ctrl+End shows them");
     let key = spline_fitter::project::AirfoilKey(1);
     let unseen: BTreeMap<Row, usize> = [(Row::Airfoil(key), 12)].into_iter().collect();
-    assert_eq!(crate::log::ribbon_text(&unseen), "12 new runs below, in 1 airfoil. Ctrl+End shows them");
+    assert_eq!(crate::log::new_runs_text(&unseen, false), "12 new runs below, in 1 airfoil. Ctrl+End shows them");
     let unseen: BTreeMap<Row, usize> = [(Row::Airfoil(key), 12), (Row::Run(9), 1), (Row::Search(3), 2)].into_iter().collect();
-    assert_eq!(crate::log::ribbon_text(&unseen), "15 new runs below, 14 of them in 1 airfoil and 1 search. Ctrl+End shows them");
+    assert_eq!(crate::log::new_runs_text(&unseen, false), "15 new runs below, 14 of them in 1 airfoil and 1 search. Ctrl+End shows them");
     // In the window: grouped, every airfoil closed, a batch's runs.
     let mut h = small_project(1500.0, 950.0);
     h.state_mut().set_group_by_airfoil(true);
@@ -8711,35 +8713,41 @@ fn the_log_takes_the_keys_back_and_gives_them_to_tokens_and_heads() {
     assert_eq!(h.state().explorer.popup.as_ref().map(|p| p.column), Some(column));
 }
 
-/// Runs appended below the rows in view are counted in a ribbon at the
-/// rows' foot (Logbook section 8.6, Busy), and the view keeps its place
-/// (as it did, the_run_table_pages_and_follows_the_runs_plot); scrolled to,
-/// they leave the count; a click on the ribbon, or Ctrl+End, shows them.
+/// Runs appended below the rows in view are counted by the round button at
+/// the middle of the rows' foot (the owner's request of 2026-12-10, in place
+/// of a ribbon across it), its tooltip and name saying how many, and the
+/// view keeps its place (as it did,
+/// the_run_table_pages_and_follows_the_runs_plot); scrolled to, they leave
+/// the count; a click on the button, or Ctrl+End, shows them.
 #[test]
-fn new_runs_below_are_counted_in_a_ribbon() {
+fn new_runs_below_are_counted_by_the_round_button() {
     use egui_kittest::kittest::Queryable;
     let mut h = small_project(1500.0, 950.0);
-    let ribbon = |h: &Harness<'static, App>| {
+    let button = |h: &Harness<'static, App>| {
         let n = h.state().explorer.unseen.len();
         h.query_by_label(&format!("{n} new runs below. Ctrl+End shows them")).map(|node| node.rect())
     };
-    assert!(h.state().explorer.unseen.is_empty() && ribbon(&h).is_none());
+    assert!(h.state().explorer.unseen.is_empty() && button(&h).is_none() && follow_button(&h).is_none());
     append_runs(&mut h, 30);
     h.run_steps(3);
     assert_eq!(h.state().explorer.scrolled, 0.0, "the view keeps its place");
     let below = h.state().explorer.unseen.len();
     assert!(below > 0 && below < 30, "{below}: those in view are seen");
-    assert!(ribbon(&h).is_some());
+    let at = button(&h).expect("the round button");
+    let rows = h.state().explorer.table_rect;
+    assert_eq!(at.width(), crate::theme::size::CONTROL_HEIGHT);
+    assert!((at.center().x - rows.center().x).abs() <= crate::theme::size::RULER / 2.0 + 1.0, "{at:?} at the middle of {rows:?}");
+    assert!(at.bottom() < rows.bottom() && at.bottom() > rows.bottom() - 2.0 * crate::theme::size::CONTROL_HEIGHT, "{at:?} at the foot of {rows:?}");
     shot(&mut h, "log_new_runs_below");
     // Scrolled down a little: fewer below.
     h.state_mut().explorer.scroll_to[1] = Some(5.0 * 22.0);
     h.run_steps(3);
     assert_eq!(h.state().explorer.unseen.len(), below - 5);
-    // A click on the ribbon: the end, and nothing below.
-    let at = ribbon(&h).unwrap();
+    // A click on the button: the end, and nothing below.
+    let at = button(&h).unwrap();
     click_at(&mut h, at.center().x, at.center().y);
     h.run_steps(3);
-    assert!(h.state().explorer.unseen.is_empty() && ribbon(&h).is_none());
+    assert!(h.state().explorer.unseen.is_empty() && button(&h).is_none() && follow_button(&h).is_none());
     let rows = h.state_mut().table().order.len() as f32;
     let end = h.state().explorer.scrolled;
     assert!(end > 5.0 * 22.0 && end + h.state().explorer.table_rect.height() >= rows * 22.0, "{end}");
@@ -8765,9 +8773,14 @@ fn batch_adds(h: &mut Harness<'static, App>, count: usize) {
     }
 }
 
-/// The round button that brings a batch's newest run back, where it is.
+/// The round button that brings a batch's newest run (or the new runs past
+/// the view's end) back, where it is: named by its tooltip, which counts
+/// the new runs where there are any.
 fn follow_button(h: &Harness<'static, App>) -> Option<egui::Rect> {
-    rects_of(h, crate::log::FOLLOW_TIP).into_iter().next()
+    let explorer = &h.state().explorer;
+    let new_runs = crate::log::new_runs_text(&explorer.unseen, explorer.columns_view);
+    let label = if explorer.unseen.is_empty() { crate::log::FOLLOW_TIP } else { &new_runs };
+    rects_of(h, label).into_iter().next()
 }
 
 /// Scrolls the rows (or in the Columns view, the runs sideways) to `offset`,
@@ -8781,8 +8794,8 @@ fn scroll_runs(h: &mut Harness<'static, App>, offset: f32) {
 /// While a batch adds runs the log follows them, as a chat follows its
 /// answer (Logbook section 7.4, While fitting): each new run's row comes
 /// into view as it is added; a scroll away from it stops that and the view
-/// stays where the user put it, the ribbon counting what comes below and a
-/// round button at the rows' foot; the button, or a scroll back to the end,
+/// stays where the user put it, and a round button at the middle of the
+/// rows' foot counts what comes below; the button, or a scroll back to the end,
 /// follows again. The batch over, new runs leave the view where it is.
 #[test]
 fn the_log_follows_a_batchs_runs() {
@@ -8811,10 +8824,11 @@ fn the_log_follows_a_batchs_runs() {
     batch_adds(&mut h, 3);
     assert_eq!(h.state().explorer.scrolled, 3.0 * 22.0, "the view stays where the user put it");
     assert!(!h.state().explorer.follow.newest_shown);
-    assert_eq!(h.state().explorer.unseen.values().sum::<usize>(), 3, "the ribbon counts them");
+    assert_eq!(h.state().explorer.unseen.values().sum::<usize>(), 3, "the button counts them");
+    assert!(rects_of(&h, "3 new runs below. Ctrl+End shows them").len() == 1, "its tooltip and name count them");
     let button = follow_button(&h).expect("the round button");
     let rows = h.state().explorer.table_rect;
-    assert!(button.right() < rows.right() && button.bottom() < rows.bottom() && button.center().x > rows.center().x, "{button:?} at the lower right of {rows:?}");
+    assert!(button.bottom() < rows.bottom() && (button.center().x - rows.center().x).abs() <= crate::theme::size::RULER / 2.0 + 1.0, "{button:?} at the middle of the foot of {rows:?}");
     assert_eq!(button.width(), crate::theme::size::CONTROL_HEIGHT);
     shot(&mut h, "log_scrolled_away_from_a_batch");
     // The button: the newest in view again, followed, and the keys with
@@ -8858,7 +8872,13 @@ fn the_log_follows_a_batchs_runs() {
     append_runs(&mut h, 3);
     h.run_steps(3);
     assert_eq!(h.state().explorer.scrolled, at, "no batch: the view keeps its place");
-    assert!(follow_button(&h).is_none());
+    // The button counts them still, and shows them without following.
+    assert!(rects_of(&h, crate::log::FOLLOW_TIP).is_empty());
+    let button = follow_button(&h).expect("the round button, for the new runs below");
+    click_at(&mut h, button.center().x, button.center().y);
+    h.run_steps(3);
+    assert_eq!(state(&h), Following::Off);
+    assert!(h.state().explorer.scrolled > at && h.state().explorer.unseen.is_empty() && follow_button(&h).is_none());
 }
 
 /// The log follows the row a batch's run lands on, wherever the sort puts
@@ -8906,7 +8926,8 @@ fn the_log_follows_a_batch_where_the_sort_puts_its_runs() {
 }
 
 /// In the Columns view the batch's runs are new columns, followed sideways
-/// to the last; scrolled away, the round button (its arrow pointing right)
+/// to the last; scrolled away, the round button at the middle of the right
+/// edge (its arrow pointing right, counting the new runs to the right)
 /// brings the newest back.
 #[test]
 fn the_columns_view_follows_a_batchs_runs() {
@@ -8924,11 +8945,17 @@ fn the_columns_view_follows_a_batchs_runs() {
     assert_eq!(h.state().explorer.follow.state, Following::Away);
     batch_adds(&mut h, 2);
     assert_eq!(h.state().explorer.scrolled, 0.0);
+    assert!(rects_of(&h, "2 new runs to the right. Ctrl+End shows them").len() == 1, "the button counts them");
     let button = follow_button(&h).expect("the round button");
+    let runs = h.state().explorer.table_rect;
+    assert_eq!(button.width(), crate::theme::size::CONTROL_HEIGHT);
+    assert!(button.right() < runs.right() && button.right() > runs.right() - 2.0 * crate::theme::size::CONTROL_HEIGHT, "{button:?} at the right edge of {runs:?}");
+    shot(&mut h, "columns_view_scrolled_away_from_a_batch");
     click_at(&mut h, button.center().x, button.center().y);
     h.run_steps(2);
     assert_eq!(h.state().explorer.follow.state, Following::On);
     assert!(h.state().explorer.follow.newest_shown && h.state().explorer.scrolled > followed);
+    assert!(h.state().explorer.unseen.is_empty() && follow_button(&h).is_none());
     batch_adds(&mut h, 1);
     assert!(h.state().explorer.follow.newest_shown);
     h.state_mut().explorer.follow.end();

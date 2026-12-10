@@ -519,9 +519,10 @@ pub struct ExplorerState {
     pub(crate) row_cells: std::cell::RefCell<crate::log::RowCells>,
     /// The log's rows, as last made.
     pub(crate) table: Option<std::rc::Rc<crate::log::Table>>,
-    /// New runs appended below the rows in view, not seen yet, by the row
-    /// that lists them (a closed row holds several): the ribbon at the
-    /// rows' foot counts them.
+    /// New runs appended below the rows in view (in the Columns view, to
+    /// the right of the columns), not seen yet, by the row that lists them
+    /// (a closed row holds several): the round button at the foot counts
+    /// them.
     pub(crate) unseen: std::collections::BTreeMap<Row, usize>,
     /// Following the runs a batch adds (`log::Follow`).
     pub(crate) follow: crate::log::Follow,

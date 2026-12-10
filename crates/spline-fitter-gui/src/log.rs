@@ -57,9 +57,6 @@ const CELL_EXTRA: f32 = 2.0 * size::CELL_PADDING;
 /// (one right edge for both, Logbook section 7.4): left of the funnel's
 /// box, which never covers the head.
 const NUMBER_RIGHT: f32 = size::FUNNEL_BOX + size::CONTROL_GAP;
-/// The ribbon at the foot of the rows that says how many new runs are
-/// below (Logbook section 8.6, Busy).
-const RIBBON: f32 = size::CONTROL_HEIGHT;
 
 /// F8 with no row that needs attention, and with none but the current.
 pub const NO_ATTENTION: &str = "No run needs attention";
@@ -469,11 +466,13 @@ pub(crate) fn rows_words(rows: &BTreeSet<Row>) -> String {
     }
 }
 
-/// What the ribbon of new runs below says, of the rows that hold them (a
-/// run's own, or a closed search's or airfoil's, with how many are inside):
-/// "248 new runs below. Ctrl+End shows them"; "12 new runs below, in 3
-/// airfoils. ..."; "14 new runs below, 12 of them in 3 airfoils. ...".
-pub(crate) fn ribbon_text(unseen: &BTreeMap<Row, usize>) -> String {
+/// What the round button says of the new runs past the view's end (its
+/// tooltip, and its name for a screen reader), of the rows that hold them
+/// (a run's own, or a closed search's or airfoil's, with how many are
+/// inside): "248 new runs below. Ctrl+End shows them"; "12 new runs below,
+/// in 3 airfoils. ..."; "14 new runs below, 12 of them in 3 airfoils.
+/// ...". In the Columns view they are "to the right".
+pub(crate) fn new_runs_text(unseen: &BTreeMap<Row, usize>, columns: bool) -> String {
     let runs: usize = unseen.values().sum();
     let closed: BTreeSet<Row> = unseen.keys().copied().filter(|r| !matches!(r, Row::Run(_))).collect();
     let inside: usize = closed.iter().map(|r| unseen[r]).sum();
@@ -482,10 +481,12 @@ pub(crate) fn ribbon_text(unseen: &BTreeMap<Row, usize>) -> String {
         n if n == runs => format!(", in {}", rows_words(&closed)),
         n => format!(", {} of them in {}", grouped(n), rows_words(&closed)),
     };
-    format!("{} below{at}. Ctrl+End shows {}", format_count_with(runs, "new run", "new runs"), if runs == 1 { "it" } else { "them" })
+    let past = if columns { "to the right" } else { "below" };
+    format!("{} {past}{at}. Ctrl+End shows {}", format_count_with(runs, "new run", "new runs"), if runs == 1 { "it" } else { "them" })
 }
 
-/// The round button's tooltip, and its name for a screen reader.
+/// The round button's tooltip, and its name for a screen reader, where no
+/// new runs are past the view's end (`new_runs_text` says those).
 pub const FOLLOW_TIP: &str = "Show the newest run and follow the runs as they are added";
 
 /// Whether the log follows the runs a batch of fits adds one after another
@@ -1001,7 +1002,7 @@ impl App {
         drop(derive_span);
         let _unseen = crate::perf::span("table.unseen");
         // Runs appended to the project's: the view keeps its place, and
-        // those below it are counted in its ribbon, each at the row that
+        // those below it are counted by its round button, each at the row that
         // lists it, or else at the closed row it is inside (its search's,
         // its airfoil's).
         match self.explorer.table.as_ref() {
@@ -1099,17 +1100,38 @@ impl App {
             .find_map(|row| table.places.get(&row).copied())
     }
 
-    /// The round button at the lower right of `area` (Logbook section 7.4,
-    /// While fitting): the newest run in view again, followed, and the keys
-    /// back with the log.
-    fn follow_button(&mut self, ui: &mut Ui, p: &Palette, id: egui::Id, area: Rect, glyph: Glyph) {
+    /// The round button of the runs `area` shows (Logbook section 7.4,
+    /// While fitting), at the middle of its foot (in the Columns view, of
+    /// its right edge): shown while new runs are past the view's end or a
+    /// batch's newest run, followed, is scrolled out of view (`away`, the
+    /// arrow pointing to it). Its arrow points the way to them, its tooltip
+    /// says how many new runs there are (`new_runs_text`), or else
+    /// `FOLLOW_TIP`. A click brings them into view: following again where
+    /// the newest run is away, else to the end (`end`, as Ctrl+End); the
+    /// count cleared and the keys back with the log.
+    fn new_runs_button(&mut self, ui: &mut Ui, p: &Palette, id: egui::Id, area: Rect, columns: bool, away: Option<Glyph>, end: f32) {
+        let unseen = !self.explorer.unseen.is_empty();
+        if away.is_none() && !unseen {
+            return;
+        }
         let side = size::CONTROL_HEIGHT;
         if area.width() < side + 2.0 * size::INSET || area.height() < side + 2.0 * size::INSET {
             return;
         }
-        let centre = area.right_bottom() - egui::Vec2::splat(size::INSET + side / 2.0);
-        if widgets::round_icon_button(ui, p, id, centre, glyph, FOLLOW_TIP).clicked() {
-            self.explorer.follow.resume();
+        let inset = size::INSET + side / 2.0;
+        let (centre, ahead) = if columns {
+            (egui::pos2(area.right() - inset, area.center().y), Glyph::ArrowRight)
+        } else {
+            (egui::pos2(area.center().x, area.bottom() - inset), Glyph::ArrowDown)
+        };
+        let tip = if unseen { new_runs_text(&self.explorer.unseen, columns) } else { FOLLOW_TIP.to_string() };
+        if widgets::round_icon_button(ui, p, id, centre.round(), away.unwrap_or(ahead), &tip).clicked() {
+            if away.is_some() {
+                self.explorer.follow.resume();
+            } else {
+                self.explorer.scroll_to[if columns { 0 } else { 1 }] = Some(end);
+            }
+            self.explorer.unseen.clear();
             ui.memory_mut(|m| m.request_focus(table_focus()));
             ui.ctx().request_repaint();
         }
@@ -2416,7 +2438,7 @@ impl App {
         let in_view = |i: usize| i as f32 * ROW >= offset.y - 0.5 && (i + 1) as f32 * ROW <= offset.y + viewport.height() + 0.5;
         let newest_in_view = newest.map_or(offset.y >= bottom_offset - 0.5, in_view);
         self.explorer.follow.drawn(false, offset.y, content.y, followed && reveal.is_none(), newest_in_view);
-        // New runs seen (in view or above it) leave the ribbon's count.
+        // New runs seen (in view or above it) leave the round button's count.
         let seen = ((offset.y + viewport.height()) / ROW + 0.01).floor().max(0.0) as usize;
         self.explorer.unseen.retain(|row, _| table.places.get(row).is_some_and(|&i| i >= seen));
         // The row under the pointer, for the compared runs' lines.
@@ -2549,34 +2571,12 @@ impl App {
                 ui.ctx().request_repaint();
             }
         }
-        // New runs below the view: a ribbon at the foot says how many, and
-        // a click on it (or Ctrl+End) shows them.
-        let ribbon_shown = !self.explorer.unseen.is_empty() && rows_rect.height() >= RIBBON;
-        if ribbon_shown {
-            let ribbon = Rect::from_min_max(egui::pos2(rows_rect.left(), rows_rect.bottom() - RIBBON), rows_rect.max);
-            let text = ribbon_text(&self.explorer.unseen);
-            let response = ui.interact(ribbon, grid.with("ribbon"), Sense::click());
-            let painter = ui.painter().with_clip_rect(rows_rect.intersect(ui.clip_rect()));
-            painter.rect_filled(ribbon, 0.0, if response.hovered() { p.raised } else { p.frame });
-            painter.hline(ribbon.x_range(), ribbon.top() + 0.5, egui::Stroke::new(1.0, p.rule));
-            painter.text(ribbon.center(), egui::Align2::CENTER_CENTER, &text, FontId::proportional(typeface::BASE), p.ink);
-            if response.has_focus() {
-                painter.add(widgets::focus_border(&p, ribbon, egui::CornerRadius::ZERO));
-            }
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                self.explorer.scroll_to[1] = Some(bottom_offset);
-                self.explorer.unseen.clear();
-                ui.ctx().request_repaint();
-            }
-        }
-        // Scrolled away from a batch's newest run: the round button at the
-        // foot, its arrow pointing to it, brings it back and follows again.
-        if let Some(i) = newest.filter(|&i| self.explorer.follow.state == Following::Away && !in_view(i)) {
-            let foot = Rect::from_min_max(rows_rect.min, egui::pos2(rows_rect.right(), rows_rect.bottom() - if ribbon_shown { RIBBON } else { 0.0 }));
-            let glyph = if (i as f32) * ROW < offset.y { Glyph::ArrowUp } else { Glyph::ArrowDown };
-            self.follow_button(ui, &p, grid.with("follow"), foot, glyph);
-        }
+        // New runs below the view, or a batch's newest run scrolled away
+        // from: the round button at the middle of the foot, its arrow
+        // pointing to them, shows them (and follows again).
+        let away = newest.filter(|&i| self.explorer.follow.state == Following::Away && !in_view(i));
+        let glyph = away.map(|i| if (i as f32) * ROW < offset.y { Glyph::ArrowUp } else { Glyph::ArrowDown });
+        self.new_runs_button(ui, &p, grid.with("follow"), rows_rect, false, glyph, bottom_offset);
         // A right-click on a row: the row menu.
         let at_row = |q: egui::Pos2| row_of(q.y, drawn.y).map(|i| order[i]);
         for response in cells_response.iter().chain([&pin]) {
@@ -2769,6 +2769,10 @@ impl App {
         let in_view = |i: usize| lefts[i] >= offset.x - 0.5 && lefts[i + 1] <= offset.x + viewport.width() + 0.5;
         let newest_in_view = newest.map_or(offset.x >= content.x - viewport.width() - 0.5, in_view);
         self.explorer.follow.drawn(true, offset.x, content.x, followed && reveal.is_none(), newest_in_view);
+        // New runs seen (in view or left of it) leave the round button's
+        // count.
+        let seen = lefts[1..].partition_point(|&x| x <= offset.x + viewport.width() + 0.5);
+        self.explorer.unseen.retain(|row, _| table.places.get(row).is_some_and(|&i| i >= seen));
         // A click anywhere in a run's column, its head too, picks it.
         let response = ui.interact(columns_area, grid.with("columns"), Sense::CLICK);
         if response.clicked() {
@@ -2850,11 +2854,12 @@ impl App {
                 ui.ctx().request_repaint();
             }
         }
-        // Scrolled away from a batch's newest run: the round button.
-        if let Some(i) = newest.filter(|&i| self.explorer.follow.state == Following::Away && !in_view(i)) {
-            let glyph = if lefts[i] < offset.x { Glyph::ArrowLeft } else { Glyph::ArrowRight };
-            self.follow_button(ui, &p, grid.with("follow"), viewport, glyph);
-        }
+        // New runs to the right of the view, or a batch's newest run
+        // scrolled away from: the round button at the middle of the right
+        // edge.
+        let away = newest.filter(|&i| self.explorer.follow.state == Following::Away && !in_view(i));
+        let glyph = away.map(|i| if lefts[i] < offset.x { Glyph::ArrowLeft } else { Glyph::ArrowRight });
+        self.new_runs_button(ui, &p, grid.with("follow"), viewport, true, glyph, (content.x - viewport.width()).max(0.0));
         table_focus_target(ui, clicked.is_some());
         if let Some((i, modifiers)) = clicked {
             self.click_run(order[i], order, modifiers);
