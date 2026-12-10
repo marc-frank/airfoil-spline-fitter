@@ -46,7 +46,8 @@ fn airfoil_reader_matches_python() {
                 // Python took the fewest decimals of plain and e-notation
                 // numbers, so an integer row ("999 999") among numbers in
                 // e-notation gave the file none; Rust counts the decimals the
-                // values use, which an integer fills none of (README).
+                // values use, which an integer fills none of
+                // (docs/differences-from-python.md).
                 let python = case["precision"].as_i64().unwrap();
                 // The ends of these points are the farthest from their
                 // midpoint: no leading edge apart from the trailing edge, so
@@ -77,7 +78,8 @@ fn airfoil_reader_matches_python() {
                 // measured along x, and the trailing-edge midpoint moved to
                 // y = 0; Rust's leading edge is the point farthest from the
                 // trailing-edge midpoint, moved to (0, 0), and the chord is
-                // its distance from there (README). Where Python left that
+                // its distance from there
+                // (docs/differences-from-python.md). Where Python left that
                 // point off (0, 0) (the leading edge not level with the
                 // trailing edge, or another point farthest from it), the two
                 // differ by a move and a scale: Python's points placed by

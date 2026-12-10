@@ -12,8 +12,9 @@ and `web.rs` (with `web/fs.js`), use `web_time::Instant`, and check
 browser fits run in `crates/spline-fitter-worker` (a web worker); its
 messages are `spline_fitter::project::wire`.
 Release packaging: `packaging/` and `.github/workflows/`.
-[docs/spec.md](docs/spec.md) specifies the behaviour; README.md lists where the
-Rust version deliberately differs from it.
+[docs/spec.md](docs/spec.md) specifies the behaviour;
+[docs/differences-from-python.md](docs/differences-from-python.md) lists where
+the Rust version deliberately differs from it (add each new difference there).
 
 ## GUI design language
 

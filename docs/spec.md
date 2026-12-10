@@ -5,8 +5,8 @@
 > constants, file formats and texts hold, including the design changes
 > `[D1]` to `[D24]` of revision 3, which the Rust version implements; names
 > of Python modules, Qt widgets and the verification scripts refer to the
-> Python version. The README lists where the Rust version deliberately
-> differs.
+> Python version. [differences-from-python.md](differences-from-python.md)
+> lists where the Rust version deliberately differs.
 
 Product: `spline-fitter` 2.0.0 (Python package `spline_fitter`, window title "Airfoil Spline Fitter"), with its fitting library `bspline-varpro` 3.0.0 (`packages/bspline-varpro`).
 Baseline: source tree at commit `6db8ad3` on `main` (commit `2febd13` plus the exit fix in `src/spline_fitter/__main__.py`, section 1.1 step 5, and a test-fixture fix that changes no behaviour).
