@@ -2541,7 +2541,9 @@ impl App {
             }
         }
         if bars[0] {
-            let track = Rect::from_min_max(egui::pos2(viewport.left(), bottom), egui::pos2(viewport.right(), body.bottom()));
+            // Along the whole box, under the pinned columns too, so that
+            // scrolled to the start its thumb starts at the box's edge.
+            let track = Rect::from_min_max(egui::pos2(body.left(), bottom), egui::pos2(viewport.right(), body.bottom()));
             if let Some(to) = widgets::scroll_bar(ui, &p, grid.with("across"), track, offset.x, content.x, viewport.width(), true) {
                 self.explorer.scroll_to[0] = Some(to);
                 ui.ctx().request_repaint();
@@ -2834,7 +2836,8 @@ impl App {
         ui.painter().hline(head.x_range(), head.bottom() - 0.5, rule);
         ui.painter().vline(viewport.left() - 0.5, egui::Rangef::new(head.top(), bottom), rule);
         let tracks = [
-            Rect::from_min_max(egui::pos2(viewport.left(), bottom), egui::pos2(viewport.right(), body.bottom())),
+            // Along the whole box, under the row names too (as in the rows).
+            Rect::from_min_max(egui::pos2(body.left(), bottom), egui::pos2(viewport.right(), body.bottom())),
             Rect::from_min_max(egui::pos2(right, body.top()), egui::pos2(body.right(), bottom)),
         ];
         for (axis, sideways) in [(0, true), (1, false)] {
