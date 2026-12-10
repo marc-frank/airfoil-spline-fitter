@@ -13234,3 +13234,149 @@ fn a_searched_lists_chevron_points_by_the_whole_list() {
     assert!(again.bottom() <= combo.top() + 0.5, "opened again whole, above: {again:?} over {combo:?}");
     assert_eq!(chevron_points_up(&h, arrow), Some(false), "open above again: down");
 }
+
+/// The README's pictures and the frames of its video, made again by
+/// `SPLINE_FITTER_SHOTS=docs/media cargo test --release -p spline-fitter-gui
+/// -- --ignored readme_media --nocapture` (docs/media/README.md has the
+/// rest). At 1500 x 950, motion off, the neutral temperature and fixed
+/// panel sizes: NACA 2412 of 81 points a side after a tolerance search of
+/// 1e-5 at the default settings otherwise, light and dark (`fit-*`); the
+/// same run at the nose with the report's junctions (`leading-edge-*`);
+/// three airfoils each fitted over a sweep of control points, the log in
+/// Chart view (`compare-*`); and that search with Live preview, from the
+/// loaded airfoil to the verdict (`video/`).
+#[test]
+#[ignore = "screenshots only: run with SPLINE_FITTER_SHOTS=docs/media"]
+fn readme_media() {
+    use crate::theme::{size, ThemeMode};
+    let Some(dir) = std::env::var_os("SPLINE_FITTER_SHOTS") else { return };
+    // A relative folder is of the workspace's root, where the command runs
+    // (cargo runs the test in the crate's folder).
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let shot = |h: &mut Harness<'static, App>, name: &str| {
+        h.render().expect("the window renders").save(dir.join(format!("{name}.png"))).unwrap();
+    };
+    let window = |mode: ThemeMode| {
+        let mut h = harness_of(1500.0, 950.0);
+        let app = h.state_mut();
+        app.set_theme(Some(mode), Some(0));
+        app.set_motion(0, 0);
+        app.report_width = Some(320.0);
+        app.log_height = Some(size::LOG_FIXED + 4.0 * size::ROW_HEIGHT);
+        app.set_trace_folded(false);
+        app.main_plot.comb_on = true;
+        app.main_plot.deviation_on = true;
+        h.run_steps(2);
+        h
+    };
+    // The airfoil's own decimals ask for 1e-6, which 2 x 44 control points
+    // miss by a little: the pictures show a search that meets its tolerance.
+    let naca2412 = |h: &mut Harness<'static, App>| {
+        h.state_mut().new_naca_airfoil("2412", 81, true);
+        let s = &mut h.state_mut().settings;
+        s.tolerance_goal = true;
+        s.auto_tolerance = false;
+        s.tolerance = 1e-5;
+        h.run_steps(3);
+    };
+
+    // The fit and its nose, light and dark.
+    for (mode, tag) in [(ThemeMode::Light, "light"), (ThemeMode::Dark, "dark")] {
+        let mut h = window(mode);
+        naca2412(&mut h);
+        h.state_mut().on_fit();
+        finish(&mut h);
+        h.state_mut().main_plot.refresh_comb();
+        h.run_steps(4);
+        assert!(h.state().status.starts_with("Fitted naca2412: ") && !h.state().status.contains("missed"), "{}", h.state().status);
+        shot(&mut h, &format!("fit-{tag}"));
+        for (group, open) in [("Deviation", true), ("Junctions", true), ("Solver", false)] {
+            h.state_mut().store.set_bool(&format!("report/open/{group}"), open);
+        }
+        let nose = egui_plot::PlotBounds::from_min_max([-0.012, -0.03], [0.05, 0.045]);
+        h.state_mut().main_plot.view.fit(Some(nose));
+        h.state_mut().trace.preset(2, 0);
+        h.run_steps(6);
+        shot(&mut h, &format!("leading-edge-{tag}"));
+    }
+
+    // Comparing runs: three airfoils, each over a sweep of control points,
+    // NACA 2412's fit of 2 x 12 shown.
+    for (mode, tag) in [(ThemeMode::Dark, "dark"), (ThemeMode::Light, "light")] {
+        let mut h = window(mode);
+        h.state_mut().log_height = Some(size::LOG_FIXED + 12.0 * size::ROW_HEIGHT);
+        for code in ["0012", "4415", "2412"] {
+            h.state_mut().new_naca_airfoil(code, 81, true);
+            h.run_steps(2);
+        }
+        {
+            let s = &mut h.state_mut().settings;
+            s.control_points.value.set(6);
+            s.control_points.toggle(true);
+            s.control_points.end.set(16);
+        }
+        h.run_steps(2);
+        h.state_mut().fit_airfoils(false);
+        finish(&mut h);
+        h.state_mut().settings.control_points.toggle(false);
+        h.state_mut().set_log_view(2);
+        h.run_steps(2);
+        let shown = h.state().projects.runs().iter().find(|r| r.result.section_counts() == vec![12, 12] && h.state().projects.airfoil_name(r.airfoil).contains("2412")).map(|r| r.number);
+        h.state_mut().select_run(Row::Run(shown.expect("NACA 2412 at 2 x 12")));
+        h.run_steps(6);
+        shot(&mut h, &format!("compare-{tag}"));
+    }
+
+    // The video's frames: the search with Live preview (Detailed, which
+    // holds the fit until the window has drawn each step), a frame every
+    // 40 ms of the fit as the window shows it: the time spent saving the
+    // frames is left out, as the fit waits for the window meanwhile. The
+    // fit's own clock counts that wait, so the report column (whose Solver
+    // group shows that clock while a fit runs) is folded until the end, and
+    // the result is that of the same search run again without saving
+    // frames, which takes the first one's place with the time the window
+    // takes.
+    let frames = dir.join("video");
+    let _ = std::fs::remove_dir_all(&frames);
+    std::fs::create_dir_all(&frames).unwrap();
+    let mut h = window(ThemeMode::Light);
+    h.state_mut().set_live_mode(crate::job::LiveMode::Detailed);
+    h.state_mut().set_report_column(false);
+    naca2412(&mut h);
+    let mut n = 0;
+    let mut saving = Duration::ZERO;
+    let frame = |h: &mut Harness<'static, App>, n: &mut usize, saving: &mut Duration| {
+        let start = web_time::Instant::now();
+        *n += 1;
+        shot(h, &format!("video/{n:04}"));
+        *saving += start.elapsed();
+    };
+    frame(&mut h, &mut n, &mut saving);
+    h.state_mut().on_fit();
+    let start = web_time::Instant::now();
+    let interval = Duration::from_millis(40);
+    let mut next = Duration::ZERO;
+    while h.state().fitting() {
+        h.step();
+        let fitting = start.elapsed().saturating_sub(saving);
+        if fitting >= next {
+            frame(&mut h, &mut n, &mut saving);
+            while fitting >= next {
+                next += interval;
+            }
+        }
+        assert!(start.elapsed() < Duration::from_secs(1200), "the search ends");
+    }
+    let took = start.elapsed().saturating_sub(saving);
+    h.run_steps(2);
+    let runs = h.state().projects.runs().len();
+    h.state_mut().on_fit();
+    finish(&mut h);
+    assert_eq!(h.state().projects.runs().len(), runs, "the search again takes the first one's place");
+    h.state_mut().set_report_column(true);
+    h.run_steps(4);
+    assert!(!h.state().status.contains("missed"), "{}", h.state().status);
+    frame(&mut h, &mut n, &mut saving);
+    eprintln!("the search took {took:?} in the window ({saving:?} saving frames), {n} frames; {}", h.state().status);
+}

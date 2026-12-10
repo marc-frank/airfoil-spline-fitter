@@ -17,3 +17,7 @@ Thumbs.db
 
 # Release packages and the web build (packaging/)
 /dist/
+
+# The README video and its frames (uploaded through GitHub, not committed)
+/docs/media/video/
+/docs/media/*.mp4
