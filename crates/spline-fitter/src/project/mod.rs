@@ -21,7 +21,7 @@ mod model;
 pub mod v3;
 pub mod wire;
 
-pub use model::{AirfoilKey, LoadedProject, Placed, ProjectAirfoil, ProjectFile, Run, Search, SearchOutcomeStored};
+pub use model::{AirfoilKey, LoadedProject, ProjectAirfoil, ProjectFile, Run, Search, SearchOutcomeStored};
 
 /// Local time with its UTC offset, always to the microsecond:
 /// `2026-12-07T10:13:02.114502+01:00`. The offset makes dates of different

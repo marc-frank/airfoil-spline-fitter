@@ -163,6 +163,11 @@ impl App {
         candidates.sort_by_key(|&(place, _)| place);
         let data = self.main_plot.data().to_vec();
         let density = self.main_plot.curve_density;
+        // The compared curves are drawn on the data on screen, in its
+        // frame: the shown run's transform where it has one (each curve
+        // as fitted, mapped as the data are), so each lies on the points
+        // it fitted whatever its own transform.
+        let frame = shown.and_then(|n| self.projects.run(n)).and_then(|r| r.transform);
         let mut drawn = vec![];
         for &(_, row) in &candidates {
             let Some(run) = self.projects.run_of_row(row) else { continue };
@@ -173,7 +178,15 @@ impl App {
             let mut title = name.clone();
             title[..1].make_ascii_uppercase();
             let tooltip = format!("{title}: {} control points{deviation}. Click to show it.", crate::sidebar::count_text(&counts));
-            let curves = if self.main_plot.show_curve { run.result.curves() } else { vec![] };
+            let curves = match (self.main_plot.show_curve, &frame) {
+                (false, _) => vec![],
+                (true, None) => run.result.curves(),
+                (true, Some(chord)) => {
+                    let mut mapped = run.result.clone();
+                    mapped.place(|p| chord.place(p));
+                    mapped.curves()
+                }
+            };
             drawn.push(ComparedRun::of(label, tooltip, curves, &data, density));
             comparing.rows.push((row, name));
         }

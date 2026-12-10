@@ -209,9 +209,11 @@ A `Fit` holds `control_points`, `knots`, `degree`, `rms_error`,
 `max_deviation`, `success`, `message` and `chord` (the curve's leading
 edge, its point farthest from the midpoint of its ends, and that
 midpoint), and has `evaluate(u)`, `resample(n)`, `deviations(points)`,
-`measure(points)`, `on_chord(points=None)` (the fit and the points
-placed by the one map that puts the curve's chord from (0, 0) to (1, 0),
-as the app's Place on the curve's chord) and `export(path, ...)`;
+`measure(points)`, `normalized_and_aligned(points=None)` (the fit and
+the points mapped by the one map that puts the curve's chord from (0, 0)
+to (1, 0), as the app's Normalize and align to curve does for one
+run) and
+`export(path, ...)`;
 `deviations` and `measure` are in the units of the points, and `export`'s `scale` multiplies the coordinates (for a fit at
 unit chord, the chord in `units`). Points come back as NumPy arrays;
 `continuity` is one spec for all junctions (`"G2"`) or one per junction
@@ -504,7 +506,7 @@ Python results), and differs on purpose where the behaviour was a defect:
   the boxes off, or with other boxes, has other points, and the project
   gets a second airfoil of that name, without the runs of the first, which
   stays. Accepted: the project format does not record the choice and stays
-  3.0.0, and files at unit chord open as the airfoils the projects hold
+  3, and files at unit chord open as the airfoils the projects hold
   with the boxes off (with Normalize, a file within 5e-3 of a unit chord
   is now placed exactly, where Python kept it as written).
 
@@ -798,7 +800,7 @@ Python results), and differs on purpose where the behaviour was a defect:
   behind a progress bar with Cancel, the window drawn ten times a second
   meanwhile. A cancelled save writes no file and changes none; the file
   is of the project as it was when the saving began.
-- Project files are format 3.0.0 (spec section 15), written on every
+- Project files are format 3 (spec section 15), written on every
   save. Release 0.2 and the Python version do not open them and say to
   update; files of formats 1 and 2 (Python's, releases 0.1 and 0.2) are
   imported once on opening. What differs from format 2 and release 0.2:
@@ -847,7 +849,13 @@ Python results), and differs on purpose where the behaviour was a defect:
     hardware threads, measures the library in 48 s). A save keeps them:
     the library saved with every measure opens to its first frame in 1.2
     to 1.7 s. Python's projects (format 1) are imported the same way.
-    Format 3 has not been released, so what it gains keeps it at 3.0.0.
+    Format 3 has not been released, so what it gains keeps it at 3.
+  - The version is a counting integer, written `"format_version":3`, not
+    a text of three numbers: what a key adds that a reader ignoring it
+    would misread counts it up, nothing else. Files written `"3.0.0"`
+    before (by builds of this release) read as format 3 and save as `3`;
+    those builds refuse a file written `3`, so none of them reads a run's
+    `transform` it would drop.
   - Left out where they are their default: open-uniform knots, the RMS
     error equal to the error, iteration numbers 1, 2, ..., a fit's settings
     equal to its search's, and what a report repeats of the fit (counts,
@@ -1475,25 +1483,35 @@ Python results), and differs on purpose where the behaviour was a defect:
   tolerance], a cancelled fit [Fit again]. With the report column folded
   the notice floats over the profile, whose automatic range keeps the
   airfoil below it.
-- After a fit (and for every run shown), the report recommends placing
-  the airfoil on the chord of the fitted curve where that chord does not
-  run from (0, 0) to (1, 0) by more than the data's rounding (half a unit
-  of the outline's last decimal): it says what is off ("The curve's nose
-  lies 0.00432 from (0, 0), and its chord is 0.246 degree off level and
-  1.00047 long.") and offers [Place on the curve's chord]. The curve's
+- After a fit (and for every run shown) of points at unit chord (within
+  5e-3, as the load window's Normalize and Align leave them), the report
+  offers Normalize and align to curve for that run alone where its fitted
+  curve's chord does not run from (0, 0) to (1, 0) by more than the
+  data's rounding (half a unit of the points' last decimal): "On the
+  fitted curve, the nose is 0.00432 from (0, 0), the chord is 0.246
+  degrees off level and 1.00047 long. This moves this run only." Points
+  in their own units (millimetres, percent, turned) get no notice: there
+  the numbers would only say the outline is not normalized. The curve's
   nose is its point farthest from the midpoint of its two ends, found on
-  the curve to rounding (`Chord::of_curves`), not a data point. One map,
-  a turn about that nose, a move and a scale by one over the chord,
-  places the airfoil's points and every run and search of it (control
-  points, inserted junctions; knots stay, as a B-spline maps with its
-  control points), so the shown curve runs from (0, 0) to (1, 0) to
-  1e-12, and every measure in chords holds: the stored reports are kept
-  as measured, their rounding of the data following the decimals, which
-  scale as Normalize scales them. Python had no such step. Undo, which
-  takes back settings, does not take it back, and the notice says so;
-  the status line and the message log say what was done ("Placed
-  naca4415_mm and its run on the curve's chord of run 1: turned by -5.46
-  degrees, its chord of 250.12 scaled to 1, 5 decimals").
+  the curve to rounding (`Chord::of_curves`), not a data point. Each fit
+  may find another nose, so the transform is the run's own: the run
+  keeps the chord of its curve (`Run::transform`, an optional
+  `transform` of a run in the project file), and everything shown,
+  measured, exported or copied of it goes through the one map, a turn
+  about that nose, a move and a scale by one over the chord: its curve
+  (control points mapped, knots kept, as a B-spline maps with its
+  control points) and its points (the decimals scaled as Normalize
+  scales them), so its curve runs from (0, 0) to (1, 0) to 1e-12 and
+  every measure in chords holds. The airfoil's stored points, the curve
+  as stored and the other runs never change; compared runs are drawn on
+  the points on screen, in the shown run's frame; a fit made while a
+  transformed run is shown is of the stored points. The report then says
+  "Normalized and aligned to its fitted curve. The airfoil's points are
+  unchanged; this run shows them moved with it." with [Revert], which
+  shows the run as fitted again, exactly. Python had no such step. Undo,
+  which takes back settings, does not take either back. (A first design
+  of this release placed the airfoil and every run of it on one run's
+  chord, which other fits' noses do not share.)
 - Where the settings' rules change a field beyond your edit, a note under
   that field says so until the next edit ("Raised to 5 for G3"), and the
   status line announces it. The rules themselves are as the spec gives

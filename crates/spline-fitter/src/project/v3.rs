@@ -1,5 +1,6 @@
 //! Project files of format 3: one strict UTF-8 JSON object whose first
-//! member is `"format_version": "3.x.y"`, shaped the way the project is (an
+//! member is `"format_version": 3` (files written before the version was a
+//! counting integer have `"3.x.y"`), shaped the way the project is (an
 //! airfoil holds its runs and searches, a search its fits) and written one
 //! compact record per line.
 //!
@@ -32,15 +33,16 @@ use super::legacy::{skip_space, value_end};
 use super::model::{AirfoilKey, LoadedProject, ProjectAirfoil, ProjectFile, Run, Search, SearchOutcomeStored};
 use super::{now_iso, platform};
 use crate::analysis::{FairnessReport, JunctionReport, JunctionSize, Report, ShapeReport};
-use crate::geometry::{Cut, Outline, Place, Seam};
+use crate::geometry::{Chord, Cut, Outline, Place, Seam};
 use crate::models::{
     ContinuityMode, FitResult, IterationRecord, OptimizationConfig, OptimizerType, Parameterization, SplineConfig, ToleranceMetric,
 };
 use crate::{bail, Error, Result, Vec2};
 
-/// The version this module writes. A reader of 3.0 reads every 3.y file,
-/// ignoring the keys a later minor version adds.
-pub const FORMAT_VERSION: &str = "3.0.0";
+/// The version this module writes, a counting integer: `3`, written as
+/// the JSON integer. It reads that and the texts `"3.y.z"` the format was
+/// written with before, ignoring the keys it does not know.
+pub const FORMAT_VERSION: &str = "3";
 
 const BOM: &[u8] = b"\xef\xbb\xbf";
 
@@ -192,6 +194,38 @@ impl Serialize for F64 {
             v if v > 0.0 => serializer.serialize_str("Infinity"),
             _ => serializer.serialize_str("-Infinity"),
         }
+    }
+}
+
+/// The format_version of a file of format 3: the integer 3, or a text of
+/// major 3 (`"3.0.0"`), as files were written before the version was a
+/// counting integer; as its text.
+#[derive(Debug)]
+struct Version(String);
+
+impl<'de> Deserialize<'de> for Version {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct Text;
+        impl Visitor<'_> for Text {
+            type Value = Version;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("the integer 3 or a version text")
+            }
+
+            fn visit_u64<E: de::Error>(self, v: u64) -> std::result::Result<Version, E> {
+                Ok(Version(v.to_string()))
+            }
+
+            fn visit_i64<E: de::Error>(self, v: i64) -> std::result::Result<Version, E> {
+                Ok(Version(v.to_string()))
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Version, E> {
+                Ok(Version(v.into()))
+            }
+        }
+        deserializer.deserialize_any(Text)
     }
 }
 
@@ -645,6 +679,15 @@ record! {
 }
 
 record! {
+    /// Normalize and align to curve, of one run: the chord of its curve it is shown
+    /// on, its nose put on (0, 0) and its trailing edge on (1, 0).
+    struct TransformDto {
+        nose: required Xy,
+        trailing_edge: required Xy,
+    }
+}
+
+record! {
     /// A run of its own, an item of an airfoil's `runs`.
     struct RunDto {
         number: required Whole<u32>,
@@ -652,6 +695,7 @@ record! {
         settings: required SettingsDto,
         cut: optional CutDto,
         curve: required CurveDto,
+        transform: optional TransformDto,
         outcome: required OutcomeDto,
         history: optional HistoryDto,
         report: optional ReportDto,
@@ -664,6 +708,7 @@ record! {
         number: required Whole<u32>,
         settings: optional SettingsDto,
         curve: required CurveDto,
+        transform: optional TransformDto,
         outcome: required OutcomeDto,
         history: optional HistoryDto,
         report: optional ReportDto,
@@ -1297,6 +1342,24 @@ fn report_of(r: ReportDto, result: &FitResult, points: usize, outline: &Outline,
     Ok(report)
 }
 
+/// A run's transform: two finite points that are not one.
+fn transform_of(t: TransformDto) -> Said<Chord> {
+    let chord = Chord { leading: t.nose.0, trailing: t.trailing_edge.0 };
+    check_transform(&chord)?;
+    Ok(chord)
+}
+
+fn check_transform(chord: &Chord) -> Said {
+    let finite = |p: Vec2| p.x.is_finite() && p.y.is_finite();
+    if !(finite(chord.leading) && finite(chord.trailing)) {
+        return Err("its nose and trailing edge must be finite points".into());
+    }
+    if !(chord.length() > 0.0 && chord.length().is_finite()) {
+        return Err("its nose and trailing edge are one point".into());
+    }
+    Ok(())
+}
+
 /// A run of its own of the file on `airfoil`, checked.
 fn run_of(dto: RunDto, airfoil: &ProjectAirfoil, numbers: &mut Numbers) -> Checked<Run> {
     let number = dto.number.0;
@@ -1306,6 +1369,7 @@ fn run_of(dto: RunDto, airfoil: &ProjectAirfoil, numbers: &mut Numbers) -> Check
     let cut = dto.cut.map(|c| cut_of(c, &spline_config, &airfoil.outline.coordinates)).transpose().map_err(Wrong::of("cut"))?;
     let mut result = result_of(dto.curve, dto.outcome);
     check_curve(&result, Some(spline_config.degree), sections_of(cut.as_ref())).map_err(Wrong::of("curve"))?;
+    let transform = dto.transform.map(transform_of).transpose().map_err(Wrong::of("transform"))?;
     let loss_history = dto.history.map(history_of).transpose().map_err(Wrong::of("history"))?.unwrap_or_default();
     result.report = dto
         .report
@@ -1322,6 +1386,7 @@ fn run_of(dto: RunDto, airfoil: &ProjectAirfoil, numbers: &mut Numbers) -> Check
         cut,
         result,
         loss_history,
+        transform,
     })
 }
 
@@ -1340,6 +1405,7 @@ fn fit_of(dto: FitDto, search: &Search, airfoil: &ProjectAirfoil, numbers: &mut 
     let mut result = result_of(dto.curve, dto.outcome);
     check_curve(&result, own.as_ref().map(|s| s.0.degree), sections_of(search.cut.as_ref())).map_err(Wrong::of("curve"))?;
     let (spline_config, optimization_config) = own.unwrap_or_else(|| search.derived_fit_settings(&result));
+    let transform = dto.transform.map(transform_of).transpose().map_err(Wrong::of("transform"))?;
     let loss_history = dto.history.map(history_of).transpose().map_err(Wrong::of("history"))?.unwrap_or_default();
     // Measured with its search's tolerance, as a search measures its fits.
     result.report = dto
@@ -1357,6 +1423,7 @@ fn fit_of(dto: FitDto, search: &Search, airfoil: &ProjectAirfoil, numbers: &mut 
         cut: search.cut.clone(),
         result,
         loss_history,
+        transform,
     })
 }
 
@@ -1545,8 +1612,8 @@ impl ProjectReader {
             numbers: Numbers::default(),
             failed: None,
         };
-        match reader.decode::<String>(start, end) {
-            Ok(version) => reader.project.read_version = Some(version),
+        match reader.decode::<Version>(start, end) {
+            Ok(Version(version)) => reader.project.read_version = Some(version),
             Err(f) => reader.fail(failure(f, "Head", &["format_version"])),
         }
         reader
@@ -2292,6 +2359,20 @@ struct ReportView<'a> {
 }
 
 #[derive(Serialize)]
+struct TransformView {
+    nose: [F64; 2],
+    trailing_edge: [F64; 2],
+}
+
+/// A run's transform as written, checked as the reader checks it.
+fn transform_view(run: &Run) -> Checked<Option<TransformView>> {
+    let Some(chord) = &run.transform else { return Ok(None) };
+    check_transform(chord).map_err(Wrong::of("transform"))?;
+    let xy = |p: Vec2| [F64(p.x), F64(p.y)];
+    Ok(Some(TransformView { nose: xy(chord.leading), trailing_edge: xy(chord.trailing) }))
+}
+
+#[derive(Serialize)]
 struct RunView<'a> {
     number: u32,
     date: &'a str,
@@ -2299,6 +2380,8 @@ struct RunView<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     cut: Option<CutView<'a>>,
     curve: CurveView<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transform: Option<TransformView>,
     outcome: OutcomeView<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     history: Option<HistoryView<'a>>,
@@ -2312,6 +2395,8 @@ struct FitView<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     settings: Option<SettingsView<'a>>,
     curve: CurveView<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transform: Option<TransformView>,
     outcome: OutcomeView<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     history: Option<HistoryView<'a>>,
@@ -2738,7 +2823,7 @@ impl<S: Sink> ProjectWriter<S> {
                 }
                 let texts = [("created", head.created.clone()), ("saved", head.saved.clone()), ("app", head.app.clone()), ("platform", head.platform.clone())];
                 let counters = [("next_run", head.next_run), ("next_search", head.next_search)];
-                self.buffer.extend_from_slice(format!("{{\"format_version\":\"{FORMAT_VERSION}\",\n").as_bytes());
+                self.buffer.extend_from_slice(format!("{{\"format_version\":{FORMAT_VERSION},\n").as_bytes());
                 for (key, value) in texts {
                     self.buffer.extend_from_slice(format!("\"{key}\":").as_bytes());
                     self.json(&value)?;
@@ -2836,12 +2921,14 @@ impl<S: Sink> ProjectWriter<S> {
             check_cut(cut, points, config).map_err(Wrong::of("cut"))?;
         }
         let (curve, outcome, history, report) = fit_parts(run, Some(config.degree), sections_of(run.cut.as_ref()), points.len())?;
+        let transform = transform_view(run)?;
         Ok(RunView {
             number: run.number,
             date: &run.timestamp,
             settings,
             cut: run.cut.as_ref().map(|cut| cut_view(cut, config.num_sections)),
             curve,
+            transform,
             outcome,
             history,
             report,
@@ -2931,7 +3018,8 @@ impl<S: Sink> ProjectWriter<S> {
             }
         };
         let (curve, outcome, history, report) = fit_parts(fit, own.then_some(config.degree), sections_of(search.cut.as_ref()), points.len())?;
-        Ok(FitView { number: fit.number, settings, curve, outcome, history, report })
+        let transform = transform_view(fit)?;
+        Ok(FitView { number: fit.number, settings, curve, transform, outcome, history, report })
     }
 }
 

@@ -353,8 +353,21 @@ impl App {
         let Some(shown) = &self.airfoil else {
             return self.set_status("Open an airfoil to fit it (Ctrl+O)");
         };
-        let outline = shown.outline();
+        // The airfoil's points as the project holds them: a transformed
+        // run shows them mapped ([`Run::transform`]), and a fit is of the
+        // points, not of how one run shows them; so is the automatic
+        // tolerance, of their decimals.
+        let stored = self.projects.shown().filter(|r| r.transform.is_some()).and_then(|r| self.projects.file.as_ref()?.airfoil(r.airfoil));
+        let transformed = stored.is_some();
+        let outline = stored.map_or_else(|| shown.outline(), |a| a.outline.clone());
         let name = shown.display_name().to_string();
+        if transformed {
+            if let Ok(airfoil) = self.cut_by_settings(&outline) {
+                self.airfoil = Some(airfoil);
+            }
+            // The fit's live curve and the run it makes are of these.
+            self.main_plot.set_data(&outline.coordinates);
+        }
         let (config, opt) = match self.configs() {
             Ok(c) => c,
             Err(e) => return self.fail(settings_words(&e.0)),
@@ -579,6 +592,7 @@ impl App {
                 cut: search.cut.clone(),
                 result: fit,
                 loss_history: own,
+                transform: None,
             }));
         }
         // A batch's log follows its last fit.

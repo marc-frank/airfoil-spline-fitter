@@ -10,7 +10,7 @@ use crate::analysis::{fit_report, Report};
 use crate::geometry::tests::saratov;
 use crate::geometry::{Place, Seam};
 use crate::models::{ContinuityMode, IterationRecord, ToleranceMetric};
-use crate::project::v3::{open, project_bytes, Opened};
+use crate::project::v3::{open, project_bytes, Opened, FORMAT_VERSION};
 use crate::project::legacy::{format2::project_text, number_runs, parse_project};
 use crate::Vec2;
 
@@ -56,7 +56,7 @@ fn read(bytes: Vec<u8>) -> ProjectFile {
 /// that format.
 fn saved_and_read(p: &ProjectFile) {
     let again = read(project_bytes(p).unwrap());
-    assert_same(&again, &ProjectFile { read_version: Some("3.0.0".into()), ..p.clone() });
+    assert_same(&again, &ProjectFile { read_version: Some(FORMAT_VERSION.into()), ..p.clone() });
 }
 
 /// Two projects are the same, a NaN the same as a NaN.
@@ -725,7 +725,7 @@ fn imported_whole(var: &str, retired: bool, paths_of: fn(usize) -> [usize; 3]) {
         mb(saved.len()),
         100.0 * (saved.len() as f64 / size as f64 - 1.0)
     );
-    assert_same(&again.project, &ProjectFile { read_version: Some("3.0.0".into()), ..p.clone() });
+    assert_same(&again.project, &ProjectFile { read_version: Some(FORMAT_VERSION.into()), ..p.clone() });
     println!("  opened again, the same project");
     // Every measure the import leaves out taken, on every core, as the
     // window measures them in the background: the project saved with them
@@ -768,7 +768,7 @@ fn imported_whole(var: &str, retired: bool, paths_of: fn(usize) -> [usize; 3]) {
         mb(measured.len()),
         100.0 * (measured.len() as f64 / size as f64 - 1.0)
     );
-    assert_same(&back.project, &ProjectFile { read_version: Some("3.0.0".into()), ..full.clone() });
+    assert_same(&back.project, &ProjectFile { read_version: Some(FORMAT_VERSION.into()), ..full.clone() });
     assert_eq!(lacking, 0);
     let unexpected: Vec<&String> = warnings.iter().filter(|w| !(retired && retired_optimizer(w))).collect();
     assert!(unexpected.is_empty(), "{} warnings: {:?}", unexpected.len(), &unexpected[..unexpected.len().min(10)]);

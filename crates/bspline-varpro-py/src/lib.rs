@@ -167,16 +167,17 @@ impl Fit {
         }
     }
 
-    /// The fit placed on its own `chord`, as the application's Place on the
-    /// curve's chord does: one map, a turn about the leading edge, a move
-    /// and a scale by one over the chord, puts the curve's leading edge on
-    /// (0, 0) and its trailing edge on (1, 0) (to the rounding of floating
-    /// point). The curve is mapped by its control points; its knots and
-    /// parameters stay. Returns `(fit, points)`: the placed fit, its errors
-    /// scaled with it (those of `fit_airfoil`, in chords, as they are), and
-    /// `points` (the data, say) placed by the same map, or `None`.
+    /// The fit normalized and aligned on its own `chord`, as the
+    /// application's Normalize and align to curve does for one run: one
+    /// map, a turn about the leading edge, a move and a scale by one over
+    /// the chord, puts the curve's leading edge on (0, 0) and its trailing
+    /// edge on (1, 0) (to the rounding of floating point). The curve is mapped by
+    /// its control points; its knots and parameters stay. Returns
+    /// `(fit, points)`: the transformed fit, its errors scaled with it
+    /// (those of `fit_airfoil`, in chords, as they are), and `points` (the
+    /// data, say) mapped by the same map, or `None`.
     #[pyo3(signature = (points = None))]
-    fn on_chord<'py>(&self, py: Python<'py>, points: Option<Vec<[f64; 2]>>) -> PyResult<(Fit, Option<Bound<'py, PyAny>>)> {
+    fn normalized_and_aligned<'py>(&self, py: Python<'py>, points: Option<Vec<[f64; 2]>>) -> PyResult<(Fit, Option<Bound<'py, PyAny>>)> {
         let chord = airfoil::Chord::of_curves(&self.curves()).ok_or_else(|| value_error("The curve has no chord: no point of it is farther from the midpoint of its ends than they are."))?;
         let mut inner = self.inner.clone();
         for p in inner.control_points.iter_mut().flatten() {

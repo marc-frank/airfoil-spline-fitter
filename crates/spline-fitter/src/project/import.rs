@@ -500,6 +500,7 @@ fn own_run(old: OptimizationRun, number: u32, airfoil: AirfoilKey, cut: Option<C
         cut,
         result,
         loss_history: old.loss_history,
+        transform: None,
     }
 }
 
@@ -519,6 +520,7 @@ fn fit_run(old: OptimizationRun, number: u32, search: &Search, data: &AirfoilDat
         cut: search.cut.clone(),
         result,
         loss_history: old.loss_history,
+        transform: None,
     }
 }
 

@@ -785,6 +785,29 @@ impl AirfoilData {
         (0..self.sections.len()).map(|i| corner(i.checked_sub(1).and_then(|k| self.seams.get(k))) || corner(self.seams.get(i))).collect()
     }
 
+    /// The airfoil normalized and aligned on `chord` ([`Chord::place`]):
+    /// its points, its sections and its inserted junctions mapped by the
+    /// one similarity that puts the chord's leading edge on (0, 0) and its
+    /// trailing edge on (1, 0); the cut keeps its indices. The decimals
+    /// scale with the points ([`crate::io::scaled_precision`]), as
+    /// Normalize scales them. What a run whose curve is transformed is
+    /// shown and measured on ([`crate::project::Run::transform`]).
+    pub fn transformed(&self, chord: &Chord) -> AirfoilData {
+        let map = |p: &Vec2| chord.place(*p);
+        let mut cut = self.cut();
+        cut.place(|p| chord.place(p));
+        AirfoilData {
+            coordinates: self.coordinates.iter().map(map).collect(),
+            sections: self.sections.iter().map(|s| s.iter().map(map).collect()).collect(),
+            junctions: cut.junctions,
+            seams: cut.seams,
+            split: self.split,
+            filename: self.filename.clone(),
+            name: self.name.clone(),
+            precision: crate::io::scaled_precision(self.precision, 1.0 / chord.length()),
+        }
+    }
+
     /// The outline, uncut.
     pub fn outline(&self) -> Outline {
         Outline { coordinates: self.coordinates.clone(), filename: self.filename.clone(), name: self.name.clone(), precision: self.precision }

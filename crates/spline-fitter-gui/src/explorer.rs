@@ -917,6 +917,7 @@ impl App {
             cut,
             result: fit,
             loss_history: history,
+            transform: None,
         };
         let existing = file.runs.iter().position(|r| r.same_fit(&run));
         if run.result.cancelled && existing.is_some_and(|i| !file.runs[i].result.cancelled) {
@@ -974,7 +975,9 @@ impl App {
 
     /// Shows a run's fit and history, on the airfoil it fitted, cut into
     /// the run's own sections ([`ProjectFile::sections_of`]): the report of
-    /// the fit measures it against them.
+    /// the fit measures it against them. A transformed run's curve and
+    /// sections are shown through its transform ([`Run::shown_result`]),
+    /// so everything drawn, measured, exported or copied of it is.
     pub fn show_run(&mut self, run: &Run) {
         if !self.projects.of_current(run.airfoil) && !self.show_airfoil(run.airfoil) {
             return;
@@ -982,9 +985,16 @@ impl App {
         let sections = self.projects.file.as_ref().and_then(|f| f.sections_of(run).ok());
         // An airfoil the run's settings cannot cut stays as it is on screen.
         if let Some(sections) = sections {
+            // The points as this run shows them: another run of the
+            // airfoil may show them through another transform, or none.
+            if self.main_plot.data() != sections.coordinates.as_slice() {
+                self.main_plot.set_data(&sections.coordinates);
+            }
             self.airfoil = Some(sections);
         }
-        self.fit = Some(run.result.clone());
+        // Its curve in its own frame: mapped by its transform, as its
+        // sections are.
+        self.fit = Some(run.shown_result().into_owned());
         self.projects.shown_run = Some(run.number);
         self.loss.set_data(run.loss_history.iter().map(|r| (r.iteration, r.elapsed_seconds, r.error)).collect());
         self.show_current_fit();

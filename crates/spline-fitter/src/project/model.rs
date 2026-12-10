@@ -22,7 +22,7 @@ use super::{now_iso, platform};
 use crate::geometry::{AirfoilData, Chord, Cut, Outline};
 use crate::models::{FitResult, IterationRecord, OptimizationConfig, SplineConfig};
 use crate::optimize::fitted_junctions;
-use crate::{Error, Result, Vec2};
+use crate::{Error, Result};
 
 /// An airfoil of the project for as long as the session lasts. Nothing in
 /// a file names an airfoil: it holds its runs and searches.
@@ -55,8 +55,20 @@ pub struct Run {
     /// The cut of the outline it was fitted on; None where an older file
     /// does not tell. A fit's is its search's.
     pub cut: Option<Cut>,
+    /// The curve as fitted, in the units and place of the airfoil's
+    /// points, whatever its transform.
     pub result: FitResult,
     pub loss_history: Vec<IterationRecord>,
+    /// Normalize and align to curve, of this run alone: the chord of its own curve
+    /// ([`Chord::of_curves`] of `result`), in the units of the airfoil's
+    /// points, on which the run is shown and measured
+    /// ([`Self::shown_result`], [`ProjectFile::sections_of`]): its curve
+    /// and its data mapped by the one similarity that puts that chord's
+    /// nose on (0, 0) and its trailing edge on (1, 0) ([`Chord::place`]).
+    /// The airfoil's points, the curve as stored and every other run stay
+    /// as they are, so clearing it reverts the run exactly. None: shown as
+    /// fitted.
+    pub transform: Option<Chord>,
 }
 
 /// How a tolerance search ended, as it measured it.
@@ -97,20 +109,6 @@ pub struct Search {
     /// The number of the fit it ended on; None once that fit is deleted
     /// (the window then shows its last fit).
     pub ended_on: Option<u32>,
-}
-
-/// What [`ProjectFile::place_on_chord`] did.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Placed {
-    /// The factor every length was multiplied by: one over the chord.
-    pub scale: f64,
-    /// The angle the airfoil was turned by, in degrees, counterclockwise.
-    pub turn: f64,
-    /// The decimals of its points now ([`crate::io::scaled_precision`]).
-    pub precision: i32,
-    /// Its runs (the fits of its searches among them) and searches.
-    pub runs: usize,
-    pub searches: usize,
 }
 
 /// Airfoils, their runs and their tolerance searches.
@@ -217,50 +215,31 @@ impl ProjectFile {
         Ok(number)
     }
 
-    /// Places airfoil `key` on `chord` ([`Chord::place`]), a chord of the
-    /// curve of one of its runs: its points, and the curves and the cuts of
-    /// every run and search of it, with the one map that puts the chord's
-    /// leading edge on (0, 0) and its trailing edge on (1, 0). The map is a
-    /// similarity, so the curves are placed with their control points (the
-    /// knots stay) and data and curves move together: every measure in
-    /// chords (the reports, the errors, the tolerances) holds, kept as it
-    /// was measured; the decimals scale with the points, and the reports'
-    /// rounding of the data with them. Each item placed is a new one (its
-    /// key and number kept), so what was made from the old is out of date.
-    /// `None` where the project does not hold the airfoil.
-    pub fn place_on_chord(&mut self, key: AirfoilKey, chord: &Chord) -> Option<Placed> {
-        let at = self.airfoils.binary_search_by_key(&key, |a| a.key).ok()?;
-        let map = |p: Vec2| chord.place(p);
-        let scale = 1.0 / chord.length();
-        let direction = chord.direction();
-        let mut outline = self.airfoils[at].outline.clone();
-        outline.coordinates.iter_mut().for_each(|p| *p = map(*p));
-        outline.precision = crate::io::scaled_precision(outline.precision, scale);
-        let (precision, length) = (outline.precision, outline.chord_frame().length);
-        self.airfoils[at] = Arc::new(ProjectAirfoil { key, outline });
-        let mut runs = 0;
-        for run in self.runs.iter_mut().filter(|r| r.airfoil == key) {
-            let mut placed = Run::clone(run);
-            placed.result.place(map);
-            if let Some(cut) = &mut placed.cut {
-                cut.place(map);
-            }
-            if let Some(floor) = placed.result.report.as_mut().and_then(|r| r.precision_floor.as_mut()) {
-                *floor = crate::analysis::precision_floor_in_chords(precision, length);
-            }
-            *run = Arc::new(placed);
-            runs += 1;
-        }
-        let mut searches = 0;
-        for search in self.searches.iter_mut().filter(|s| s.airfoil == key) {
-            let mut placed = Search::clone(search);
-            if let Some(cut) = &mut placed.cut {
-                cut.place(map);
-            }
-            *search = Arc::new(placed);
-            searches += 1;
-        }
-        Some(Placed { scale, turn: -direction.y.atan2(direction.x).to_degrees(), precision, runs, searches })
+    /// Normalizes and aligns run `number` on the chord of its own curve
+    /// ([`Run::curve_chord`]): its transform is set to it, so its curve's
+    /// nose is shown on (0, 0) and its trailing edge on (1, 0), its data
+    /// with it. Nothing else changes: the airfoil's points, the curve as
+    /// stored and the other runs stay. The chord is the stored curve's,
+    /// which the transform maps to the shown curve's, so a run transformed
+    /// already gets the same transform again. The run is a new item (its
+    /// number kept). `None` where the project does not hold the run or its
+    /// curve has no chord.
+    pub fn transform_run(&mut self, number: u32) -> Option<Chord> {
+        let at = self.runs.binary_search_by_key(&number, |r| r.number).ok()?;
+        let chord = self.runs[at].curve_chord()?;
+        self.runs[at] = Arc::new(Run { transform: Some(chord), ..Run::clone(&self.runs[at]) });
+        Some(chord)
+    }
+
+    /// Clears the transform of run `number`: it is shown as fitted again,
+    /// exactly as before it was transformed (nothing else was changed).
+    /// The transform it had; `None` where it had none or the project does
+    /// not hold the run.
+    pub fn revert_transform(&mut self, number: u32) -> Option<Chord> {
+        let at = self.runs.binary_search_by_key(&number, |r| r.number).ok()?;
+        let chord = self.runs[at].transform?;
+        self.runs[at] = Arc::new(Run { transform: None, ..Run::clone(&self.runs[at]) });
+        Some(chord)
     }
 
     /// The runs of an airfoil, the fits of its searches among them, by
@@ -276,18 +255,46 @@ impl ProjectFile {
 
     /// The airfoil a run fitted, cut as it was for the fit: at the run's
     /// own cut, which is never placed again; for a run of an older file
-    /// whose cut is not known, as its settings cut it.
+    /// whose cut is not known, as its settings cut it. Of a transformed run
+    /// ([`Run::transform`]), mapped by its transform, as its curve is shown
+    /// ([`Run::shown_result`]).
     pub fn sections_of(&self, run: &Run) -> Result<AirfoilData> {
         let airfoil =
             self.airfoil(run.airfoil).ok_or_else(|| Error::new(format!("Run {}: its airfoil is not in the project.", run.number)))?;
-        match &run.cut {
+        let cut = match &run.cut {
             Some(cut) => airfoil.outline.with_cut(cut, run.spline_config.split()),
             None => airfoil.outline.cut(run.spline_config.split()),
-        }
+        }?;
+        Ok(match &run.transform {
+            Some(chord) => cut.transformed(chord),
+            None => cut,
+        })
     }
 }
 
 impl Run {
+    /// Its curve as it is shown, measured and exported: mapped by its
+    /// transform ([`Self::transform`]) where it has one (its control
+    /// points; knots, errors and report stay, a similarity keeping every
+    /// measure in chords), else as fitted.
+    pub fn shown_result(&self) -> std::borrow::Cow<'_, FitResult> {
+        match &self.transform {
+            None => std::borrow::Cow::Borrowed(&self.result),
+            Some(chord) => {
+                let mut shown = self.result.clone();
+                shown.place(|p| chord.place(p));
+                std::borrow::Cow::Owned(shown)
+            }
+        }
+    }
+
+    /// The chord of its curve as fitted ([`Chord::of_curves`]): what
+    /// Normalize and align to curve sets its transform to. None for a curve without
+    /// one.
+    pub fn curve_chord(&self) -> Option<Chord> {
+        Chord::of_curves(&self.result.curves())
+    }
+
     /// The continuity of each junction of its curve, from the start of the
     /// outline on: what the fit gave it on its cut
     /// ([`fitted_junctions`]), G0 (C0) at a corner. Of a run whose cut is
@@ -448,6 +455,7 @@ pub(crate) mod tests {
             cut: Some(Cut::on_points(vec![5], vec![Seam { corner: false, layout: Some(0) }])),
             result: curve(),
             loss_history: vec![IterationRecord { iteration: 1, error: 0.5, elapsed_seconds: 0.01 }],
+            transform: None,
         }
     }
 
@@ -494,6 +502,7 @@ pub(crate) mod tests {
             cut: s.cut.clone(),
             result,
             loss_history: vec![],
+            transform: None,
         }
     }
 
@@ -660,17 +669,18 @@ pub(crate) mod tests {
         assert!(!s.same_fit(&again), "free knots");
     }
 
-    /// An airfoil placed on the chord of its run's curve: the curve's nose
-    /// (its point farthest from the midpoint of its ends) lands on (0, 0)
-    /// and that midpoint on (1, 0) to 1e-12; the points, every run's curve
-    /// and an inserted junction move with the one map, so every point of
-    /// the curve is placed as the plane is and the deviations in chords
-    /// hold to 1e-12. The decimals scale with the points (3 in
-    /// millimetres at a chord of 250 are 5), the stored report's rounding
-    /// of the data with them; placed again, nothing moves.
+    /// A run normalized and aligned on the chord of its own curve: shown,
+    /// its curve's nose is on (0, 0) and its trailing edge on (1, 0) to
+    /// 1e-12, and every point of the curve is mapped as the plane is; its
+    /// data go with it (an inserted junction too), so the deviations in
+    /// chords hold to 1e-12 and the decimals scale (3 in millimetres at a
+    /// chord of 250 are 5). The airfoil's points, the stored curve and the
+    /// other runs (another of the same airfoil, a fit of its search) stay
+    /// as they were; transforming again sets the same transform, and
+    /// reverting gives the run back exactly.
     #[test]
-    fn an_airfoil_is_placed_on_its_curves_chord() {
-        use crate::analysis::{fit_report, precision_floor_in_chords};
+    fn a_run_is_normalized_and_aligned_on_its_own_curve() {
+        use crate::analysis::fit_report;
         use crate::geometry::{Chord, Place};
         use crate::optimize::{run_optimization, Unmonitored};
         let round = |v: f64, d: i32| (v * 10f64.powi(d)).round_ties_even() / 10f64.powi(d);
@@ -684,56 +694,64 @@ pub(crate) mod tests {
         let outline = Outline { coordinates: mm.clone(), filename: "naca4415_mm".into(), name: "NACA 4415".into(), precision: 3 };
         let mut project = ProjectFile::default();
         let key = project.add_airfoil(outline.clone());
-        let airfoil = outline.cut(2).unwrap();
+        // Cut between two points: the junction is inserted.
+        let inserted = Vec2::new(0.5 * (mm[20].x + mm[21].x), 0.5 * (mm[20].y + mm[21].y));
+        let cut = Cut { junctions: vec![Place::Inserted { after: 20, point: inserted }], seams: vec![Seam { corner: false, layout: Some(0) }] };
         let config = SplineConfig { num_control_points: 12, ..SplineConfig::default() };
+        let airfoil = outline.with_cut(&cut, config.split()).unwrap();
         let options = OptimizationConfig::default();
         let raw = run_optimization(&config, &options, &airfoil, &mut Unmonitored).unwrap();
         let mut fit = raw.fit_result(0.0, false).unwrap();
         fit.report = Some(fit_report(&airfoil.sections, &fit, Some(3), None));
-        let fitted = Run { cut: Some(airfoil.cut()), spline_config: config, result: fit.clone(), ..run(1, key) };
-        project.runs.push(Arc::new(fitted));
-        let inserted = Vec2::new(0.5 * (mm[20].x + mm[21].x), 0.5 * (mm[20].y + mm[21].y));
-        let mut kept = search(1, key);
-        kept.cut = Some(Cut { junctions: vec![Place::Inserted { after: 20, point: inserted }], ..kept.cut.unwrap() });
-        project.searches.push(Arc::new(kept));
-        let chord = Chord::of_curves(&fit.curves()).unwrap();
-        let placed = project.place_on_chord(key, &chord).unwrap();
-        assert_eq!((placed.precision, placed.runs, placed.searches), (5, 1, 1));
-        assert!((placed.scale * 250.0 - 1.0).abs() < 1e-3 && (placed.turn + 0.2f64.to_degrees()).abs() < 0.5, "{placed:?}");
-        let run = project.run(1).unwrap().clone();
-        let outline = &project.airfoil(key).unwrap().outline;
-        assert_eq!(outline.precision, 5);
-        assert!(outline.coordinates.iter().zip(&mm).all(|(p, q)| *p == chord.place(*q)));
-        // The curve's chord from (0, 0) to (1, 0).
-        let curves = run.result.curves();
-        let on = Chord::of_curves(&curves).unwrap();
+        let fitted = Run { cut: Some(cut.clone()), spline_config: config.clone(), result: fit.clone(), ..run(1, key) };
+        project.runs.push(Arc::new(fitted.clone()));
+        project.runs.push(Arc::new(Run { cut: Some(cut), spline_config: config, result: fit.clone(), ..run(2, key) }));
+        let mut s = search(1, key);
+        s.cut = fitted.cut.clone();
+        project.runs.push(Arc::new(fit_of(&s, 3, fit.clone())));
+        project.searches.push(Arc::new(s));
+        let before = project.clone();
+        let chord = project.transform_run(1).unwrap();
+        assert_eq!(Some(chord), Chord::of_curves(&fit.curves()));
+        let run1 = project.run(1).unwrap().clone();
+        assert_eq!(run1.transform, Some(chord));
+        // Nothing else changed: the stored curve, the airfoil's points,
+        // the other runs.
+        assert_eq!(run1.result, fit);
+        assert_eq!(project.airfoils, before.airfoils);
+        assert_eq!(project.runs[1..], before.runs[1..]);
+        assert_eq!(project.searches, before.searches);
+        // The curve shown: its chord from (0, 0) to (1, 0).
+        let shown = run1.shown_result().into_owned();
+        let on = Chord::of_curves(&shown.curves()).unwrap();
         assert!(on.leading.norm() < 1e-12 && (on.trailing - Vec2::new(1.0, 0.0)).norm() < 1e-12, "{on:?}");
-        // Every point of the curve placed as the plane is.
-        for (old, new) in fit.curves().iter().zip(&curves) {
+        // Every point of the curve mapped as the plane is.
+        for (old, new) in fit.curves().iter().zip(&shown.curves()) {
             assert_eq!(old.knots, new.knots);
             for k in 0..=40 {
                 let u = f64::from(k) / 40.0;
                 assert!((new.point(u) - chord.place(old.point(u))).norm() < 1e-12, "{u}");
             }
         }
-        // The deviations in chords hold, measured again; the stored report
-        // is kept but for the rounding of the data.
-        let sections = project.sections_of(&run).unwrap();
-        let again = fit_report(&sections.sections, &run.result, Some(5), None);
-        let before = fit.report.as_ref().unwrap();
-        assert!((again.max_deviation - before.max_deviation).abs() < 1e-12, "{} {}", again.max_deviation, before.max_deviation);
-        assert!((again.rms_deviation - before.rms_deviation).abs() < 1e-12);
-        assert_eq!(again.worst_point, before.worst_point);
-        let stored = run.result.report.as_ref().unwrap();
-        assert_eq!(stored.max_deviation, before.max_deviation);
-        assert_eq!(stored.precision_floor, Some(precision_floor_in_chords(5, outline.chord_frame().length)));
-        let Some(Cut { junctions, .. }) = &project.search(1).unwrap().cut else { panic!() };
-        assert_eq!(junctions[0], Place::Inserted { after: 20, point: chord.place(inserted) });
-        // On its chord, placing again moves nothing but rounding.
-        let points = outline.coordinates.clone();
-        project.place_on_chord(key, &on).unwrap();
-        let outline = &project.airfoil(key).unwrap().outline;
-        assert_eq!(outline.precision, 5);
-        assert!(outline.coordinates.iter().zip(&points).all(|(p, q)| (p - q).norm() < 1e-12));
+        // The data with it, the inserted junction too; the decimals scale.
+        let sections = project.sections_of(&run1).unwrap();
+        assert!(sections.coordinates.iter().zip(&mm).all(|(p, q)| *p == chord.place(*q)));
+        assert_eq!(sections.junctions, [Place::Inserted { after: 20, point: chord.place(inserted) }]);
+        assert_eq!(sections.precision, 5);
+        assert_eq!(project.sections_of(project.run(2).unwrap()).unwrap().coordinates, mm, "another run of the airfoil stays");
+        // The deviations in chords hold, measured on the run's own frame.
+        let again = fit_report(&sections.sections, &shown, Some(sections.precision), None);
+        let measured = fit.report.as_ref().unwrap();
+        assert!((again.max_deviation - measured.max_deviation).abs() < 1e-12, "{} {}", again.max_deviation, measured.max_deviation);
+        assert!((again.rms_deviation - measured.rms_deviation).abs() < 1e-12);
+        assert_eq!(again.worst_point, measured.worst_point);
+        // Again: the same transform, the shown curve's chord found on it.
+        assert_eq!(project.transform_run(1), Some(chord));
+        assert_eq!(project.run(1).unwrap(), &run1);
+        // Reverted: the run as it was, exactly.
+        assert_eq!(project.revert_transform(1), Some(chord));
+        assert_eq!(project, before);
+        assert_eq!(project.revert_transform(1), None);
+        assert_eq!(project.transform_run(9), None);
     }
 }

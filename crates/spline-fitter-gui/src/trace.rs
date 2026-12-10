@@ -269,8 +269,19 @@ fn axis_of(samples: &[(f64, Vec2)], (le, leading): (f64, Vec2)) -> Axis {
     if n < 3 {
         return Axis::default();
     }
+    axis_on(samples, le, leading, (samples[0].1 + samples[n - 1].1) / 2.0)
+}
+
+/// [`axis_of`] along a chord given, from `leading` (at station `le`) to
+/// `trailing`: a fit's samples along the data's own chord, so the axis's
+/// "0" is the data's leading edge, where the readout, the report and the
+/// log measure places from and a cut puts its junction.
+fn axis_on(samples: &[(f64, Vec2)], le: f64, leading: Vec2, trailing: Vec2) -> Axis {
+    let n = samples.len();
+    if n < 3 {
+        return Axis::default();
+    }
     let (first, last) = (samples[0].1, samples[n - 1].1);
-    let trailing = (first + last) / 2.0;
     let chord = trailing - leading;
     let c2 = chord.norm_squared();
     if c2 <= 0.0 {
@@ -314,6 +325,17 @@ fn axis_of(samples: &[(f64, Vec2)], (le, leading): (f64, Vec2)) -> Axis {
         axis.stretches = Some(if axis.clockwise { [last, nose, first] } else { [first, nose, last] });
     }
     axis
+}
+
+/// Points of `curves` on the stations' grid (station, point), every
+/// fourth: what the station axis is read from.
+fn curve_samples(stations: &Stations, curves: &[BSpline]) -> Vec<(f64, Vec2)> {
+    stations
+        .sections
+        .iter()
+        .zip(curves)
+        .flat_map(|((t, s), c)| t.iter().zip(s).step_by(4).map(|(u, s)| (*s, c.point(*u))).collect::<Vec<_>>())
+        .collect()
 }
 
 /// The leading edge of fitted curves (station, point): the chain point
@@ -438,6 +460,24 @@ impl Measured {
         m.frame = frame;
         let stations = m.stations.as_ref().expect("a curve's shape has stations");
         m.station = (0..n).map(|i| stations.station(feet.curve[i], feet.parameter[i])).collect();
+        // The axis along the data's own chord, as the readout, the report
+        // and the log give places: its "0" at the station of the data's
+        // leading edge (the point farthest from their trailing-edge
+        // midpoint, where a cut puts its junction), not at the curve's own
+        // farthest point, which a fit places a little elsewhere.
+        let leading = match spline_fitter::geometry::leading_edge(&data) {
+            Ok(Place::Point(i)) => Some((m.station[i], data[i])),
+            Ok(Place::Inserted { after, point }) if after + 1 < n => {
+                let (a, b) = (data[after], data[after + 1]);
+                let t = if (b - a).norm() > 0.0 { (point - a).norm() / (b - a).norm() } else { 0.5 };
+                Some((m.station[after] + t * (m.station[after + 1] - m.station[after]), point))
+            }
+            _ => None,
+        };
+        if let Some((le, point)) = leading.filter(|_| n >= 3) {
+            let trailing = (data[0] + data[n - 1]) / 2.0;
+            m.axis = axis_on(&curve_samples(stations, &m.curves), le, point, trailing);
+        }
         let sign = orientation(&data);
         m.deviation = feet.distance.iter().map(|d| frame.per_chord(d * sign)).collect();
         m.order = (0..n).collect();
@@ -470,14 +510,9 @@ impl Measured {
         let turning = chain_orientation(&curves);
         m.unit = if curvature { shown_sign(turning, quantity) } else { 1.0 } * unit_chord_factor(chord, quantity);
         m.reference = if reference.is_finite() && reference > 0.0 { reference } else { 1.0 };
-        // The axis from the curve, sampled on the stations' grid.
-        let samples: Vec<(f64, Vec2)> = stations
-            .sections
-            .iter()
-            .zip(&curves)
-            .flat_map(|((t, s), c)| t.iter().zip(s).step_by(4).map(|(u, s)| (*s, c.point(*u))).collect::<Vec<_>>())
-            .collect();
-        m.axis = axis_of(&samples, leading_on_curves(&curves, &stations));
+        // The axis from the curve, sampled on the stations' grid; along
+        // the data's own chord once the data are placed on it ([`Self::of`]).
+        m.axis = axis_of(&curve_samples(&stations, &curves), leading_on_curves(&curves, &stations));
         m.junctions = stations.junctions();
         if curvature && points_on && quantity == 0 {
             use spline_fitter::bspline_varpro::diagnostics::{curvature_extrema, curvature_inflections};

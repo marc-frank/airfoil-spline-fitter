@@ -191,19 +191,19 @@ def test_fit_airfoil_measures_in_chords_in_any_units(naca2412):
 
 
 
-def test_a_fit_is_placed_on_its_curves_chord(naca2412):
+def test_a_fit_is_normalized_and_aligned_on_its_curves_chord(naca2412):
     # A cambered section in millimetres, turned: its curve's chord runs
     # from its nose on the curve (the point farthest from the midpoint of
-    # its ends) to that midpoint. Placed on it, the nose is at (0, 0) and
-    # the trailing edge at (1, 0); the data go with the same map, and the
-    # deviations in chords hold.
+    # its ends) to that midpoint. Normalized and aligned on it, the nose is
+    # at (0, 0) and the trailing edge at (1, 0); the data go with the same
+    # map, and the deviations in chords hold.
     turn = math.radians(4)
     points = [(round(x, 6), round(y, 6)) for x, y in bv.naca4("4415", 41)]
     mm = [(30 + 250 * (x * math.cos(turn) - y * math.sin(turn)), 8 + 250 * (x * math.sin(turn) + y * math.cos(turn))) for x, y in points]
     for fit, per_chord in [(bv.fit_airfoil(mm, 1e-5), True), (bv.fit(bv.split_sections(mm, 2), 12), False)]:
         le, te = fit.chord
         assert math.dist(le, te) == pytest.approx(250, rel=1e-3)
-        placed, data = fit.on_chord(mm)
+        placed, data = fit.normalized_and_aligned(mm)
         le, te = placed.chord
         assert tuple(le) == pytest.approx((0, 0), abs=1e-12) and tuple(te) == pytest.approx((1, 0), abs=1e-12)
         assert [len(k) for k in placed.knots] == [len(k) for k in fit.knots]
@@ -213,7 +213,7 @@ def test_a_fit_is_placed_on_its_curves_chord(naca2412):
             assert placed.max_deviation == fit.max_deviation
         else:
             assert placed.rms_error == pytest.approx(fit.rms_error / math.dist(*fit.chord), rel=1e-12)
-        assert placed.on_chord()[1] is None
+        assert placed.normalized_and_aligned()[1] is None
 
 def wedge(kink=None, step=0.005):
     """Straight sides meeting at a point, with a kink on the lower side."""

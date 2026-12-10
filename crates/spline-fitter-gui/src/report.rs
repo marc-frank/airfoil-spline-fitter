@@ -29,7 +29,7 @@ pub struct ReportPanel {
     pub shape: Option<Option<Shape>>,
     pub view: View,
     /// The chord of the fit's curve ([`Chord::of_curves`]), measured once
-    /// with the panel: what its placing notice says.
+    /// with the panel: what its Normalize and align notice says.
     pub chord: Option<Chord>,
 }
 
@@ -73,10 +73,37 @@ pub enum NoticeAction {
     /// Fits the cancelled run's settings again: a search's, where the run
     /// was one fit of a search.
     FitAgain(Row),
-    /// Places the airfoil and its runs on the shown curve's chord
-    /// ([`App::place_on_curve_chord`]).
-    PlaceOnChord,
+    /// Normalizes and aligns the shown run on its own curve's chord
+    /// ([`App::normalize_and_align`]).
+    NormalizeAndAlign,
+    /// Clears the shown run's transform ([`App::revert_transform`]).
+    RevertTransform,
 }
+
+impl NoticeAction {
+    /// What its button does, on hover, where its label does not say it
+    /// all.
+    pub fn tooltip(&self) -> Option<&'static str> {
+        match self {
+            NoticeAction::NormalizeAndAlign => Some(NORMALIZE_AND_ALIGN_TIP),
+            NoticeAction::RevertTransform => Some(REVERT_TIP),
+            _ => None,
+        }
+    }
+}
+
+/// The button of the Normalize and align notice.
+pub const NORMALIZE_AND_ALIGN: &str = "Normalize and align to curve";
+
+/// Its tooltip.
+pub const NORMALIZE_AND_ALIGN_TIP: &str = "Transform this run, its curve and its data together, so the fitted curve's nose lands on (0, 0) and its trailing edge on (1, 0). Other runs and the airfoil's points stay as they are.";
+
+/// What the report of a transformed run says of it, where the notice was.
+pub const SHOWN_TRANSFORMED: &str = "Normalized and aligned to its fitted curve. The airfoil's points are unchanged; this run shows them moved with it.";
+
+/// The button under it, which clears the transform, and its tooltip.
+pub const REVERT: &str = "Revert";
+pub const REVERT_TIP: &str = "Show this run as fitted, on the airfoil's points as they are.";
 
 /// A notice of the shown run (Logbook 7.3 item 5): a problem in Reading
 /// text after an alert bar, and its actions as secondary buttons. It
@@ -108,33 +135,60 @@ fn fit_key(fit: &spline_fitter::models::FitResult) -> u64 {
     h.finish()
 }
 
-/// What a notice says of a curve whose chord does not run from (0, 0) to
-/// (1, 0) by more than `rounding`, in the units of its points: where its
-/// nose lies, how far its chord is off level and how long it is, each
-/// where it is off by more than that; `None` where nothing is.
+/// What the Normalize and align notice says of a curve whose chord is off
+/// (0, 0) to (1, 0) by more than `rounding`, in the units of its points:
+/// where its nose lies, how far its chord is off level (its trailing edge
+/// above or below its nose by more than that) and how long it is, each
+/// where it is off by more than that, as one sentence naming the fitted
+/// curve first, then the scope; `None` where none is, as the data cannot
+/// tell.
 pub fn chord_off(chord: &Chord, rounding: f64) -> Option<String> {
     let (le, te) = (chord.leading, chord.trailing);
-    if le.norm() <= rounding && (te - spline_fitter::Vec2::new(1.0, 0.0)).norm() <= rounding {
-        return None;
-    }
     let mut chord_parts = Vec::new();
     if (te.y - le.y).abs() > rounding {
-        let angle = (te.y - le.y).atan2(te.x - le.x).to_degrees().abs();
-        chord_parts.push(format!("{} degree{} off level", number(angle, ".3g"), if angle > 1.0 { "s" } else { "" }));
+        chord_parts.push(format!("{} degrees off level", number(chord_angle(chord), ".3g")));
     }
     if (chord.length() - 1.0).abs() > rounding {
         chord_parts.push(format!("{} long", number(chord.length(), ".6g")));
     }
-    let nose = (le.norm() > rounding).then(|| format!("nose lies {} from (0, 0)", number(le.norm(), ".3g")));
-    let chord_text = (!chord_parts.is_empty()).then(|| format!("chord is {}", chord_parts.join(" and ")));
+    let nose = (le.norm() > rounding).then(|| format!("the nose is {} from (0, 0)", number(le.norm(), ".3g")));
+    let chord_text = (!chord_parts.is_empty()).then(|| format!("the chord is {}", chord_parts.join(" and ")));
+    // The clauses joined with commas and a final "and": the chord's two
+    // parts share theirs.
     let text = match (nose, chord_text) {
-        (Some(n), Some(c)) => format!("The curve's {n}, and its {c}."),
-        (Some(n), None) => format!("The curve's {n}."),
-        (None, Some(c)) => format!("The curve's {c}."),
-        // Each within the rounding, the trailing edge not.
-        (None, None) => format!("The curve's trailing edge lies {} from (1, 0).", number((te - spline_fitter::Vec2::new(1.0, 0.0)).norm(), ".3g")),
+        (Some(n), Some(c)) if chord_parts.len() > 1 => format!("{n}, {c}"),
+        (Some(n), Some(c)) => format!("{n} and {c}"),
+        (Some(t), None) | (None, Some(t)) => t,
+        (None, None) => return None,
     };
-    Some(text)
+    Some(format!("On the fitted curve, {text}. This moves this run only."))
+}
+
+/// How far `chord` is off level, in degrees, whichever way.
+fn chord_angle(chord: &Chord) -> f64 {
+    let d = chord.trailing - chord.leading;
+    d.y.atan2(d.x).to_degrees().abs()
+}
+
+/// What the message log says of a run normalized and aligned on `chord`,
+/// the chord of its curve before.
+pub fn transformed_words(run: u32, chord: &Chord) -> String {
+    format!(
+        "Run {run} normalized and aligned to its fitted curve (nose {} from (0, 0), chord {} degrees off level and {} long before).",
+        number(chord.leading.norm(), ".3g"),
+        number(chord_angle(chord), ".3g"),
+        number(chord.length(), ".6g")
+    )
+}
+
+/// Whether `points` lie at unit chord: their chord (the farthest point
+/// from the trailing-edge midpoint to that midpoint) within the load
+/// window's tolerance, 5e-3, of (0, 0) to (1, 0), as Normalize and Align
+/// leave them or a file is written so. Only then does the fitted curve's
+/// chord tell something the data do not: of points in their own units,
+/// the numbers would only say the outline is not normalized.
+fn data_at_unit_chord(points: &[spline_fitter::Vec2]) -> bool {
+    Chord::of(points).is_some_and(|c| c.leading.norm() <= 5e-3 && (c.trailing - spline_fitter::Vec2::new(1.0, 0.0)).norm() <= 5e-3)
 }
 
 /// A search's message in plain words, as a sentence: what stopped it.
@@ -239,6 +293,9 @@ struct Content {
     sub: Vec<String>,
     what: Option<String>,
     verdict: Option<Verdict>,
+    /// Of a transformed run: that it is shown so ([`SHOWN_TRANSFORMED`]),
+    /// with Revert.
+    transformed: bool,
     notices: Vec<Notice>,
     groups: Vec<Group>,
 }
@@ -506,8 +563,8 @@ impl App {
     /// fixes known to work: a tolerance below the data's rounding (Use
     /// Auto tolerance), a tolerance missed (Show the point, Use the next
     /// 1-2-5 step the fit meets as the tolerance), a cancelled fit (Fit
-    /// again), a curve whose chord does not run from (0, 0) to (1, 0)
-    /// (Place on the curve's chord).
+    /// again), the curve of a run whose chord does not run from (0, 0) to
+    /// (1, 0) (Normalize and align, that run alone).
     pub fn notices(&self) -> Vec<Notice> {
         let mut notices = Vec::new();
         if self.fitting() || self.fit_failed().is_some() {
@@ -569,23 +626,21 @@ impl App {
             }
             notices.push(Notice { text, actions });
         }
-        // The curve's chord off (0, 0) to (1, 0) by more than the data's
-        // rounding (half a unit of their last decimal; the data cannot tell
-        // less, and 1e-12 is the map's own rounding).
-        let key = fit_key(fit);
-        let chord = match self.report_panel.as_ref().filter(|p| p.key == key) {
-            Some(panel) => panel.chord,
-            None => Chord::of_curves(&fit.curves()),
-        };
-        let rounding = (0.5 * 10f64.powi(-airfoil.precision)).max(1e-12);
-        if let Some(off) = chord.as_ref().and_then(|c| chord_off(c, rounding)) {
-            notices.push(Notice {
-                text: format!(
-                    "{off} Place on the curve's chord turns, moves and scales the points and every run of {} with it, so the nose is at (0, 0) and the trailing edge at (1, 0); undo does not take it back.",
-                    airfoil.display_name()
-                ),
-                actions: vec![("Place on the curve's chord".into(), NoticeAction::PlaceOnChord)],
-            });
+        // The shown run's curve's chord off (0, 0) to (1, 0) by more than
+        // the data's rounding (half a unit of their last decimal; the data
+        // cannot tell less, and 1e-12 is the map's own rounding), where the
+        // data lie at unit chord. A run already transformed says so in the
+        // report instead.
+        if self.projects.shown().is_some_and(|r| r.transform.is_none()) && data_at_unit_chord(&airfoil.coordinates) {
+            let key = fit_key(fit);
+            let chord = match self.report_panel.as_ref().filter(|p| p.key == key) {
+                Some(panel) => panel.chord,
+                None => Chord::of_curves(&fit.curves()),
+            };
+            let rounding = (0.5 * 10f64.powi(-airfoil.precision)).max(1e-12);
+            if let Some(text) = chord.as_ref().and_then(|c| chord_off(c, rounding)) {
+                notices.push(Notice { text, actions: vec![(NORMALIZE_AND_ALIGN.into(), NoticeAction::NormalizeAndAlign)] });
+            }
         }
         notices
     }
@@ -641,7 +696,8 @@ impl App {
                     self.fit_requested = true;
                 }
             }
-            NoticeAction::PlaceOnChord => self.place_on_curve_chord(),
+            NoticeAction::NormalizeAndAlign => self.normalize_and_align(),
+            NoticeAction::RevertTransform => self.revert_transform(),
         }
     }
 
@@ -803,6 +859,7 @@ impl App {
             },
         };
         c.verdict = self.verdict();
+        c.transformed = self.projects.shown().is_some_and(|r| r.transform.is_some());
         c.notices = self.notices();
         // A search's own facts, as the explorer's info box gave them.
         if search_row.is_some() && !info.pairs.is_empty() {
@@ -1112,6 +1169,14 @@ fn report_header(ui: &mut Ui, p: &Palette, c: &Content) -> Option<NoticeAction> 
         });
     }
     let mut chosen = None;
+    if c.transformed {
+        ui.add_space(size::LABEL_GAP);
+        ui.add(egui::Label::new(reading(SHOWN_TRANSFORMED, p.ink)).wrap());
+        ui.add_space(size::CONTROL_GAP);
+        if widgets::push_button(ui, p, true, REVERT).on_hover_text(REVERT_TIP).clicked() {
+            chosen = Some(NoticeAction::RevertTransform);
+        }
+    }
     for notice in &c.notices {
         ui.add_space(size::LABEL_GAP);
         chosen = chosen.or(notice_block(ui, p, notice, None));
@@ -1185,7 +1250,11 @@ pub fn notice_block(ui: &mut Ui, p: &Palette, notice: &Notice, rows: Option<usiz
                         ui.spacing_mut().item_spacing.x = size::CONTROL_GAP;
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                         for (label, action) in row {
-                            if widgets::push_button(ui, p, true, label).clicked() {
+                            let mut button = widgets::push_button(ui, p, true, label);
+                            if let Some(tip) = action.tooltip() {
+                                button = button.on_hover_text(tip);
+                            }
+                            if button.clicked() {
                                 chosen = Some(*action);
                             }
                         }
@@ -1332,9 +1401,11 @@ mod tests {
         assert_eq!(place_of(&today, &today.junctions[0]), "at the nose");
     }
 
-    /// The placing notice says what of the curve's chord is off (0, 0) to
-    /// (1, 0) by more than the data's rounding, and nothing within it: the
-    /// data cannot tell.
+    /// The Normalize and align notice says what of the fitted curve's
+    /// chord is off (0, 0) to (1, 0) by more than the data's rounding, in
+    /// the words given it (the clauses joined with commas and a final
+    /// "and"), and nothing within it: the data cannot tell. The message log
+    /// says all three values before.
     #[test]
     fn a_chord_is_off_only_above_the_rounding() {
         use spline_fitter::Vec2;
@@ -1342,13 +1413,51 @@ mod tests {
         let rounding = 5e-7;
         assert_eq!(chord_off(&chord((0.0, 0.0), (1.0, 0.0)), rounding), None);
         assert_eq!(chord_off(&chord((4e-7, -2e-7), (1.0 + 3e-7, 2e-7)), rounding), None);
-        assert_eq!(chord_off(&chord((0.0, 6e-7), (1.0, 6e-7)), rounding).as_deref(), Some("The curve's nose lies 6e-07 from (0, 0)."));
+        // Each part within the rounding, the trailing edge's two together
+        // too: nothing the data can tell.
+        assert_eq!(chord_off(&chord((0.0, 0.0), (1.0 + 4e-7, 4e-7)), rounding), None);
+        assert_eq!(
+            chord_off(&chord((0.0, 6e-7), (1.0, 6e-7)), rounding).as_deref(),
+            Some("On the fitted curve, the nose is 6e-07 from (0, 0). This moves this run only.")
+        );
         assert_eq!(
             chord_off(&chord((-4.6e-4, 0.0043), (1.0, 0.0)), rounding).as_deref(),
-            Some("The curve's nose lies 0.00432 from (0, 0), and its chord is 0.246 degree off level and 1.00047 long.")
+            Some("On the fitted curve, the nose is 0.00432 from (0, 0), the chord is 0.246 degrees off level and 1.00047 long. This moves this run only.")
         );
-        assert_eq!(chord_off(&chord((0.0, 0.0), (250.0, 0.0)), 5e-4).as_deref(), Some("The curve's chord is 250 long."));
-        // Each part within the rounding, but not the trailing edge.
-        assert_eq!(chord_off(&chord((0.0, 0.0), (1.0 + 4e-7, 4e-7)), rounding).as_deref(), Some("The curve's trailing edge lies 5.66e-07 from (1, 0)."));
+        assert_eq!(
+            chord_off(&chord((0.0, 0.001), (1.5, 0.001)), rounding).as_deref(),
+            Some("On the fitted curve, the nose is 0.001 from (0, 0) and the chord is 1.5 long. This moves this run only.")
+        );
+        assert_eq!(chord_off(&chord((0.0, 0.0), (250.0, 0.0)), 5e-4).as_deref(), Some("On the fitted curve, the chord is 250 long. This moves this run only."));
+        let (sin, cos) = 2f64.to_radians().sin_cos();
+        assert_eq!(
+            chord_off(&chord((0.0, 0.0), (cos, sin)), rounding).as_deref(),
+            Some("On the fitted curve, the chord is 2 degrees off level. This moves this run only.")
+        );
+        assert_eq!(
+            chord_off(&chord((0.0, 0.0), (2.0 * cos, 2.0 * sin)), rounding).as_deref(),
+            Some("On the fitted curve, the chord is 2 degrees off level and 2 long. This moves this run only.")
+        );
+        assert_eq!(
+            transformed_words(7, &chord((-4.6e-4, 0.0043), (1.0, 0.0))),
+            "Run 7 normalized and aligned to its fitted curve (nose 0.00432 from (0, 0), chord 0.246 degrees off level and 1.00047 long before)."
+        );
+    }
+
+    /// The notice is for data at unit chord, within 5e-3 of (0, 0) to
+    /// (1, 0) by their farthest point: not for points in their own units.
+    #[test]
+    fn only_data_at_unit_chord_are_offered_the_curves_chord() {
+        use spline_fitter::Vec2;
+        let unit = spline_fitter::bspline_varpro::airfoil::Naca4::new("4415", true).unwrap().points(41);
+        let chord = Chord::of(&unit).unwrap();
+        let placed: Vec<Vec2> = unit.iter().map(|&p| chord.place(p)).collect();
+        assert!(data_at_unit_chord(&placed));
+        assert!(data_at_unit_chord(&placed.iter().map(|&p| p + Vec2::new(0.004, 0.0)).collect::<Vec<_>>()));
+        assert!(!data_at_unit_chord(&placed.iter().map(|&p| p + Vec2::new(0.006, 0.0)).collect::<Vec<_>>()));
+        assert!(!data_at_unit_chord(&placed.iter().map(|&p| p * 250.0).collect::<Vec<_>>()), "millimetres");
+        assert!(!data_at_unit_chord(&placed.iter().map(|&p| p * 100.0).collect::<Vec<_>>()), "percent");
+        let (sin, cos) = 3f64.to_radians().sin_cos();
+        assert!(!data_at_unit_chord(&placed.iter().map(|&p| Vec2::new(cos * p.x - sin * p.y, sin * p.x + cos * p.y)).collect::<Vec<_>>()), "tilted");
     }
 }

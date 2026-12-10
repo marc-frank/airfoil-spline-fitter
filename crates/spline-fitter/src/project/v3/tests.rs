@@ -13,7 +13,7 @@ const GOLDEN: &[u8] = include_bytes!("../../../tests/fixtures/format3.asfproj");
 
 /// The head of a small file, open for its airfoils.
 const HEAD: &str =
-    r#"{"format_version":"3.0.0","created":"","saved":"","app":"","platform":"","next_run":1,"next_search":1,"#;
+    r#"{"format_version":3,"created":"","saved":"","app":"","platform":"","next_run":1,"next_search":1,"#;
 
 /// The project of a file of format 3, read at once.
 fn read(bytes: &[u8]) -> Result<ProjectFile> {
@@ -198,6 +198,7 @@ fn golden() -> ProjectFile {
         cut: Some(cut),
         result: curve(),
         loss_history: vec![],
+        transform: None,
     };
 
     let mut run1 = plain(1, &naca, "2026-12-07T10:13:02.114502+01:00", settings(5, 2, ContinuityMode::G2, OptimizerType::VarPro), cut(&[4], &[]));
@@ -226,6 +227,8 @@ fn golden() -> ProjectFile {
     let mut run2 = plain(2, &naca, "2026-12-07T10:20:45.903311+01:00", (config, options), cut(&[], &[]));
     run2.result = fitted(vec![points(&[1.0, 0.00126, 0.58, 0.0768, 0.02, 0.0496, 0.02, -0.0496, 0.58, -0.0768, 1.0, -0.00126])], None, (0.0021173, 1, 0.0009), "");
     run2.loss_history = history(&[0.0021173], &[0.0009]);
+    // Normalized and aligned on its curve's chord.
+    run2.transform = Some(Chord { leading: Vec2::new(0.05499999999999998, 4.336808689942018e-19), trailing: Vec2::new(1.0, 0.0) });
     run2.result.report = Some(measured(
         &run2.result,
         (0.0048112, None, 0.0019874, &[0.0048112]),
@@ -289,6 +292,7 @@ fn golden() -> ProjectFile {
             cut: search.cut.clone(),
             result,
             loss_history,
+            transform: None,
         }
     };
     let mut result = fitted(vec![points(&[1.0, 0.0, -0.21, 0.0904, -0.21, -0.0904, 1.0, 0.0])], None, (0.0041, 3, 0.0228), "");
@@ -315,14 +319,15 @@ fn golden() -> ProjectFile {
         4,
         &search.optimization_config,
     ));
-    let fit5 = fit(5, result, history(&[0.0035, 0.00071, 0.00021, 0.00018], &[0.009, 0.019, 0.029, 0.0385]));
+    let mut fit5 = fit(5, result, history(&[0.0035, 0.00071, 0.00021, 0.00018], &[0.009, 0.019, 0.029, 0.0385]));
+    fit5.transform = Some(Chord { leading: Vec2::new(0.12513856594135758, 0.0010105427152976819), trailing: Vec2::new(1.0, 0.0) });
 
     ProjectFile {
         created: "2026-12-07T10:12:40.118734+01:00".into(),
         saved: "2026-12-07T11:02:13.903215+01:00".into(),
         app: "0.3.0".into(),
         platform: "Windows".into(),
-        read_version: Some("3.0.0".into()),
+        read_version: Some(FORMAT_VERSION.into()),
         next_run: 6,
         next_search: 2,
         airfoils: vec![naca, wedge],
@@ -805,6 +810,7 @@ impl Dice {
             cut,
             result,
             loss_history: self.history(),
+            transform: None,
         }
     }
 
@@ -862,6 +868,7 @@ impl Dice {
                 cut: search.cut.clone(),
                 result,
                 loss_history: self.history(),
+                transform: None,
             });
         }
         match self.one_in(4) {
@@ -1104,7 +1111,7 @@ fn the_largest_counter_gives_no_number() {
 /// Empty lists stay on their line.
 #[test]
 fn empty_lists_stay_on_their_line() {
-    let head = "{\"format_version\":\"3.0.0\",
+    let head = "{\"format_version\":3,
 \"created\":\"c\",
 \"saved\":\"s\",
 \"app\":\"0.3.0\",
@@ -1510,6 +1517,19 @@ fn every_refusal_names_its_place() {
         ),
         // Curves: of their settings' degree, each section a B-spline.
         (golden_edit("{\"number\":2,", "\"curve\":{\"degree\":3", "\"curve\":{\"degree\":2"), "Airfoil 1 (naca0012), run 2 curve: it is of degree 2, but its settings are of degree 3."),
+        // A transform: two finite points that are not one.
+        (
+            golden_edit("{\"number\":2,", "\"trailing_edge\":[1.0,0.0]", "\"trailing_edge\":[0.05499999999999998,4.336808689942018e-19]"),
+            "Airfoil 1 (naca0012), run 2 transform: its nose and trailing edge are one point.",
+        ),
+        (
+            golden_edit("{\"number\":5,", "\"trailing_edge\":[1.0,0.0]", "\"trailing_edge\":[\"Infinity\",0.0]"),
+            "Airfoil 2 (wedge10), search 1, fit 5 transform: its nose and trailing edge must be finite points.",
+        ),
+        (
+            golden_edit("{\"number\":2,", "\"trailing_edge\":[1.0,0.0]", "\"trailing_edge\":null"),
+            "Airfoil 1 (naca0012), run 2 transform.trailing_edge: invalid type: null, expected a list.",
+        ),
         (
             golden_edit("{\"number\":5,", "1.0,1.0,1.0,1.0]]", "1.0,1.0,1.0,0.9]]"),
             "Airfoil 2 (wedge10), search 1, fit 5 curve: section 1 is no curve of degree 3 (Knot vector must be nondecreasing.).",
@@ -1626,7 +1646,7 @@ fn every_refusal_names_its_place() {
         (format!("{HEAD}\"airfoils\":7}}"), "Head airfoils: invalid type: integer `7`, expected a list."),
         (format!("{HEAD}\"airfoils\":[{{\"name\":\"\",\"file\":\"x\",\"decimals\":4,\"points\":[0,0,1,1],\"runs\":{{}}}}]}}"), "Airfoil 1 (x) runs: invalid type: map, expected a list."),
         (format!("{HEAD}\"next\":1}}"), "Head: missing field `airfoils`."),
-        (golden_edit("{\"format_version\"", "\"3.0.0\"", "3"), "Head format_version: invalid type: integer `3`, expected a string."),
+        (golden_edit("{\"format_version\"", "3", "3.0"), "Head format_version: invalid type: floating point `3.0`, expected the integer 3 or a version text."),
     ];
     for (text, expected) in &cases {
         assert_eq!(refusal(text), *expected);
@@ -1768,9 +1788,18 @@ fn files_go_to_the_reader_of_their_format() {
     assert_eq!(message(b" \n{ \"format_version\" : \"x.y\" }"), "Project file version 'x.y' is not valid.");
     assert_eq!(message(b"{\"format_version\":4.5}"), "Project file version 4.5 is not supported. Please update the application.");
     assert_eq!(message(b"{\"created\":\"\",\"format_version\":\"3.0.0\"}"), "A project of format 3 must begin with its format_version.");
-    // A later minor version is read, the keys it adds skipped.
-    let later = golden_edit("{\"format_version\"", "\"3.0.0\"", "\"3.7.2\"");
-    assert_eq!(read(later.as_bytes()).unwrap(), ProjectFile { read_version: Some("3.7.2".into()), ..golden() });
+    // The version is the integer 3, which the writer writes. A file of
+    // the texts it was written with before ("3.0.0") is read as format 3,
+    // also of a later minor version (its keys skipped), and written with
+    // the integer.
+    assert!(golden_text().starts_with("{\"format_version\":3,\n"));
+    for version in ["\"3.0.0\"", "\"3.7.2\""] {
+        let before = golden_edit("{\"format_version\"", "3", version);
+        let p = read(before.as_bytes()).unwrap();
+        assert_eq!(p, ProjectFile { read_version: Some(version.trim_matches('"').into()), ..golden() });
+        assert_eq!(project_bytes(&p).unwrap(), GOLDEN);
+    }
+    assert_eq!(message(b"{\"format_version\":4,\"x\":1}"), "Project file version 4 is not supported. Please update the application.");
     // A file of release 0.2, and one of the first, which had no version:
     // both imported.
     let older = crate::project::import::tests::older();
@@ -1830,6 +1859,11 @@ fn first_format() -> String {
 fn release_0_2_refuses_format_3() {
     assert_eq!(
         crate::project::legacy::parse_project(golden_text()).unwrap_err().0,
+        "Project file version 3 is not supported. Please update the application."
+    );
+    let before = golden_edit("{\"format_version\"", "3", "\"3.0.0\"");
+    assert_eq!(
+        crate::project::legacy::parse_project(&before).unwrap_err().0,
         "Project file version 3.0.0 is not supported. Please update the application."
     );
 }
@@ -1849,7 +1883,8 @@ fn what_goes_without_saying_is_filled_as_fitting_fills_it() {
             Some(search) => &p.search(search).unwrap().optimization_config,
             None => &run.optimization_config,
         };
-        let sections = p.sections_of(run).unwrap().sections;
+        // As it was fitted, whatever its transform.
+        let sections = p.sections_of(&Run { transform: None, ..(**run).clone() }).unwrap().sections;
         let fresh = fit_report_for(&sections, &run.result, Some(airfoil.outline.precision), options.tolerance, options.tolerance_metric);
         let read = run.result.report.as_ref().unwrap();
         let echoes = |r: &Report| {
@@ -1952,6 +1987,13 @@ fn the_writer_refuses_what_the_reader_would() {
         (
             Box::new(|p: &mut ProjectFile| Arc::make_mut(&mut p.runs[0]).result.section_knots[0].reverse()),
             "Save failed: Airfoil 1 (naca0012), run 1 curve: section 1 is no curve of degree 3 (Knot vector must be nondecreasing.).",
+        ),
+        (
+            Box::new(|p: &mut ProjectFile| {
+                let at = Vec2::new(0.5, 0.0);
+                Arc::make_mut(&mut p.runs[1]).transform = Some(crate::geometry::Chord { leading: at, trailing: at });
+            }),
+            "Save failed: Airfoil 1 (naca0012), search 1, fit 2 transform: its nose and trailing edge are one point.",
         ),
         (
             Box::new(|p: &mut ProjectFile| Arc::make_mut(&mut p.runs[0]).spline_config.junction_continuity = vec!["X9".into()]),

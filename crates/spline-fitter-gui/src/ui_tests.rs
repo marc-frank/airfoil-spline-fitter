@@ -4756,7 +4756,7 @@ fn saving_over_an_older_file_asks_first() {
     assert!(h.state().dialog.is_none());
     assert_eq!(h.state().status, saved);
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.starts_with("{\"format_version\":\"3.0.0\","), "{}", &text[..80]);
+    assert!(text.starts_with("{\"format_version\":3,"), "{}", &text[..80]);
     assert_eq!(read_project(&path).runs.len(), h.state().projects.runs().len());
     // Asked once: the next Save saves at once.
     h.state_mut().set_status("");
@@ -9329,62 +9329,133 @@ fn a_notice_says_what_to_do_next() {
     h.run_steps(2);
 }
 
-/// After a fit of an airfoil whose curve's chord does not run from (0, 0)
-/// to (1, 0) (a cambered section in millimetres, turned), the report
-/// recommends placing it on that chord, and saying how far off it is; the
-/// button places the points and the run with the one map, so the shown
-/// curve's nose is at (0, 0) and its trailing edge at (1, 0) to 1e-12, its
-/// deviations in chords hold to 1e-12, the decimals scale, the status line
-/// and the message log say what was done and the notice is gone. Undo,
-/// which takes back settings, leaves it placed.
+/// After a fit of an airfoil at unit chord whose curve's chord does not
+/// run from (0, 0) to (1, 0) (a cambered section, 6 decimals), the report
+/// offers Normalize and align to curve for that run alone, saying what is
+/// off in the owner's words; points in their own units (millimetres,
+/// turned) are offered nothing. The button transforms the shown run on
+/// its own curve's chord: its curve's nose is shown at (0, 0) and its
+/// trailing edge at (1, 0) to 1e-12, its data with it, so its deviations
+/// in chords hold to 1e-12; the airfoil's stored points and the other run
+/// stay as they were, the transform saves and reads back, the status line
+/// and the message log say what was done, the notice is gone and the
+/// report says the run is shown transformed. Revert shows the run exactly
+/// as fitted again, and the notice is back.
 #[test]
-fn a_fit_recommends_placing_the_airfoil_on_its_curves_chord() {
+fn normalize_and_align_transforms_the_shown_run_alone() {
+    use crate::report::{NoticeAction, NORMALIZE_AND_ALIGN, NORMALIZE_AND_ALIGN_TIP, REVERT, SHOWN_TRANSFORMED};
     use egui_kittest::kittest::Queryable;
     use spline_fitter::geometry::Chord;
     use spline_fitter::Vec2;
+    let offered = |app: &App| app.notices().into_iter().find(|n| n.actions.iter().any(|(_, a)| *a == NoticeAction::NormalizeAndAlign));
+    let fit = |h: &mut Harness<'static, App>, count: usize| {
+        h.state_mut().settings.control_points.value.set(count);
+        h.run_steps(2);
+        h.state_mut().on_fit();
+        finish(h);
+    };
     let mut h = harness();
-    let (sin, cos) = 0.1f64.sin_cos();
     let unit = spline_fitter::bspline_varpro::airfoil::Naca4::new("4415", true).unwrap().points(41);
+    // In millimetres and turned: the numbers would only say the outline is
+    // not normalized.
+    let (sin, cos) = 0.1f64.sin_cos();
     let mm: Vec<Vec2> = unit
         .iter()
         .map(|q| Vec2::new(30.0, 8.0) + 250.0 * Vec2::new(cos * q.x - sin * q.y, sin * q.x + cos * q.y))
         .map(|p| p.map(|v| (v * 1e3).round_ties_even() / 1e3))
         .collect();
-    assert!(h.state_mut().set_airfoil(mm.clone(), "naca4415_mm", "NACA 4415", 3, "", "Created"));
-    h.state_mut().settings.control_points.value.set(12);
-    h.run_steps(2);
-    h.state_mut().on_fit();
-    finish(&mut h);
-    let fit = h.state().fit.clone().unwrap();
-    let chord = Chord::of_curves(&fit.curves()).unwrap();
-    let notices = h.state().notices();
-    let texts: Vec<&str> = notices.iter().map(|n| n.text.as_str()).collect();
-    let notice = notices.iter().find(|n| n.actions.iter().any(|(_, a)| *a == crate::report::NoticeAction::PlaceOnChord)).unwrap_or_else(|| panic!("{texts:?}"));
-    assert!(notice.text.starts_with("The curve's nose lies ") && notice.text.contains(" from (0, 0), and its chord is 5.46 degrees off level and 250"), "{}", notice.text);
-    assert_eq!(notice.actions[0].0, "Place on the curve's chord");
-    let before = fit.report.clone().unwrap();
-    shot(&mut h, "place_on_chord_notice");
-    h.get_by_label("Place on the curve's chord").click();
+    assert!(h.state_mut().set_airfoil(mm, "naca4415_mm", "NACA 4415", 3, "", "Created"));
+    fit(&mut h, 12);
+    assert!(offered(h.state()).is_none(), "{:?}", h.state().notices());
+    // At unit chord by its farthest point, 6 decimals.
+    let placed = Chord::of(&unit).unwrap();
+    let data: Vec<Vec2> = unit.iter().map(|&q| placed.place(q).map(|v| (v * 1e6).round_ties_even() / 1e6)).collect();
+    assert!(h.state_mut().set_airfoil(data.clone(), "naca4415", "NACA 4415", 6, "", "Created"));
+    // Two runs of the airfoil; the second is shown.
+    fit(&mut h, 10);
+    fit(&mut h, 12);
+    assert_eq!(h.state().projects.shown_run, Some(3));
+    let other = h.state().projects.run(2).unwrap().clone();
+    let stored = h.state().projects.run(3).unwrap().clone();
+    let fitted = h.state().fit.clone().unwrap();
+    assert_eq!(fitted, stored.result);
+    let chord = Chord::of_curves(&fitted.curves()).unwrap();
+    let notice = offered(h.state()).unwrap_or_else(|| panic!("{:?}", h.state().notices()));
+    assert_eq!(Some(notice.text.clone()), crate::report::chord_off(&chord, 5e-7));
+    assert!(notice.text.starts_with("On the fitted curve, the nose is ") && notice.text.ends_with(". This moves this run only."), "{}", notice.text);
+    assert_eq!(notice.actions, [(NORMALIZE_AND_ALIGN.to_string(), NoticeAction::NormalizeAndAlign)]);
+    assert_eq!(NoticeAction::NormalizeAndAlign.tooltip(), Some(NORMALIZE_AND_ALIGN_TIP));
+    assert!(h.query_by_label(SHOWN_TRANSFORMED).is_none());
+    shot(&mut h, "normalize_and_align_notice");
+    h.get_by_label(NORMALIZE_AND_ALIGN).click();
     h.run_steps(3);
     let app = h.state();
-    let placed = app.fit.clone().unwrap();
-    let on = Chord::of_curves(&placed.curves()).unwrap();
+    let run = app.projects.run(3).unwrap().clone();
+    assert_eq!(run.transform, Some(chord));
+    assert_eq!(run.result, stored.result, "the curve is stored as fitted");
+    let shown = app.fit.clone().unwrap();
+    let on = Chord::of_curves(&shown.curves()).unwrap();
     assert!(on.leading.norm() < 1e-12 && (on.trailing - Vec2::new(1.0, 0.0)).norm() < 1e-12, "{on:?}");
+    // The data with the curve, by the one map.
     let airfoil = app.airfoil.as_ref().unwrap();
-    assert!(airfoil.coordinates.iter().zip(&mm).all(|(p, q)| *p == chord.place(*q)), "the points with the curve");
-    assert_eq!(airfoil.precision, 5, "3 decimals in millimetres at a chord of 250");
-    assert_eq!(app.projects.shown_run, Some(1));
-    assert!(app.projects.modified);
-    let again = spline_fitter::analysis::fit_report(&airfoil.sections, &placed, Some(airfoil.precision), None);
+    assert!(airfoil.coordinates.iter().zip(&data).all(|(p, q)| *p == chord.place(*q)), "the points with the curve");
+    assert_eq!(airfoil.precision, 6);
+    let before = fitted.report.clone().unwrap();
+    let again = spline_fitter::analysis::fit_report(&airfoil.sections, &shown, Some(airfoil.precision), None);
     assert!((again.max_deviation - before.max_deviation).abs() < 1e-12, "{} {}", again.max_deviation, before.max_deviation);
     assert!((again.rms_deviation - before.rms_deviation).abs() < 1e-12);
-    assert!(app.notices().iter().all(|n| n.actions.iter().all(|(_, a)| *a != crate::report::NoticeAction::PlaceOnChord)), "the notice is gone");
-    assert_eq!(app.status.as_str(), "Placed naca4415_mm and its run on the curve's chord of run 1: turned by -5.46 degrees, its chord of 250.12 scaled to 1, 5 decimals");
-    assert!(app.messages.text(false).contains(&app.status));
-    shot(&mut h, "place_on_chord_placed");
-    h.state_mut().undo();
+    // The airfoil's points and the other run as they were.
+    let file = app.projects.file.as_ref().unwrap();
+    assert_eq!(file.airfoils[1].outline.coordinates, data);
+    assert_eq!(file.run(2).unwrap(), &other);
+    assert!(app.projects.modified);
+    // Saved and read back, with the transform.
+    let bytes = spline_fitter::project::v3::project_bytes(file).unwrap();
+    let spline_fitter::project::v3::Opened::Format3(reader) = spline_fitter::project::v3::open(bytes).unwrap() else { panic!("format 3") };
+    let read = reader.finish().unwrap().project;
+    assert_eq!(read.run(3).unwrap().transform, Some(chord));
+    assert_eq!(read.run(2).unwrap().transform, None);
+    // Said, and the notice gone; the report says how the run is shown.
+    assert!(offered(app).is_none(), "{:?}", app.notices());
+    assert_eq!(app.status.as_str(), "Run 3 normalized and aligned to its fitted curve.");
+    let said = crate::report::transformed_words(3, &chord);
+    assert!(said.starts_with("Run 3 normalized and aligned to its fitted curve (nose "), "{said}");
+    assert!(app.messages.text(false).contains(&said));
+    assert!(h.query_by_label(SHOWN_TRANSFORMED).is_some());
+    // The profile and the trace draw the points as the run shows them.
+    assert_eq!(app.main_plot.data(), airfoil.coordinates.as_slice());
+    shot(&mut h, "normalize_and_align_applied");
+    // The other run shows the points as they are stored, and this one
+    // shows them transformed again.
+    h.state_mut().show_run(&other);
     h.run_steps(2);
-    assert_eq!(h.state().airfoil.as_ref().unwrap().precision, 5, "undo takes back settings, not the placing");
+    assert_eq!(h.state().main_plot.data(), data.as_slice());
+    assert_eq!(h.state().fit.as_ref(), Some(&other.result));
+    let second = h.state().projects.run(3).unwrap().clone();
+    h.state_mut().show_run(&second);
+    h.run_steps(2);
+    assert_eq!(h.state().fit.as_ref().map(|f| &f.section_control_points), Some(&shown.section_control_points));
+    assert_eq!(h.state().main_plot.data().first(), Some(&chord.place(data[0])));
+    // A fit with a transformed run on screen is of the points as stored,
+    // and its run is not transformed.
+    fit(&mut h, 14);
+    let app = h.state();
+    let fourth = app.projects.run(4).unwrap();
+    assert_eq!((fourth.transform, fourth.airfoil), (None, other.airfoil));
+    assert_eq!(app.projects.file.as_ref().unwrap().airfoils.len(), 2);
+    assert_eq!(app.main_plot.data(), data.as_slice());
+    assert_eq!(app.airfoil.as_ref().unwrap().precision, 6);
+    h.state_mut().show_run(&second);
+    h.run_steps(3);
+    h.get_by_label(REVERT).click();
+    h.run_steps(3);
+    let app = h.state();
+    assert_eq!(app.projects.run(3).unwrap(), &stored, "the run as it was");
+    assert_eq!(app.fit.as_ref(), Some(&stored.result));
+    assert_eq!(app.airfoil.as_ref().unwrap().coordinates, data);
+    assert_eq!(app.status.as_str(), "Run 3 reverted to the airfoil's points as they are.");
+    assert!(offered(app).is_some());
+    assert!(h.query_by_label(SHOWN_TRANSFORMED).is_none());
 }
 
 /// The floating notice covers none of the airfoil: its points and curve
@@ -11886,6 +11957,10 @@ fn every_tab_stop_of_the_window_shows_the_keys() {
     let plots: Vec<egui::Rect> = [Some(regions.profile), regions.trace].into_iter().flatten().collect();
     let mut before = marks(&h);
     let mut seen = Vec::new();
+    // The stop before: its border goes with the keys, so a border where it
+    // was is the next stop's own where the column scrolled that one into
+    // its place (consecutive group heads at the column's foot).
+    let mut last: Option<egui::Rect> = None;
     for _ in 0..200 {
         key(&mut h, egui::Key::Tab, egui::Modifiers::NONE);
         // A scroll into view glides.
@@ -11900,13 +11975,14 @@ fn every_tab_stop_of_the_window_shows_the_keys() {
         let chart = report.contains_rect(at) && at.height() > 60.0;
         if plot || chart || at.top() < crate::theme::size::BAR_HEIGHT - 2.0 {
             before = now;
+            last = Some(at);
             continue;
         }
         if report.contains(at.center()) {
             assert!(at.bottom() <= report.bottom() + 0.5 && at.top() >= report.top(), "{id:?} at {at:?} out of view in the report column {report:?}");
         }
         let near = at.expand2(egui::vec2(crate::theme::size::CELL_PADDING + 0.5, crate::theme::size::CONTROL_HEIGHT / 2.0));
-        let shown: Vec<_> = now.iter().filter(|m| !before.contains(m)).collect();
+        let shown: Vec<_> = now.iter().filter(|m| !before.contains(m) || (Some(m.0) == last && m.0 == at)).collect();
         assert!(
             shown.iter().any(|(r, width, color)| *width == 1.0 && (*color == edge || *color == ink) && near.intersects(*r)),
             "the stop {id:?} at {at:?} shows no border of its own with the keys: {shown:?}"
@@ -11914,6 +11990,7 @@ fn every_tab_stop_of_the_window_shows_the_keys() {
         // A ring is a rectangle; a line (a field's caret) is not one.
         assert!(!shown.iter().any(|m| m.1 >= crate::theme::Line::Thick.width() && m.0.width() > 0.0 && m.0.height() > 0.0), "a ring with {id:?} at {at:?}: {shown:?}");
         before = now;
+        last = Some(at);
     }
     assert!(seen.len() > 80, "{} stops", seen.len());
 }
@@ -11966,4 +12043,38 @@ fn the_runs_export_as_parquet() {
     let names: Vec<String> = meta.schema_descr().root_schema().get_fields().iter().map(|f| f.name().to_string()).collect();
     assert_eq!(names, spline_fitter::runs_parquet::file_columns(&order));
     assert!(names.contains(&"Date".to_string()) && names.last().map(String::as_str) == Some("Max deviation"));
+}
+
+/// With a fit the trace's station axis is along the data's own chord, as
+/// the readout, the report and the log give places: its "0" stands on the
+/// data's leading edge (the point farthest from their trailing-edge
+/// midpoint, where the two sections meet), not on the fitted curve's own
+/// farthest point, which lies elsewhere on a cambered section with few
+/// points at its nose (NACA 4424, 18 a side: the curve's nose is 0.0123
+/// from the data's). The readout of that point says it is the nose.
+#[test]
+fn with_a_fit_the_traces_zero_is_the_datas_nose() {
+    use spline_fitter::geometry::{leading_edge, ChordFrame, Place};
+    let mut h = harness_of(1500.0, 950.0);
+    h.run_steps(2);
+    h.state_mut().new_naca_airfoil("4424", 18, true);
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    let data = h.state().airfoil.as_ref().unwrap().coordinates.clone();
+    let Ok(Place::Point(i)) = leading_edge(&data) else { panic!("a nose point") };
+    assert_eq!(ChordFrame::of(&data).along(data[i]), 0.0);
+    let curve = spline_fitter::geometry::Chord::of_curves(&h.state().fit.as_ref().unwrap().curves()).unwrap();
+    assert!((curve.leading - data[i]).norm() > 1e-3, "the curve's nose is elsewhere: {curve:?} {:?}", data[i]);
+    h.state_mut().probe.pin = Some((i, None));
+    h.run_steps(4);
+    let d = &h.state().trace.drawn;
+    let zero = d.labels.iter().find(|(_, t)| t == "0").map(|l| l.0).expect("a 0 tick");
+    let nose = d.junctions.iter().find(|j| j.1 == "G3").map(|j| j.0.center().x).expect("the junction at the nose");
+    // The marks stand on whole pixels, the tick's label at its place.
+    assert!((zero - nose).abs() < 1.0, "0 at {zero}, the junction at {nose}");
+    assert!((d.hairline.unwrap() - zero).abs() < 1.0, "{:?} {zero}", d.hairline);
+    let readout = d.readout.clone().unwrap();
+    assert!(readout.starts_with("x 0.000, nose"), "{readout}");
+    shot(&mut h, "trace_zero_at_the_nose");
 }

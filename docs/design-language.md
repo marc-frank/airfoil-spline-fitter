@@ -334,7 +334,9 @@ narrower than its gutters (a narrow page in the browser) is not drawn.
   measured along the chord from the leading edge, as every place the app
   names, "x 0.570" included: the same in millimetres, moved or tilted) and
   the leading edge (the design's list to 0.02, with the mockup's 0.01 and
-  0.002, so the stretched nose keeps labels when it is zoomed to) (labelled 0, the side name "Nose" under it), labels in Micro
+  0.002, so the stretched nose keeps labels when it is zoomed to) (labelled 0, the side name "Nose" under it; with a fit too the
+  data's leading edge, where a cut puts its junction, not the fitted
+  curve's own farthest point), labels in Micro
   pencil kept 14 apart, the nose, 1 and 0.4 kept longest and the finest
   dropped first; the end labels stand inside the axis. Under them "Upper
   side", "Nose" (where x/c is below 0.05) and "Lower side", Base pencil,
@@ -758,15 +760,29 @@ never from content. The least window is 880 x 420 (`MIN_WINDOW`).
   - a tolerance below the data's rounding: [Use Auto tolerance];
   - a cancelled fit: [Fit again], which loads its settings (the
     search's, for a fit of a search) and fits them;
-  - a curve whose chord does not run from (0, 0) to (1, 0) by more than
-    the data's rounding: "The curve's nose lies 31.1 from (0, 0), and
-    its chord is 5.46 degrees off level and 250.12 long." and what the
-    button does, "undo does not take it back"; [Place on the curve's
-    chord] places the points and every run of the airfoil on the chord
-    of the shown curve (its nose, the curve's point farthest from the
-    midpoint of its ends, on (0, 0), that midpoint on (1, 0)), and the
-    status line says what was done. It comes last: a fix of the fit comes
-    first.
+  - the fitted curve of the shown run, its points at unit chord (within
+    5e-3, as the load window normalizes and aligns them), whose chord
+    does not run from (0, 0) to (1, 0) by more than the data's rounding:
+    one sentence naming the fitted curve first, only the clauses that
+    are off, then the scope, "On the fitted curve, the nose is 4.6e-04
+    from (0, 0), the chord is 0.246 degrees off level and 1.00047 long.
+    This moves this run only."; [Normalize and align to curve], whose
+    tooltip says what it does ("Transform this run, its curve and its
+    data together, so the fitted curve's nose lands on (0, 0) and its
+    trailing edge on (1, 0). Other runs and the airfoil's points stay as
+    they are."), shows that run alone on its curve's chord (its nose,
+    the curve's point farthest from the midpoint of its ends, on (0, 0),
+    that midpoint on (1, 0)), and the status line says what was done
+    ("Run 3 normalized and aligned to its fitted curve."). Points in
+    their own units get none: the numbers would only say the outline is
+    not normalized. It comes last: a fix of the fit comes first.
+
+  A transformed run is no problem, so it has no notice: its report says,
+  where the notice was, after the verdict, in Reading ink without the
+  alert bar, "Normalized and aligned to its fitted curve. The airfoil's
+  points are unchanged; this run shows them moved with it.", with
+  [Revert] (secondary, its tooltip "Show this run as fitted, on the
+  airfoil's points as they are.") under it.
 
   A fit that failed has no notice: its verdict says it. A cancelled fit's
   notice adds what its verdict does not say: "Fit again runs these

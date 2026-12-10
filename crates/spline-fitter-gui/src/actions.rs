@@ -449,48 +449,53 @@ impl App {
         self.set_status(status);
     }
 
-    /// Places the airfoil on screen on the chord of the shown curve: its
-    /// nose, the curve's point farthest from the midpoint of its ends, to
-    /// (0, 0) and that midpoint to (1, 0), with the one map that moves the
-    /// airfoil's points and every run and search of it
-    /// ([`ProjectFile::place_on_chord`]). The shown run stays shown, placed.
-    /// Not a settings change: undo does not take it back.
-    pub fn place_on_curve_chord(&mut self) {
+    /// Normalize and align to curve (the report's notice): the shown run is
+    /// transformed on the chord of its own fitted curve
+    /// ([`ProjectFile::transform_run`]), so its curve's nose is shown on
+    /// (0, 0) and its trailing edge on (1, 0), its data with it. The
+    /// airfoil's points and the other runs stay as they are; Revert gives
+    /// the run back as fitted. Not a settings change: undo does not take it
+    /// back.
+    pub fn normalize_and_align(&mut self) {
         if self.fitting() {
-            return self.set_status("Cancel the fit (Esc) to place the airfoil on the curve's chord");
+            return self.set_status("Cancel the fit (Esc) to normalize and align the run");
         }
-        let (Some(fit), Some(key)) = (self.fit.as_ref(), self.projects.current) else { return };
-        let Some(chord) = spline_fitter::geometry::Chord::of_curves(&fit.curves()) else { return };
-        let mut unstored = fit.clone();
-        let Some(placed) = self.projects.file.as_mut().and_then(|f| f.place_on_chord(key, &chord)) else { return };
+        let Some(number) = self.projects.shown_run else { return };
+        let Some(file) = self.projects.file.as_mut() else { return };
+        let Some(chord) = file.transform_run(number) else { return };
+        self.transform_changed(number);
+        // The status line says what was done, the message log also where
+        // the curve was.
+        self.messages.add(&crate::report::transformed_words(number, &chord), crate::messages::Kind::Ordinary);
+        self.status = format!("Run {number} normalized and aligned to its fitted curve.");
+        self.status_kind = crate::messages::Kind::Ordinary;
+    }
+
+    /// Revert (the report of a transformed run): the shown run's transform
+    /// is cleared, and it is shown as fitted again.
+    pub fn revert_transform(&mut self) {
+        if self.fitting() {
+            return self.set_status("Cancel the fit (Esc) to revert the run");
+        }
+        let Some(number) = self.projects.shown_run else { return };
+        let Some(file) = self.projects.file.as_mut() else { return };
+        if file.revert_transform(number).is_none() {
+            return;
+        }
+        self.transform_changed(number);
+        self.set_status(format!("Run {number} reverted to the airfoil's points as they are."));
+    }
+
+    /// Run `number`'s transform changed: the project is modified, and the
+    /// run is shown again in its frame, its comparison with it.
+    fn transform_changed(&mut self, number: u32) {
         self.projects.modified = true;
         self.projects.touch();
-        let shown = self.projects.shown_run.and_then(|n| self.projects.file.as_ref()?.run(n)).cloned();
-        self.show_airfoil(key);
-        match &shown {
-            Some(run) => self.show_run(run),
-            // A curve no run keeps goes with the points all the same.
-            None => {
-                unstored.place(|p| chord.place(p));
-                self.fit = Some(unstored);
-                self.show_current_fit();
-            }
+        if let Some(run) = self.projects.run(number).cloned() {
+            self.show_run(&run);
         }
         self.explorer.forget_points();
         self.refresh_comparison();
-        let name = self.projects.airfoil_name(key).to_string();
-        let runs = match placed.runs {
-            0 => String::new(),
-            1 => " and its run".into(),
-            k => format!(" and its {k} runs"),
-        };
-        let of = shown.map(|r| format!(" of run {}", r.number)).unwrap_or_default();
-        self.set_status(format!(
-            "Placed {name}{runs} on the curve's chord{of}: turned by {} degrees, its chord of {} scaled to 1, {} decimals",
-            spline_fitter::formatting::number(placed.turn, ".3g"),
-            spline_fitter::formatting::number(1.0 / placed.scale, ".6g"),
-            placed.precision
-        ));
     }
 
     /// No airfoil on screen: the window as at its start.
