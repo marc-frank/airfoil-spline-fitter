@@ -1238,7 +1238,7 @@ impl App {
             (selected.as_str(), ""),
             ("&Cancel", "Esc"),
             ("&Load settings", "Enter"),
-            ("Restore &default settings", ""),
+            ("&Restore default settings", ""),
             ("Live &preview", ""),
         ];
         let m = MenuLayout::of(ui, &entries).with_submenus();

@@ -902,7 +902,7 @@ never from content. The least window is 880 x 420 (`MIN_WINDOW`).
   (not available with "No project yet: open an airfoil first (Ctrl+O)",
   "The project holds one airfoil", "Select runs or airfoils in the log
   first", or while a fit runs), Cancel (Esc), Load settings (Enter),
-  Restore default settings (D; not available with "These fields hold the
+  Restore default settings (R; not available with "These fields hold the
   default settings", or while a fit runs), Live preview
   (Minimal, Moderate, Detailed); Runs: Filter runs (Ctrl+F), Clear all
   filters, Invert filter, Next and Previous run that needs attention

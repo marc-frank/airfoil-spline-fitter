@@ -6884,11 +6884,28 @@ fn restore_default_settings_sets_every_field_back() {
     h.run_steps(2);
     assert_eq!(h.state().settings.values(), changed);
 
+    // Its access key R is free in the Fit menu and in its Live preview
+    // submenu: Alt+I, P, D still chooses Detailed while restoring is
+    // available, and restores nothing.
+    h.state_mut().live_mode = crate::job::LiveMode::Minimal;
+    h.run_steps(2);
+    key(&mut h, egui::Key::I, egui::Modifiers::ALT);
+    h.run_steps(2);
+    key(&mut h, egui::Key::P, egui::Modifiers::NONE);
+    h.run_steps(3);
+    key(&mut h, egui::Key::D, egui::Modifiers::NONE);
+    h.run_steps(3);
+    assert_eq!(h.state().live_mode, crate::job::LiveMode::Detailed);
+    assert_eq!(h.state().settings.values(), changed, "the submenu's D restores nothing");
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    h.run_steps(3);
+
     // Fit > Restore default settings does the same.
     key(&mut h, egui::Key::I, egui::Modifiers::ALT);
     h.run_steps(2);
     assert!(h.query_all_by_label("Restore default settings").any(|n| !n.accesskit_node().is_disabled()), "the Fit menu's item is available");
-    key(&mut h, egui::Key::D, egui::Modifiers::NONE);
+    key(&mut h, egui::Key::R, egui::Modifiers::NONE);
     h.run_steps(2);
     assert_eq!(shown(&h.state().settings), defaults);
     assert!(!h.state().settings.sweeping() && h.state().settings.tolerance == derived);
