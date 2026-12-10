@@ -521,7 +521,7 @@ pub struct ExplorerState {
     /// (a closed row holds several): the round button at the foot counts
     /// them.
     pub(crate) unseen: std::collections::BTreeMap<Row, usize>,
-    /// Following the runs a batch adds (`log::Follow`).
+    /// Following the runs a job of several fits adds (`log::Follow`).
     pub(crate) follow: crate::log::Follow,
     /// The width of each run's cells as drawn, by row, measured once
     /// (`log::CellMeasures`).
@@ -940,7 +940,7 @@ impl App {
             }
         }
         let number = existing.map_or_else(|| file.runs.last().map_or(0, |r| r.number), |i| file.runs[i].number);
-        // A batch's log follows it.
+        // The log, following a job of several fits, follows it.
         self.explorer.follow.added(number);
         // The fit of the airfoil on screen is the one shown, and its
         // airfoil's folder opens to list it.

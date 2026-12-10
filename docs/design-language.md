@@ -601,14 +601,21 @@ the window, at 342 and at 420 with every kind of row showing, and
   running what the
   job does ("Tolerance search: fit 4; the last fitted 2 × 23 control
   points with a max deviation of 1.20e-05.", "Fitting the 5th of 23:
-  degree 5, 12 control points. Lowest RMS deviation so far 6.65e-05.").
+  degree 5, 12 control points. Lowest RMS deviation so far 6.65e-05.",
+  "Fitting e387, the 3rd of 12 airfoils.").
+  Fit spline is a split button: its chevron part, a control's height wide
+  at its right, opens a menu of Fit all {n} airfoils and Fit the {k}
+  selected airfoils (as the Fit menu's items, each saying why it is not
+  available); the two parts are as wide as the column's controls.
   While a fit runs, Fit spline's place holds the
   busy button (`widgets::busy_button`): Cancel on a raised track with how
   far the job is at its right ("12 evaluations", "searching, fit 4",
-  "5 of 23"; a sweep or batch fills the track with ink as its fits end),
-  "Cancelling..." once cancelled. Esc cancels too. A single fit stops
-  at once; a job of several fits (a sweep, a batch, a tolerance search)
-  asks first, "Cancel batch" (section "Dialogs"), and goes on meanwhile.
+  "5 of 23"; a sweep or the fits of several airfoils fill the track with
+  ink as their fits end), "Cancelling..." once cancelled; its tooltip
+  names what it stops ("Stop fitting the airfoils (Esc)"). Esc cancels
+  too. A single fit stops at once; a job of several fits (a sweep, the
+  fits of several airfoils, a tolerance search) asks first, "Cancel
+  fitting" (section "Dialogs"), and goes on meanwhile.
 
 ### The frame (`sheet.rs`, `report.rs`)
 
@@ -726,15 +733,17 @@ never from content. The least window is 880 x 420 (`MIN_WINDOW`).
   points, max deviation 8.24e-06, missed 2e-06, in 6 ms" (where a section
   at a corner takes fewer, each section's: "13, 12 control points"),
   "Fitted 23 runs in 3.80 s. Lowest RMS deviation 5.49e-07 at degree 5, 30
-  control points, now in the fit settings.", "Batch done: 1,597 of 1,600
-  files in 4m 12s, 3 failed. The message log lists them.", "Cancelled e387
-  after 31 evaluations".
+  control points, now in the fit settings.", "[3/12] Fitting e387...",
+  "Fitted 1,597 airfoils in 4m 12s (3 failed). The message log lists
+  them.", "Cancelled after 1m 5s: 40 of 1,600 airfoils fitted",
+  "Cancelled e387 after 31 evaluations".
 - **The message log**: a level-1 popover over the line's right end, 520
   x 320 (smaller where the window leaves less above the status line):
   "Errors only" and the copy icon in its top row, then the session's last
   200 messages, newest first, each with its time (pencil) and glyph,
-  wrapped under itself. A sweep's or batch's failures land here one line
-  each ("e912.dat: no coordinates in the file"; `App::log_error`) and the
+  wrapped under itself. The failures of a sweep or of the fits of several
+  airfoils land here one line each ("e912 has 3 points, too few for 6
+  sections. Lower Sections to 2 or fewer."; `App::log_error`) and the
   job's end counts them once; where the log no longer keeps them all, the
   end says how many it lists ("The message log lists the last 199.").
   The icon counts the errors the log holds that are not seen yet: the
@@ -871,7 +880,10 @@ never from content. The least window is 880 x 420 (`MIN_WINDOW`).
   Restore deleted runs with what it brings back ("Restore 3 deleted
   runs"), Copy selected runs (Ctrl+C), Delete selected runs (Delete),
   Paste airfoil, Remove airfoil from project; Fit: Fit spline
-  (Ctrl+Enter), Cancel (Esc), Load settings (Enter), Live preview
+  (Ctrl+Enter), Fit all {n} airfoils and Fit the {k} selected airfoils
+  (not available with "No project yet: open an airfoil first (Ctrl+O)",
+  "The project holds one airfoil", "Select runs or airfoils in the log
+  first", or while a fit runs), Cancel (Esc), Load settings (Enter), Live preview
   (Minimal, Moderate, Detailed); Runs: Filter runs (Ctrl+F), Clear all
   filters, Invert filter, Next and Previous run that needs attention
   (F8, Shift+F8; disabled with "No run needs attention"), Rows, Columns
@@ -1162,7 +1174,7 @@ cost 0.3 to 0.7 s (`perf_tests`, the frame times of the real window).
 - **While fitting** the log stays usable, but picking a run says "Cancel
   the fit (Esc) to show another run" rather than showing it, and loading
   one's settings "Cancel the fit (Esc) to load a run's settings".
-- **Following a batch** (`log::Follow`): while a sweep or Batch fit adds
+- **Following a batch** (`log::Follow`): while a sweep or Fit all adds
   runs one after another, the log follows them as a chat follows an
   answer being written. Each new run's row (the nearest row listed that
   holds it: its closed search's, its airfoil's) is brought into view as it
@@ -1288,7 +1300,7 @@ that takes the `Palette`; none sets colours of its own.
 | Continuity matrix | `widgets::continuity_matrix`: two rows of four cells as a segmented choice, one chosen |
 | Chip | `widgets::chip`: 26 tall, its text and 8 each side in a rule border, raised under the pointer; a 1.5 ink border where it is set apart |
 | Derived value | `widgets::derived_value`: a value set by a rule, in pencil with no fill |
-| Primary button | `widgets::primary_button`: ink fill (ink hover, ink pressed), its label Base Bold in the sheet colour 12 in from the left, its shortcut ("Ctrl+Enter") at the right in `key_hint`; with the keys, the focus border in the edge grey over the ink; not available, raised with the label in `disabled` and the reason in its tooltip (Fit spline without an airfoil). **One per view**: Fit spline. Busy, `widgets::busy_button` takes its place: Cancel in Base Bold on a raised track, the progress at its right in pencil, an ink fill for the share of a sweep or batch done (the label drawn twice, sheet over the ink; the focus border, edge, over both), "Cancelling..." dimmed once cancelled |
+| Primary button | `widgets::split_primary_button`: ink fill (ink hover, ink pressed), its label Base Bold in the sheet colour 12 in from the left, its shortcut ("Ctrl+Enter") at the right in `key_hint`; at its right a chevron part 26 wide, ink too, that opens a menu of more ways to take the action, divided from it by a 1-point line in the labels' colour (`sheet`), 4 short of each edge; each part with its own hover, press, Tab stop and focus border in the edge grey over the ink; not available, raised with the label in `disabled` and the reason in its tooltip (Fit spline without an airfoil; the chevron without a project). **One per view**: Fit spline. Busy, `widgets::busy_button` takes its place: Cancel in Base Bold on a raised track, the progress at its right in pencil, an ink fill for the share of a sweep or of several airfoils done (the label drawn twice, sheet over the ink; the focus border, edge, over both), "Cancelling..." dimmed once cancelled |
 | Secondary button | `widgets::push_button` (`push_button_sized` for a given width): no fill, a rule border; raised with an edge border under the pointer, `selected` pressed; with the keys the edge border alone, as a field's (not drawn as pressed) |
 | Icon toggle | `widgets::named_icon_toggle`: a flat icon button, raised while on, named by its action ("Invert") |
 | Token | `widgets::token`: 26 tall on `raised`, its text and an × part (named "Remove ..."); with the keys, the focus border (the × part, a Tab stop of its own, its own), and Backspace or Delete removes it; the log's filters |
@@ -1359,9 +1371,7 @@ The design's section 7.7. Every dialog is built from one kit:
   library.asfproj", which names the project for both. A label that
   changes keeps the width of its longest form. Not available, a button
   says why in Micro pencil over the buttons and in its tooltip, in a few
-  words; what is wrong is said once, under the form ("Fix the settings
-  first" over Batch convert's buttons, the settings' fault in alert
-  above).
+  words; what is wrong is said once, under the form.
 - **Long text.** Sentences wrap. On one line a path is cut from the left
   at a separator ("…\Temp\airfoils\uiuc"), a file name in the middle,
   keeping its extension and the last 8 characters of its stem
@@ -1389,11 +1399,10 @@ The design's section 7.7. Every dialog is built from one kit:
 | New NACA airfoil | 320 | the digits decoded as typed ("NACA 2412: 2% camber at 40% chord, 12% thick."), in two lines at most, whose room is kept; the 280 x 60 profile drawn as the log's profiles with the chord (the chord alone without four digits); Digits, Points per side with its total, Trailing edge; Create waits for four digits |
 | Export CAD | 420 | Format and Units as segmented choices, the format in full under it, Scale (the chord of the exported airfoil, in those units) with what it multiplies the coordinates by ("The coordinates are multiplied by 0.25" for a chord of 1000 in the file), the two checkboxes |
 | Save fitted airfoil | 380 | Points per side with its total, then the file dialog (Choose file...) |
-| Batch convert | 520 | the two folders, "Not chosen" in pencil beside Choose..., what stands in the way under its row in alert, Points with the load window's two checkboxes (off at first; one that is on adds ".normalized" or ".aligned" to the output names), then the summary by the batch's own naming and skip rules ("1,600 .dat files. 12 are already in the target with these settings and are skipped."); the progress in the Fit area, failures in the message log |
 | Preferences | 440 | Appearance (Mode, Temperature, the reset icon Neutral), Motion (Scrolling, Zooming, the reset icon Default), Runs (Profiles); applied as they change; Close only. The temperature slider steps 5 with Left and Right, 25 with Page Up and Page Down, goes to its ends with Home and End and to neutral with 0 |
 | Questions | 380 | the sentence and destructive buttons that name their object |
-| Cancel batch, Cancel sweep, Cancel search | 380 | Cancel (the busy button, Esc, Fit > Cancel) of a job of several fits: how far it is and what cancelling keeps ("12 of 1,600 files are done. Cancelling stops the batch; the files fitted so far are kept."), its count following the job; the title's action (not destructive: what was fitted stays), then Keep fitting, the default, which Enter and Esc press, so a second Esc does not end the job. The job goes on behind it; its end closes it. A single fit is not asked about |
-| Open airfoil, Paste airfoil (the load window) | 640 | every airfoil read alone (opened, dropped, pasted) waits here, several read together in Open airfoils below: what was read ("e387.dat holds 61 points, written with 5 decimals."), the preview of the points where they load (as tall as the window leaves, 104 to 280; x/c and y/c only at unit chord and level), Points with the checkboxes "Normalize to unit chord" and "Align the chord with the x axis" (the user's last choice, off at first; Batch convert has the same two) and a note on the chord that loads ("The chord is 250 long and level."); Load, Cancel. Normalize takes the keys first; Enter on a checkbox loads |
+| Cancel fitting, Cancel sweep, Cancel search | 380 | Cancel (the busy button, Esc, Fit > Cancel) of a job of several fits: how far it is and what cancelling keeps ("12 of 1,600 airfoils are fitted. Cancelling stops the others; the runs fitted so far are kept.", with a sweep on its runs: "40 of 36,000 runs ..."), its count following the job; the title's action (not destructive: what was fitted stays), then Keep fitting, the default, which Enter and Esc press, so a second Esc does not end the job. The job goes on behind it; its end closes it. A single fit is not asked about |
+| Open airfoil, Paste airfoil (the load window) | 640 | every airfoil read alone (opened, dropped, pasted) waits here, several read together in Open airfoils below: what was read ("e387.dat holds 61 points, written with 5 decimals."), the preview of the points where they load (as tall as the window leaves, 104 to 280; x/c and y/c only at unit chord and level), Points with the checkboxes "Normalize to unit chord" and "Align the chord with the x axis" (the user's last choice, off at first) and a note on the chord that loads ("The chord is 250 long and level."); Load, Cancel. Normalize takes the keys first; Enter on a checkbox loads |
 | Open airfoils (the load window for several files) | 876 | several files opened together (Open airfoil, Open folder of airfoils, a drop): at the left the list of them, 224 wide (`size::LOAD_LIST`) and as tall as the tallest column shown beside it, its head on the frame in Base Bold ink ("File", "Points", "Mistakes", as the mistakes table's), a row of 22 per file with its name (cut in the middle), its points and the count of its mistakes in alert where it has any (alert there only), "Not read" in pencil for a file that could not be read, banded in threes, the selected row in the selection fill, a rule round it; the list takes the keys first (Up, Down, Page Up, Page Down, Home, End). Beside it the file selected as the load window shows one (what was read, or its mistakes table with its own checks, the preview), or why it was not read ("No coordinates in c.dat: ... It is not loaded; the other files are."); Points with the two checkboxes, which place every file; Load {n} airfoils (default; not available where none was read: "None of the files could be read"), Cancel. Enter loads, also on a checkbox |
 | Mistakes in the airfoil file | 640 | the load window where the reader found mistakes: the file as subject, the table (x and y right-aligned with the file's decimals, the head on the frame in Base Bold ink, as the log's) above the preview, which rings the points the checked corrections remove; Load corrected, Load as read, Cancel |
 | Open and save | 380 | "Reading library.asfproj", a bar with its percentage (99% at most until done), what Cancel leaves |

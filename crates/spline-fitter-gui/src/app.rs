@@ -35,7 +35,7 @@ fn browsers_own(shortcut: &'static str) -> &'static str {
 }
 
 /// Whether files and folders can be kept and written back: always on the
-/// desktop, in Chrome and Edge in the browser (recent files, batch).
+/// desktop, in Chrome and Edge in the browser (recent files, folders).
 fn keeps_files() -> bool {
     #[cfg(target_arch = "wasm32")]
     return crate::web::files_supported();
@@ -175,12 +175,8 @@ pub struct App {
     pub shortcuts: Option<crate::dialogs::Shortcuts>,
     /// The report of the shown fit, for the report column.
     pub report_panel: Option<ReportPanel>,
-    pub batch_source: String,
-    pub batch_target: String,
-    /// Where Batch convert places each file it reads (Normalize, Align;
-    /// by default where the file has it), kept in the store.
-    pub batch_frame: spline_fitter::io::LoadFrame,
     /// The main window, which owns the native file pickers (none under test).
+    #[cfg(not(target_arch = "wasm32"))]
     pub parent: Option<crate::parent::ParentWindow>,
     /// A save of the project the browser has yet to finish.
     pub saved_later: Option<crate::actions::SavedLater>,
@@ -228,7 +224,6 @@ impl App {
         let point_kind = store.int("report/points", 0).clamp(0, 1) as usize;
         let sheet_folded = store.bool("panels/sheet_folded", false);
         let (trace_height, trace_folded) = (stored_size("panels/trace_height"), store.bool("panels/trace_folded", false));
-        let batch_frame = spline_fitter::io::LoadFrame { normalize: store.bool("batch/normalize", false), align: store.bool("batch/align", false) };
         let mut settings = Settings::default();
         if let Some(kept) = store.value("sidebar") {
             settings.restore(&Values::from_json(kept, &settings.values()));
@@ -300,9 +295,7 @@ impl App {
             preferences: None,
             shortcuts: None,
             report_panel: None,
-            batch_source: String::new(),
-            batch_target: String::new(),
-            batch_frame,
+            #[cfg(not(target_arch = "wasm32"))]
             parent: crate::parent::ParentWindow::of(cc),
             saved_later: None,
             measuring: None,
@@ -448,7 +441,8 @@ impl App {
     }
 
     /// An error kept in the message log only, one line each, while a job
-    /// goes on (a batch's file that failed); the job's end says how many.
+    /// goes on (an airfoil of several that failed); the job's end says how
+    /// many.
     pub fn log_error(&mut self, text: impl Into<String>) {
         self.messages.add(&text.into(), crate::messages::Kind::Error);
     }
@@ -884,19 +878,6 @@ impl App {
                 };
                 self.fail(text);
             }
-            Incoming::Folder { target, path } => {
-                if target {
-                    self.batch_target = path;
-                } else {
-                    self.batch_source = path;
-                }
-            }
-            Incoming::Batch { sources, existing } => self.start_batch_with(sources, existing),
-            Incoming::Listed { folders, listing } => {
-                if let Some(Dialog::Batch(batch)) = self.dialog.as_mut() {
-                    batch.listed(folders, listing);
-                }
-            }
         }
     }
 
@@ -1092,7 +1073,6 @@ impl App {
             ("&Save project", "Ctrl+S"),
             ("Save project &as...", "Ctrl+Shift+S"),
             (EXPORT_RUNS, ""),
-            ("&Batch convert...", ""),
             ("E&xit", "Alt+F4"),
         ];
         // The browser has no Export runs as Parquet: it leaves the entry out.
@@ -1125,7 +1105,7 @@ impl App {
         if m.item_why(ui, p, entries[8], busy) {
             self.on_open_project();
         }
-        let no_project = unless(has_project, "No project yet: open an airfoil first (Ctrl+O)");
+        let no_project = unless(has_project, NO_PROJECT);
         if m.item_why(ui, p, entries[9], no_project) {
             self.on_save_project();
         }
@@ -1137,11 +1117,7 @@ impl App {
             self.on_export_runs();
         }
         menu_separator(ui);
-        if m.item_why(ui, p, entries[12], files) {
-            self.dialog = Some(Dialog::batch());
-        }
-        menu_separator(ui);
-        if m.item_why(ui, p, entries[13], WEB.then_some("The browser closes the page")) {
+        if m.item_why(ui, p, entries[12], WEB.then_some("The browser closes the page")) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
@@ -1189,28 +1165,51 @@ impl App {
         }
     }
 
-    /// Fit: Fit spline, Cancel, Load settings and Live preview.
+    /// Fit: Fit spline, Fit all airfoils, Fit the selected airfoils,
+    /// Cancel, Load settings and Live preview.
     fn fit_menu(&mut self, ui: &mut Ui, p: &Palette) {
         let fitting = self.fitting();
-        let entries = [("&Fit spline", "Ctrl+Enter"), ("&Cancel", "Esc"), ("&Load settings", "Enter"), ("Live &preview", "")];
+        let (all, selected) = (self.fit_all_label(), self.fit_selected_label());
+        let entries = [
+            ("&Fit spline", "Ctrl+Enter"),
+            (all.as_str(), ""),
+            (selected.as_str(), ""),
+            ("&Cancel", "Esc"),
+            ("&Load settings", "Enter"),
+            ("Live &preview", ""),
+        ];
         let m = MenuLayout::of(ui, &entries).with_submenus();
         let fit = if fitting { Some(BUSY) } else { unless(self.airfoil.is_some(), "Open an airfoil to fit it (Ctrl+O)") };
         if m.item_why(ui, p, entries[0], fit) {
             self.fit_requested = true;
         }
-        if m.item_why(ui, p, entries[1], unless(fitting, "No fit is running")) {
+        self.fit_airfoils_items(ui, p, &m, (entries[1], entries[2]));
+        menu_separator(ui);
+        if m.item_why(ui, p, entries[3], unless(fitting, "No fit is running")) {
             self.on_cancel();
         }
         // The run Enter in the log loads the settings of.
         let target = self.settings_row();
         let load = if fitting { Some(BUSY) } else { unless(target.is_some(), "Select a run in the log first") };
-        if m.item_why(ui, p, entries[2], load) {
+        if m.item_why(ui, p, entries[4], load) {
             if let Some(row) = target {
                 self.load_settings(row);
             }
         }
         menu_separator(ui);
-        self.submenu(ui, p, &m, entries[3].0, None, Self::live_menu);
+        self.submenu(ui, p, &m, entries[5].0, None, Self::live_menu);
+    }
+
+    /// The items Fit all airfoils and Fit the selected airfoils, of the Fit
+    /// menu and of Fit spline's chevron: each not available with its reason
+    /// (`fit_all_why_not`, `fit_selected_why_not`).
+    pub(crate) fn fit_airfoils_items(&mut self, ui: &mut Ui, p: &Palette, m: &MenuLayout, (all, selected): ((&str, &str), (&str, &str))) {
+        if m.item_why(ui, p, all, self.fit_all_why_not()) {
+            self.fit_airfoils(false);
+        }
+        if m.item_why(ui, p, selected, self.fit_selected_why_not()) {
+            self.fit_airfoils(true);
+        }
     }
 
     /// Fit > Live preview: how often the plots follow a running fit.
@@ -1467,7 +1466,9 @@ struct Display {
 }
 
 /// Why a menu item is not available while a fit runs.
-const BUSY: &str = "Cancel the fit first (Esc)";
+pub(crate) const BUSY: &str = "Cancel the fit first (Esc)";
+/// Why an item on the project is not, without one.
+pub(crate) const NO_PROJECT: &str = "No project yet: open an airfoil first (Ctrl+O)";
 /// Why an item on the shown fit is not.
 const NO_FIT: &str = "Fit a spline first (Ctrl+Enter)";
 /// Why an item on folders and files is not, in a browser that cannot.
@@ -1810,8 +1811,9 @@ impl eframe::App for App {
 
     /// Every frame before `ui`, and also while the main window is
     /// minimized or covered, when eframe draws nothing and calls this
-    /// alone: the running job is followed (a sweep or a batch goes on to
-    /// its next fit), the update check is taken in, and a close of the
+    /// alone: the running job is followed (a sweep, or the fits of several
+    /// airfoils, goes on to its next fit), the update check is taken in,
+    /// and a close of the
     /// hidden window is answered.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let _logic = crate::perf::span("logic");

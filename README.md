@@ -35,8 +35,9 @@ where sections meet, written exactly to STEP, IGES or DXF.
   number of airfoils: each one opened joins it, and the runs of all of them
   compare in one table, which File > Export runs as Parquet writes as a data
   frame for pandas or polars (desktop and Python).
-- **Sweeps** of degree, control points, sections and smoothing, and **batch
-  conversion** of a folder of airfoils, whose fits are kept in the project.
+- **Sweeps** of degree, control points, sections and smoothing, and **Fit
+  all airfoils** (or the selected ones) of a project, a sweep each where
+  one is on; a folder of airfoils opens as a project.
 - Reads Selig and Lednicer files in many number formats (decimal commas,
   Fortran exponents, fixed-width columns), keeping the airfoil where the
   file has it, in its units (a drawing in millimetres stays one), and
@@ -49,8 +50,7 @@ where sections meet, written exactly to STEP, IGES or DXF.
   100) and Align (the chord turned level with the x axis). A file with
   mistakes lists each with its line and a check box (all checked), rings
   the points the checked corrections remove, and loads corrected or as
-  read; batch conversion makes every correction, counts the files and has
-  the same two boxes. Several airfoils open at once (several files chosen,
+  read. Several airfoils open at once (several files chosen,
   File > Open folder of airfoils, or files or a folder dropped) in one
   load window that lists them, each with its own corrections, the two
   boxes placing them all.
@@ -152,7 +152,7 @@ Source is set to GitHub Actions). In the browser:
   scrolls a list as far as in the desktop app.
 - In Chrome and Edge, files are opened and saved through the File System
   Access API: Save writes over the opened project, recent files reopen, a
-  folder of airfoils opens, and batch conversion works on folders. Other
+  and a folder of airfoils opens. Other
   browsers open with the file picker (several files at once) or by
   dropping files or a folder on the page and save as downloads.
 - Save project as asks where to save before it writes, while the click
@@ -229,7 +229,7 @@ unit chord, the chord in `units`). Points come back as NumPy arrays;
 | Crate | Purpose |
 |---|---|
 | [`bspline-varpro`](crates/bspline-varpro) | The fitting library: knots and basis, variable projection, Levenberg-Marquardt, tolerance search, free knots, diagnostics, airfoil helpers, STEP/IGES/DXF export. No GUI. |
-| [`spline-fitter`](crates/spline-fitter) | The application core: airfoil and spline files, section splitting, fit settings, the VarPro and Direct LSQ adapters, the fit report, project files, batch naming, optimizer logs, the runs table (the log's columns) and its Parquet export. |
+| [`spline-fitter`](crates/spline-fitter) | The application core: airfoil and spline files, section splitting, fit settings, the VarPro and Direct LSQ adapters, the fit report, project files, spline file naming, optimizer logs, the runs table (the log's columns) and its Parquet export. |
 | [`spline-fitter-gui`](crates/spline-fitter-gui) | The desktop application (egui): sidebar, plots, explorer, dialogs. |
 | [`bspline-varpro-py`](crates/bspline-varpro-py) | The Python module `bspline_varpro` (PyO3): reading, fitting, measuring and exporting from scripts and notebooks. |
 
@@ -327,8 +327,8 @@ Python results), and differs on purpose where the behaviour was a defect:
     points and more on the smoothest curve through them
     (`corners::smoothest_through`). A tolerance search raises the count as
     far as the other sections' points allow.
-  - Spline files name every junction as it is joined (`G0`), and batch
-    file names say `no-corners` when corners are left alone.
+  - Spline files name every junction as it is joined (`G0`), and spline
+    file names (`naming`) say `no-corners` when corners are left alone.
   - Project files and settings written without `split_at_corners` are
     read as they were made, without it. Each run stores its cut: the
     junction indices and which of them are corners. Earlier versions of
@@ -465,7 +465,7 @@ Python results), and differs on purpose where the behaviour was a defect:
   File > Open airfoil, the side bar's Open and the browser's picker take
   several files, File > Open folder of airfoils takes every airfoil file
   of a folder (`.dat`, not `*.spline.*`, not its subfolders, sorted by
-  name as Batch convert sorted them; in the browser in Chrome and Edge),
+  name; in the browser in Chrome and Edge),
   and a drop of several files or of folders opens them all, where Qt
   opened the first file dropped (a project among them still opens alone).
   They wait together in the load window for several files, titled Open
@@ -507,10 +507,9 @@ Python results), and differs on purpose where the behaviour was a defect:
   - Save fitted airfoil writes where the airfoil was loaded, in its units,
     with at least the decimals that resolve a millionth of the chord (6 at
     unit chord, 4 at a chord of 250).
-  - Batch convert's tolerance, and its `tol` part of the output names, is
-    in chords. Its Normalize and Align boxes, off at first, add
-    `.normalized` and `.aligned` to the names only when on, so the default
-    names are as they were and a batch with other boxes writes other files.
+  - The `tol` part of spline file names (`naming::output_name`) is in
+    chords, and `.normalized` and `.aligned` are added only for a file
+    read so, so the default names are as they were.
   - The Python module's `read_airfoil` takes `normalize` and `align` (both
     false), and `fit_airfoil` takes and gives its lengths in chords.
 - A text or file of whole numbers keeps its 0 decimals, which it has: a
@@ -778,14 +777,21 @@ Python results), and differs on purpose where the behaviour was a defect:
   first line of the files written. An
   airfoil made by New NACA airfoil is `naca2412`; a pasted one, without a
   file, is called by its first line.
-- Batch conversion keeps every finished fit in the project, on its
-  airfoil, beside the file it writes (a fit that missed its tolerance writes
-  no file and is kept too), so a batch can be sorted, filtered and looked
-  through in the explorer and saved as a project. Of a tolerance search a
-  batch keeps one fit, the one it ended on (within the tolerance, or else
-  the closest), in a folder that says how many fits the search took, so
-  the project does not grow by every fit of every file. A search run from
-  the sidebar or in a sweep keeps all its fits.
+- Batch convert is gone (deliberately; Python and earlier Rust versions
+  had it): it fitted a folder of `.dat` files into `.spline.dat` files of
+  another folder. A folder of airfoils now opens as a project (File > Open
+  folder of airfoils), and Fit > Fit all {n} airfoils, or Fit the {k}
+  selected airfoils (the airfoils the log's selected runs, searches and
+  airfoils are of), fits them in one job, in the log's order, each with
+  the settings column exactly as Fit spline would fit it on screen (its
+  own cut, its own automatic tolerance; with a sweep on, the whole sweep
+  each), its runs added as Fit spline adds them, a search with all its
+  fits. Fit spline is a split button: its chevron part opens the same two
+  items. The plots show the airfoil being fitted, the log follows the
+  runs, and the status says `[3/12] Fitting e387...`, then `Fitted 12
+  airfoils in 41 s (1 failed)` with the failures in the message log; at
+  the end the airfoil that was on screen shows again with its new run.
+  Save spline writes the spline file of the fit on screen.
 - The window is laid out as the Logbook design has it: the settings
   column at the left, the sheet (the airfoil's title row with the Export
   icon, the profile and the strip of plot toggles) with the report column
@@ -927,8 +933,8 @@ Python results), and differs on purpose where the behaviour was a defect:
   and measured once for what the row is made of (the run and its airfoil),
   so a run added writes and measures its own row alone, and the runs
   plot writes its tooltips when hovered: with the library open, a run
-  added costs about 50 ms in all where it cost about 0.6 s, a sweep's or
-  batch's finished fit one frame of about 20 to 30 ms where every frame
+  added costs about 50 ms in all where it cost about 0.6 s, a finished fit
+  of a sweep or of several airfoils one frame of about 20 to 30 ms where every frame
   took 0.25 to 0.5 s, and a filter typed about 40 to 50 ms (0.15 to 0.25 s).
   `src/perf_tests.rs` measures the window's frame times on the library
   (`SPLINE_FITTER_LIBRARY`, ignored tests). In the Columns view the wheel
@@ -957,8 +963,9 @@ Python results), and differs on purpose where the behaviour was a defect:
   Python's button moved up with every fit and said nothing before a sweep.
   While a fit runs, Cancel takes its place with how far it is ("12
   evaluations", "searching, fit 4", "5 of 23", a sweep's share filled in
-  ink); Esc cancels too. A single fit stops at once; a sweep, a batch or
-  a tolerance search asks first ("Cancel batch": how far it is and that
+  ink); Esc cancels too. A single fit stops at once; a sweep, the fits of
+  several airfoils or a tolerance search asks first ("Cancel fitting": how
+  far it is and that
   what was fitted is kept; Keep fitting is the default and Esc's), and
   goes on while it asks. Python stopped any of them at once.
 - The settings column has the sections Goal, Curve and Solver under the
@@ -1015,7 +1022,7 @@ Python results), and differs on purpose where the behaviour was a defect:
   Fit spline, the run table's Target column and the runs plot's tolerance
   line follow it. The deviation overlay draws its tolerance line only for
   the largest deviation, a bound for every point. Projects record each
-  run's target (`tolerance_metric`), and batch file names an RMS one
+  run's target (`tolerance_metric`), and spline file names an RMS one
   (`.rms`).
 - A tolerance search runs until a fit meets the tolerance, up to 200 fits
   (Python: 40 rounds) or as many control points as a section's points
@@ -1301,7 +1308,7 @@ Python results), and differs on purpose where the behaviour was a defect:
     and a Copy icon copies the selected runs with the column names (Ctrl+C
     did that alone before). A column head takes the keys too: Enter sorts,
     Alt+Down opens its filter.
-  - While a sweep or Batch fit adds runs, the log follows them (new): each
+  - While a sweep or Fit all adds runs, the log follows them (new): each
     new run's row comes into view as it is added, wherever the sort puts
     it (in the Columns view its column, sideways; in the chart the range
     takes in its point). Scrolled away, the view stays where the user put
@@ -1311,7 +1318,7 @@ Python results), and differs on purpose where the behaviour was a defect:
     rows in view and not followed bring up the same button, its tooltip
     counting them ("248 new runs below. Ctrl+End shows them", or "12 new
     runs below, in 3 airfoils" where they are inside closed rows), and a
-    click shows them; outside a batch the view keeps its place, as it did.
+    click shows them; outside such a job the view keeps its place, as it did.
   - The Columns view greys the settings every run shares and can hide them (Only
     differences).
   - Along a setting, the chart joins only the runs of one sweep series
@@ -1349,9 +1356,7 @@ Python results), and differs on purpose where the behaviour was a defect:
   first. New NACA airfoil says what the digits make as they are typed and
   draws the airfoil, and Create waits for four digits; Export CAD chooses
   the format and units as segmented choices and says what its scale, the
-  exported chord, multiplies the coordinates by; Batch convert says before
-  it starts how many files it will fit and how many it skips, and what is
-  wrong with a folder under it; the load window (Open airfoil, Paste
+  exported chord, multiplies the coordinates by; the load window (Open airfoil, Paste
   airfoil) says what was read, previews it where it will load and places
   it with Normalize and Align, and the mistakes in an airfoil file are
   loaded corrected or as read; several files wait in one load window that
@@ -1492,8 +1497,8 @@ Python results), and differs on purpose where the behaviour was a defect:
   "Fitted e387: 2 × 11 control points, max deviation 8.24e-06, missed
   2e-06, in 6 ms" (Python: "Completed (VarPro LM): 32 evaluations in ... |
   RMS error ... | ..."). The message log (the icon at its right) keeps the
-  session's last 200 messages with their times; a batch's or sweep's
-  failures land there one line each instead of flashing by, and so do
+  session's last 200 messages with their times; the failures of a sweep or
+  of Fit all land there one line each instead of flashing by, and so do
   the changes the import of an older project made (Python joined them to
   the status with " | "). Nothing is said at the start (Python: "Ready").
   Results name the action and its object without a colon: "Created

@@ -353,7 +353,7 @@ impl App {
         files.sort_by_key(|p| file_name(p));
         let mut listed: Vec<std::result::Result<PathBuf, crate::dialogs::Unread>> = files.into_iter().map(|p| Ok(p.clone())).collect();
         for folder in &folders {
-            match spline_fitter::batch::airfoil_files(folder) {
+            match spline_fitter::naming::airfoil_files(folder) {
                 Ok(names) => listed.extend(names.into_iter().map(|n| Ok(folder.join(n)))),
                 Err(e) => {
                     let source = file_name(folder);

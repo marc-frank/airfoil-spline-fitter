@@ -1,7 +1,8 @@
 //! Frame times of the UI thread on a large project, the real window driven
 //! headlessly: what a frame costs idle, while the log is scrolled or the
 //! profile zoomed, and while fits add runs (a single fit's end, a sweep, a
-//! tolerance search, Batch fit), with the named spans of `crate::perf`.
+//! tolerance search, Fit the selected airfoils), with the named spans of
+//! `crate::perf`.
 //! Ignored by default; they read the project that SPLINE_FITTER_LIBRARY
 //! names (the 12,407-run library) from a temporary copy:
 //!
@@ -315,8 +316,8 @@ fn sweep_settings(app: &mut App, mode: LiveMode) {
     app.settings.control_points.end.set(40);
 }
 
-/// Runs the fit (or batch) started, `act` before each frame, to its end
-/// or a minute; cancelled there.
+/// Runs the fit (or the job of several fits) started, `act` before each
+/// frame, to its end or a minute; cancelled there.
 fn run_to_end(h: &mut Harness<'static, App>, act: fn(&mut Harness<'static, App>, usize)) -> (Vec<FrameRec>, f64) {
     let started = Instant::now();
     let frames = paced(h, 100_000, act, |h| !h.state().fitting() || started.elapsed() > Duration::from_secs(60));
@@ -387,23 +388,14 @@ fn perf_tolerance_search() {
     report(&out);
 }
 
-/// Batch fit of twelve NACA files into the library at Minimal, the log's
-/// rows scrolled all the while; then in its Chart view.
+/// Fit the selected airfoils over twelve of the library at Minimal, the
+/// log's rows scrolled all the while; then in its Chart view.
 #[test]
 #[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
-fn perf_batch() {
+fn perf_fit_selected_airfoils() {
     let mut out = String::new();
     for (view, name) in [(0, "rows, scroll the log"), (2, "chart")] {
         let dir = tempfile::tempdir().unwrap();
-        let (source, target) = (dir.path().join("in"), dir.path().join("out"));
-        std::fs::create_dir_all(&source).unwrap();
-        std::fs::create_dir_all(&target).unwrap();
-        for k in 0..12 {
-            let code = format!("{}{}{:02}", 1 + k % 6, 2 + k % 5, 9 + k);
-            let points = spline_fitter::bspline_varpro::airfoil::Naca4::new(&code, true).unwrap().points(61);
-            let lines: String = points.iter().map(|p| format!("{:.6} {:.6}\n", p.x, p.y)).collect();
-            std::fs::write(source.join(format!("perf{code}.dat")), format!("Perf {code}\n{lines}")).unwrap();
-        }
         let mut h = harness();
         out += &open_library(&mut h, &dir);
         {
@@ -412,15 +404,15 @@ fn perf_batch() {
             app.settings.optimizer = OptimizerType::VarPro;
             app.settings.tolerance_goal = false;
             app.settings.control_points.value.set(14);
-            app.batch_source = source.to_string_lossy().into_owned();
-            app.batch_target = target.to_string_lossy().into_owned();
+            let twelve: Vec<_> = app.projects.airfoils().iter().step_by(97).take(12).map(|a| crate::explorer::Row::Airfoil(a.key)).collect();
+            app.projects.selected = twelve.into_iter().collect();
             app.set_log_view(view);
         }
         settle(&mut h, 3);
-        h.state_mut().start_batch();
+        h.state_mut().fit_airfoils(true);
         let act: fn(&mut Harness<'static, App>, usize) = if view == 0 { scroll_log } else { no_input };
         let (frames, seconds) = run_to_end(&mut h, act);
-        out += &summary(&format!("batch fit of 12 files, live preview Minimal, {name} ({seconds:.1} s)"), &frames);
+        out += &summary(&format!("Fit the 12 selected airfoils, live preview Minimal, {name} ({seconds:.1} s)"), &frames);
     }
     report(&out);
 }

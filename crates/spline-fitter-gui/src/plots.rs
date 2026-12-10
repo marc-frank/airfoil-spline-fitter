@@ -2719,7 +2719,7 @@ pub struct ComparisonPlot {
     pub drawn_points: Vec<(usize, Pos2)>,
     /// Where the best fit's label stands, as last drawn.
     pub drawn_best: Option<Rect>,
-    /// A batch of fits adds the points (the log follows it): a view the
+    /// A job of several fits adds the points (the log follows it): a view the
     /// user zoomed or panned stays where they put it while the axes stay,
     /// and autoscale shows every point again and follows them.
     pub hold_moved: bool,

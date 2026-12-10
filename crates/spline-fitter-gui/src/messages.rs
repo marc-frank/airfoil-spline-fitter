@@ -434,7 +434,7 @@ mod tests {
             m.add(&format!("e{k}.dat: no coordinates in the file"), Kind::Error);
         }
         assert_eq!(m.errors_kept_since(first), KEPT - 1, "the end takes a place");
-        m.add_seen("Batch done: 1,300 of 1,600 files, 300 failed", Kind::Error, true);
+        m.add_seen("Fitted 1,300 airfoils in 4m 12s (300 failed)", Kind::Error, true);
         assert_eq!(m.shown(true).filter(|e| e.text.starts_with('e')).count(), KEPT - 1);
         assert_eq!(m.unseen_errors(), KEPT - 1, "only the errors the log lists");
     }

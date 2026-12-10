@@ -490,7 +490,8 @@ pub(crate) fn new_runs_text(unseen: &BTreeMap<Row, usize>, columns: bool) -> Str
 pub const FOLLOW_TIP: &str = "Show the newest run and follow the runs as they are added";
 
 /// Whether the log follows the runs a batch of fits adds one after another
-/// (a sweep, Batch fit), as a chat follows its answer while it is written.
+/// (a sweep, Fit all airfoils), as a chat follows its answer while it is
+/// written.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Following {
     /// No batch runs: new runs leave the view where it is.

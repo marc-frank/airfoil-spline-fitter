@@ -13,7 +13,6 @@
 //! shortcuts, which leave the main window live, take Enter and Esc only
 //! while they have the keys.
 
-use std::collections::HashSet;
 use std::time::Duration;
 use web_time::Instant;
 
@@ -359,8 +358,8 @@ impl LoadMany {
     }
 }
 
-/// The check boxes that place an airfoil as it loads (the load window,
-/// Batch convert): their text and tooltip.
+/// The check boxes that place an airfoil as it loads (the load window):
+/// their text and tooltip.
 pub const NORMALIZE: (&str, &str) = (
     "Normalize to unit chord",
     "Move the leading edge to (0, 0) and scale the chord to 1,\ndividing data in percent of the chord by 100 first.",
@@ -374,60 +373,6 @@ pub struct Naca {
     pub per_side: usize,
     pub closed: bool,
     outline: Option<((String, bool), Vec<egui::Pos2>)>,
-}
-
-/// Batch convert: what its folders hold, listed once they are both chosen
-/// (again when either changes), and the summary of the last settings.
-#[derive(Default)]
-pub struct BatchDialog {
-    listing: Option<Listing>,
-    /// The browser lists the folders in its own time: the folders it was
-    /// asked to list.
-    asked: Option<(String, String)>,
-    /// The summary, and the settings (as the name they give a file) and
-    /// listing it is of.
-    summary: Option<(String, Summary)>,
-}
-
-/// The names in a batch's folders.
-pub struct Listing {
-    pub folders: (String, String),
-    /// The airfoil files of the source folder, or the sentence that says
-    /// why it could not be read.
-    pub sources: Result<Vec<String>, String>,
-    /// The names in the target folder, or the sentence that says why it
-    /// could not be read.
-    pub existing: Result<HashSet<String>, String>,
-}
-
-/// What a batch would do, by the batch's own naming and skip rules.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Summary {
-    files: usize,
-    skipped: usize,
-}
-
-impl BatchDialog {
-    /// The names the browser listed for these folders.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    pub fn listed(&mut self, folders: (String, String), listing: Result<(Vec<String>, Vec<String>), String>) {
-        if self.asked.as_ref() != Some(&folders) {
-            return;
-        }
-        let (sources, existing) = match listing {
-            Ok((sources, existing)) => {
-                let mut sources: Vec<String> = sources.into_iter().filter(|n| spline_fitter::batch::is_airfoil_file(n)).collect();
-                sources.sort();
-                (Ok(sources), Ok(existing.into_iter().collect()))
-            }
-            Err(e) => {
-                let e = unreadable(&e);
-                (Err(e.clone()), Err(e))
-            }
-        };
-        self.listing = Some(Listing { folders, sources, existing });
-        self.summary = None;
-    }
 }
 
 /// The Preferences window (Logbook section 7.7): Appearance, Motion and
@@ -467,7 +412,6 @@ pub enum Dialog {
     LoadMany(LoadMany),
     Naca(Naca),
     Cad(CadChoice),
-    Batch(BatchDialog),
     PointsPerSide { value: usize },
     /// About Airfoil Spline Fitter: whether its font licence is shown.
     About { licence: bool },
@@ -478,9 +422,10 @@ pub enum Dialog {
     /// A newer release: what changed, and its download.
     #[cfg(not(target_arch = "wasm32"))]
     Update(crate::update::UpdateDialog),
-    /// Cancel asked of a job of several fits (a sweep, a batch, a
-    /// tolerance search): how far it is, Cancel batch or Keep fitting. The
-    /// job goes on while it asks; it closes when the job ends.
+    /// Cancel asked of a job of several fits (a sweep, the fits of several
+    /// airfoils, a tolerance search): how far it is, Cancel sweep (Cancel
+    /// fitting, Cancel search) or Keep fitting. The job goes on while it
+    /// asks; it closes when the job ends.
     CancelJob,
 }
 
@@ -503,10 +448,6 @@ impl Dialog {
             merge: store.bool("cad_merge", false),
             close_te: store.bool("cad_close_te", true),
         })
-    }
-
-    pub fn batch() -> Self {
-        Dialog::Batch(BatchDialog::default())
     }
 
     pub fn points_per_side(value: usize) -> Self {
@@ -871,11 +812,6 @@ fn in_window(ctx: &egui::Context, p: &Palette, spec: Spec, content: impl FnOnce(
     })
 }
 
-/// Set while a folder picker of Batch convert has just closed.
-fn picked_id() -> egui::Id {
-    egui::Id::unique("batch_folder_picked")
-}
-
 fn raise_modal_id() -> egui::Id {
     egui::Id::unique("raise_modal_dialog")
 }
@@ -1165,34 +1101,6 @@ fn group_head(ui: &mut Ui, p: &Palette, title: &str) -> egui::Rect {
     rect
 }
 
-/// A path cut from the left to fit `width` in Base, an ellipsis first, at
-/// a separator ("…\wings\2026\library.asfproj"): it keeps its end, where
-/// its name is, and whole folder names. A last name too long for the width
-/// alone is cut where it must be.
-fn cut_from_left(ui: &Ui, text: &str, width: f32) -> String {
-    let font = egui::FontId::proportional(typeface::BASE);
-    if crate::fonts::layout_width(ui, text, &font) <= width {
-        return text.to_string();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let fits = |from: usize| {
-        let tail: String = std::iter::once('…').chain(chars[from..].iter().copied()).collect();
-        crate::fonts::layout_width(ui, &tail, &font) <= width
-    };
-    // The fewest characters cut that fit, then on to the next separator.
-    let (mut lo, mut hi) = (0, chars.len());
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if fits(mid) {
-            hi = mid;
-        } else {
-            lo = mid + 1;
-        }
-    }
-    let at = (lo..chars.len()).find(|&k| matches!(chars[k], '/' | '\\')).unwrap_or(lo);
-    std::iter::once('…').chain(chars[at..].iter().copied()).collect()
-}
-
 /// `before`, then a file name, then `after`, in `font`, the name cut in
 /// the middle where the whole does not fit `width`: the extension and the
 /// last 8 characters of the stem stay ("Reading airfoil_libr…26_final
@@ -1417,7 +1325,6 @@ impl App {
         let keep = match &mut dialog {
             Dialog::Naca(naca) => self.naca_dialog(ctx, &p, naca),
             Dialog::Cad(choice) => self.cad_dialog(ctx, &p, choice),
-            Dialog::Batch(batch) => self.batch_dialog(ctx, &p, batch),
             Dialog::LoadMany(many) => self.load_many_dialog(ctx, &p, many),
             Dialog::Confirm(c) => {
                 let mut other = false;
@@ -1811,169 +1718,6 @@ impl App {
         }
     }
 
-    /// Batch convert (Logbook section 7.7): the folders, "Not chosen" until
-    /// they are, what the batch will do by its own naming and skip rules,
-    /// and what stands in its way under the row it concerns.
-    fn batch_dialog(&mut self, ctx: &egui::Context, p: &Palette, batch: &mut BatchDialog) -> bool {
-        let parent = self.parent.as_ref();
-        let (mut source, mut target) = (self.batch_source.clone(), self.batch_target.clone());
-        let mut frame = self.batch_frame;
-        let folders = (source.clone(), target.clone());
-        let chosen = !source.is_empty() && !target.is_empty();
-        if chosen && batch.listing.as_ref().is_none_or(|l| l.folders != folders) {
-            list_folders(batch, &folders);
-        }
-        // The settings a fit would take, as the name they give a file.
-        let settings = match (self.settings.spline_config(), self.settings.optimization_config()) {
-            (Ok(c), Ok(o)) => Ok(spline_fitter::batch::output_name("x", &c, &o, self.settings.auto_tolerance, frame)),
-            (Err(e), _) | (_, Err(e)) => Err(crate::fitting::settings_words(&e.0)),
-        };
-        let listing = batch.listing.as_ref().filter(|l| l.folders == folders);
-        let summary = match (&settings, listing) {
-            (Ok(key), Some(Listing { sources: Ok(files), existing: Ok(existing), .. })) => {
-                let key = format!("{key}\n{}\n{}", folders.0, folders.1);
-                if batch.summary.as_ref().is_none_or(|(k, _)| *k != key) {
-                    let s = self.batch_summary(files, existing);
-                    batch.summary = Some((key, s));
-                }
-                batch.summary.as_ref().map(|(_, s)| *s)
-            }
-            _ => None,
-        };
-        // What stands in the way, under its row.
-        let source_problem = listing.and_then(|l| match &l.sources {
-            Err(e) => Some(e.clone()),
-            Ok(files) if files.is_empty() => Some("This folder holds no .dat files. Choose another folder.".to_string()),
-            Ok(_) => None,
-        });
-        // The browser reads both folders at once: one failure is said once.
-        let target_problem = listing.and_then(|l| match &l.existing {
-            Err(e) if l.sources.as_ref().err() != Some(e) => Some(e.clone()),
-            _ => None,
-        });
-        let fitted = summary.map(|s| s.files - s.skipped);
-        let why_not = if source.is_empty() {
-            Some("Choose a source folder".to_string())
-        } else if target.is_empty() {
-            Some("Choose a target folder".to_string())
-        } else if settings.is_err() {
-            // What is wrong is said in full in alert under the form.
-            Some("Fix the settings first".to_string())
-        } else if source_problem.is_some() || target_problem.is_some() {
-            Some("Choose other folders".to_string())
-        } else if summary.is_none() {
-            Some("Reading the folders".to_string())
-        } else if fitted == Some(0) {
-            Some("Every file is in the target already".to_string())
-        } else {
-            None
-        };
-        let convert = match fitted {
-            Some(n) if n > 0 => format!("Convert {}", format_count(n, "file")),
-            _ => "Convert".to_string(),
-        };
-        let answer = open_dialog(ctx, p, Spec::modal("Batch convert", size::DIALOG_BATCH), |ui| {
-            if ui.data_mut(|d| d.remove_temp::<bool>(picked_id())).is_some() {
-                ui.input_mut(|i| {
-                    i.pointer = Default::default();
-                    i.events.retain(|e| !matches!(e, egui::Event::PointerButton { .. }));
-                });
-            }
-            sentence(ui, p, "Fit every .dat file in a folder with the current settings, save each fit as .spline.dat in another folder, and keep the fits in the project.");
-            group_gap(ui);
-            for (label, title, folder, problem) in [("Source folder", "Source", &mut source, &source_problem), ("Target folder", "Target", &mut target, &target_problem)] {
-                row(ui, p, label, "", |ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if dialog_button(ui, p, &Button::new("Choose..."), false) {
-                            if let Some(dir) = crate::parent::pick_folder(parent, title) {
-                                *folder = dir.to_string_lossy().into_owned();
-                            }
-                            // Clicks on this window while the picker was open
-                            // arrive after it: they press nothing.
-                            ui.data_mut(|d| d.insert_temp(picked_id(), true));
-                        }
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            // A folder the browser picked shows by its name.
-                            if folder.is_empty() {
-                                ui.label(RichText::new("Not chosen").color(p.pencil));
-                            } else {
-                                let shown = crate::store::shown_path(folder);
-                                let cut = cut_from_left(ui, shown, ui.available_width());
-                                ui.label(RichText::new(cut).color(p.ink)).on_hover_text(shown);
-                            }
-                        });
-                    });
-                });
-                if let Some(problem) = problem {
-                    note(ui, p, problem, true);
-                }
-            }
-            // Where each file is placed as it is read, as the load window
-            // places one: by default where the file has it, in its units.
-            widgets::labelled_row(ui, p, "Points", size::DIALOG_LABEL, true, "", |ui| {
-                widgets::checkbox(ui, p, &mut frame.normalize, NORMALIZE.0).on_hover_text(NORMALIZE.1);
-            });
-            widgets::labelled_row(ui, p, "", size::DIALOG_LABEL, true, "", |ui| {
-                widgets::checkbox(ui, p, &mut frame.align, ALIGN.0).on_hover_text(ALIGN.1);
-            });
-            if let Some(s) = summary.filter(|_| source_problem.is_none() && target_problem.is_none()) {
-                group_gap(ui);
-                let files = format_count(s.files, ".dat file");
-                let text = match s.skipped {
-                    0 => format!("{files}."),
-                    k if k == s.files => format!("All {files} are already in the target with these settings."),
-                    1 => format!("{files}. 1 is already in the target with these settings and is skipped."),
-                    k => format!("{files}. {} are already in the target with these settings and are skipped.", spline_fitter::formatting::format_count_with(k, "", "").trim_end()),
-                };
-                sentence(ui, p, &text);
-            } else if let Err(e) = &settings {
-                group_gap(ui);
-                ui.add(egui::Label::new(RichText::new(e).size(typeface::READING).color(p.alert)).wrap());
-            }
-            group_gap(ui);
-            reason(ui, p, why_not.as_deref());
-            let row = [Button::new(&convert).enabled(why_not.is_none(), why_not.as_deref().unwrap_or("")), Button::new("Close")];
-            match buttons(ui, p, &row, Some(0), None) {
-                Some(0) => Answer::Accept,
-                Some(_) => Answer::Reject,
-                None => Answer::Open,
-            }
-        });
-        self.batch_source = source;
-        self.batch_target = target;
-        if frame != self.batch_frame {
-            self.batch_frame = frame;
-            self.store.set_bool("batch/normalize", frame.normalize);
-            self.store.set_bool("batch/align", frame.align);
-        }
-        match answer {
-            Answer::Accept => {
-                self.start_batch();
-                false
-            }
-            Answer::Reject => false,
-            Answer::Open => true,
-        }
-    }
-
-    /// How many airfoil files a batch would read and how many it would
-    /// skip, by its own rules: a file is skipped when the target holds the
-    /// file its fit would be written to.
-    fn batch_summary(&self, files: &[String], existing: &HashSet<String>) -> Summary {
-        let (Ok(config), Ok(opt)) = (self.settings.spline_config(), self.settings.optimization_config()) else {
-            return Summary { files: files.len(), skipped: 0 };
-        };
-        let (auto, frame) = (self.settings.auto_tolerance, self.batch_frame);
-        let skipped = files
-            .iter()
-            .filter(|name| {
-                let stem = std::path::Path::new(name.as_str()).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                existing.contains(&spline_fitter::batch::output_name(&stem, &config, &opt, auto, frame))
-            })
-            .count();
-        Summary { files: files.len(), skipped }
-    }
-
     /// Update (Logbook section 7.7, the desktop): what changed, the
     /// download with its bar, and a failure inside with the fix.
     #[cfg(not(target_arch = "wasm32"))]
@@ -2233,39 +1977,6 @@ impl App {
         if !(toggled || matches!(answer, Answer::Reject)) && self.shortcuts.is_none() {
             self.shortcuts = Some(window);
         }
-    }
-}
-
-/// The sentence under a folder that could not be read.
-fn unreadable(error: &str) -> String {
-    format!("Cannot read this folder: {}.", crate::messages::lower_first(error).trim_end_matches('.'))
-}
-
-/// Asks for the names in a batch's folders: on the desktop it reads them
-/// at once; the browser answers later (`BatchDialog::listed`).
-fn list_folders(batch: &mut BatchDialog, folders: &(String, String)) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let source = std::path::Path::new(&folders.0);
-        let target = std::path::Path::new(&folders.1);
-        let gone = |p: &std::path::Path| if p.is_dir() { None } else { Some("This folder no longer exists. Choose it again.".to_string()) };
-        let sources = match gone(source) {
-            Some(e) => Err(e),
-            None => spline_fitter::batch::airfoil_files(source).map_err(|e| unreadable(&e.0)),
-        };
-        let existing = match gone(target) {
-            Some(e) => Err(e),
-            None => std::fs::read_dir(target)
-                .map(|entries| entries.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-                .map_err(|e| unreadable(&e.to_string())),
-        };
-        batch.listing = Some(Listing { folders: folders.clone(), sources, existing });
-        batch.summary = None;
-    }
-    #[cfg(target_arch = "wasm32")]
-    if batch.asked.as_ref() != Some(folders) {
-        batch.asked = Some(folders.clone());
-        crate::web::list_batch(&folders.0, &folders.1);
     }
 }
 
@@ -3186,26 +2897,17 @@ mod tests {
         assert_eq!(decode("241"), "Type four digits: the camber, its position and the thickness.");
     }
 
-    /// A path too long for its place is cut from the left at a separator,
-    /// a file name in the middle, keeping its extension and the last 8
-    /// characters of its stem (the detail of Logbook section 7.7, 1.6).
+    /// A file name too long for its place is cut in the middle, keeping its
+    /// extension and the last 8 characters of its stem (the detail of
+    /// Logbook section 7.7, 1.6).
     #[test]
     fn long_paths_and_names_are_cut_where_they_stay_readable() {
-        use super::{cut_from_left, cut_name};
+        use super::cut_name;
         use crate::fonts::layout_width;
         use eframe::egui;
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let base = egui::FontId::proportional(crate::theme::typeface::BASE);
-            let path = r"C:\Users\someone\AppData\Local\Temp\airfoils\uiuc";
-            assert_eq!(cut_from_left(ui, path, 1000.0), path, "it fits");
-            // Room for part of "Local": the cut goes on to the separator.
-            let width = layout_width(ui, r"…cal\Temp\airfoils\uiuc", &base);
-            assert_eq!(cut_from_left(ui, path, width), r"…\Temp\airfoils\uiuc");
-            // A last name longer than the room alone is cut where it must be.
-            let width = layout_width(ui, "…oils", &base);
-            assert_eq!(cut_from_left(ui, "D:/airfoils", width), "…oils");
-
             let name = "airfoil_library_2026_final.asfproj";
             let whole = format!("Reading {name}");
             assert_eq!(cut_name(ui, "Reading ", name, "", &base, 1000.0), whole);

@@ -1075,8 +1075,9 @@ Off: every junction has the Continuity set.";
     }
 
     /// Cancel (the busy button, Esc, Fit > Cancel): a single fit stops at
-    /// once; a job of several fits (a sweep, a batch, a tolerance search)
-    /// asks first ("Cancel batch"), and goes on while it asks.
+    /// once; a job of several fits (a sweep, the fits of several airfoils,
+    /// a tolerance search) asks first ("Cancel fitting"), and goes on while
+    /// it asks.
     pub fn on_cancel(&mut self) {
         let asks = self.running.as_ref().is_some_and(|r| r.cancel_question().is_some() && !r.live().cancelled());
         if asks {
@@ -1105,6 +1106,8 @@ Off: every junction has the Continuity set.";
     /// The Fit area, pinned under the settings: the plan line, Live
     /// preview, then Fit spline, the column's last control (Cancel takes
     /// its place while a fit runs). Both end on the control column's edge.
+    /// Fit spline is split: its chevron part opens Fit all airfoils and
+    /// Fit the selected airfoils.
     fn fit_area(&mut self, ui: &mut Ui, rows: &mut Vec<(String, GridRow)>) {
         let p = self.palette.clone();
         let mut form = Form { p: p.clone(), grid: SettingsGrid::of(ui.ctx()), inset: 0.0, ticks: Vec::new(), adjusted: Vec::new(), rows: Vec::new() };
@@ -1138,10 +1141,11 @@ Off: every junction has the Continuity set.";
                 None => (String::new(), None),
             };
             let cancelling = self.running.as_ref().is_some_and(|r| r.live().cancelled());
-            // Named for the job: a sweep, a batch or a search asks first.
+            // Named for the job: a sweep, several airfoils or a search asks
+            // first.
             let tip = match self.running.as_ref().and_then(|r| r.cancel_question()).map(|(title, _)| title) {
                 Some("Cancel sweep") => "Stop the sweep (Esc)",
-                Some("Cancel batch") => "Stop the batch (Esc)",
+                Some(crate::fitting::CANCEL_FITTING) => "Stop fitting the airfoils (Esc)",
                 Some("Cancel search") => "Stop the search (Esc)",
                 _ => "Stop the fit (Esc)",
             };
@@ -1153,9 +1157,26 @@ Off: every junction has the Continuity set.";
             // says how to start.
             let ready = self.airfoil.is_some();
             let tip = if ready { "Fit the spline (Ctrl+Enter)" } else { "Open an airfoil to fit it (Ctrl+O)" };
-            if widgets::primary_button(ui, &p, "Fit spline", "Ctrl+Enter", reach, ready).on_hover_text(tip).clicked() {
+            // The chevron opens the fits of several airfoils, each item
+            // with why it is not available; with no project there are none.
+            let more_ready = !self.projects.airfoils().is_empty();
+            let more_tip = if more_ready { FIT_MORE } else { "Fit all or the selected airfoils: open an airfoil first (Ctrl+O)" };
+            let (fit, more) = widgets::split_primary_button(ui, &p, "Fit spline", "Ctrl+Enter", reach, ready, FIT_MORE, more_ready);
+            if fit.on_hover_text(tip).clicked() {
                 self.on_fit();
             }
+            let more = more.on_hover_text(more_tip);
+            widgets::alt_down_opens(ui, &more);
+            let (all, selected) = (self.fit_all_label(), self.fit_selected_label());
+            let entries = [(all.as_str(), ""), (selected.as_str(), "")];
+            egui::Popup::menu(&more)
+                .style(crate::app::menu_items_style(&p))
+                .align(egui::RectAlign::TOP_END)
+                .align_alternatives(&[egui::RectAlign::BOTTOM_END])
+                .show(|ui| {
+                    let m = crate::app::MenuLayout::of(ui, &entries);
+                    self.fit_airfoils_items(ui, &p, &m, (entries[0], entries[1]));
+                });
         }
         rows.extend(form.rows);
     }
@@ -1229,11 +1250,18 @@ impl crate::fitting::Running {
                 let lowest = self.lowest_so_far().map(|rms| format!(" Lowest RMS deviation so far {}.", number(rms, ".2e"))).unwrap_or_default();
                 format!("Fitting the {} of {of}{step}.{lowest}", ordinal(done + 1))
             }
-            (_, Progress::Steps { done, of }) => format!("Converting the {} of {of} files.", ordinal((done + 1).min(of))),
+            (Running::Airfoils(..), _) => {
+                let (name, place, of) = self.airfoil_label().unwrap_or_default();
+                let step = self.step_label().map(|l| format!(": {l}")).unwrap_or_default();
+                format!("Fitting {name}, the {} of {of} airfoils{step}.", ordinal(place))
+            }
             _ => format!("Fitting {}.", fit_words(config, options, None)),
         }
     }
 }
+
+/// The tooltip of Fit spline's chevron, and its name for assistive tools.
+pub(crate) const FIT_MORE: &str = "Fit all the airfoils or the selected ones";
 
 /// What a sweep of `s` will do: `fits` steps, each a fit or a tolerance
 /// search, and every setting they use, the swept ones as ranges and the

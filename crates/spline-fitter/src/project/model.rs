@@ -83,7 +83,8 @@ pub struct SearchOutcomeStored {
     pub deviation: Option<f64>,
     pub met: bool,
     pub cancelled: bool,
-    /// Fits it ran: at least as many as it keeps, as a batch keeps one.
+    /// Fits it ran: at least as many as it keeps (the batch conversion of
+    /// earlier versions kept one).
     pub fits: usize,
     pub evaluations: usize,
     pub seconds: f64,

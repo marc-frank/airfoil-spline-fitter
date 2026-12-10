@@ -33,14 +33,6 @@ pub enum Incoming {
     /// picker, which the browser empties as soon as it is chosen: what to
     /// add to the status line about it.
     Emptied(String),
-    /// A batch folder was chosen (`target`: the target folder).
-    Folder { target: bool, path: String },
-    /// A batch's source files and the names already in its target folder.
-    Batch { sources: Vec<(String, Vec<u8>)>, existing: Vec<String> },
-    /// The names in a batch's folders, for the summary of Batch convert:
-    /// the folders they are of, the source's files and the target's names
-    /// (or why they could not be listed).
-    Listed { folders: (String, String), listing: Result<(Vec<String>, Vec<String>), String> },
 }
 
 /// The path of a file or folder picked through web/fs.js.
@@ -113,7 +105,8 @@ pub fn keep_runner(runner: eframe::WebRunner) {
 
 /// A browser draws no frame of a page that is hidden (another tab in
 /// front, the window minimised), and the app follows its fit with its
-/// frames: a sweep or a batch stood still after the fit that ran, until
+/// frames: a sweep, or the fits of several airfoils, stood still after the
+/// fit that ran, until
 /// the page was looked at again. While the page is hidden, what the
 /// fitting worker sent is taken in here, right after its message: the fit
 /// that ended is kept and the next one started. Nothing is drawn.
@@ -407,70 +400,6 @@ impl Drop for SaveSink {
             }
         });
     }
-}
-
-/// Asks for a batch folder; the answer arrives as `Folder`.
-pub fn pick_folder(target: bool) {
-    wasm_bindgen_futures::spawn_local(async move {
-        match call("pickFolder", vec![]).await {
-            Ok(v) if v.is_object() => {
-                deliver(Incoming::Folder { target, path: fsa_path(&text_field(&v, "id"), &text_field(&v, "name")) })
-            }
-            Ok(_) => {}
-            Err(e) => deliver(Incoming::Failed(format!("Choosing the folder failed: {e}"))),
-        }
-    });
-}
-
-/// Reads a batch's source files and the target's names; the answer
-/// arrives as `Batch` or `Failed`.
-pub fn read_batch(source: &str, target: &str) {
-    let (Some(s), Some(t)) = (fsa_id(source), fsa_id(target)) else { return };
-    let args = vec![JsValue::from_str(s), JsValue::from_str(t)];
-    wasm_bindgen_futures::spawn_local(async move {
-        deliver(match call("readBatch", args).await {
-            Ok(v) => {
-                let sources = js_sys::Array::from(&field(&v, "sources"))
-                    .iter()
-                    .map(|pair| {
-                        let pair = js_sys::Array::from(&pair);
-                        (pair.get(0).as_string().unwrap_or_default(), bytes(&pair.get(1)))
-                    })
-                    .collect();
-                let existing = js_sys::Array::from(&field(&v, "existing")).iter().filter_map(|n| n.as_string()).collect();
-                Incoming::Batch { sources, existing }
-            }
-            Err(e) => Incoming::Failed(format!("Batch failed: {e}")),
-        });
-    });
-}
-
-/// Lists the names in a batch's folders; the answer arrives as `Listed`.
-pub fn list_batch(source: &str, target: &str) {
-    let (Some(s), Some(t)) = (fsa_id(source), fsa_id(target)) else { return };
-    let args = vec![JsValue::from_str(s), JsValue::from_str(t)];
-    let folders = (source.to_string(), target.to_string());
-    wasm_bindgen_futures::spawn_local(async move {
-        let names = |v: &JsValue, key: &str| js_sys::Array::from(&field(v, key)).iter().filter_map(|n| n.as_string()).collect::<Vec<String>>();
-        let listing = match call("listBatch", args).await {
-            Ok(v) => Ok((names(&v, "sources"), names(&v, "existing"))),
-            Err(e) => Err(e.to_string()),
-        };
-        deliver(Incoming::Listed { folders, listing });
-    });
-}
-
-/// Writes a batch result into the target folder; a failure arrives as
-/// `Failed`.
-pub fn write_in_folder(folder: &str, name: &str, text: &str) {
-    let Some(id) = fsa_id(folder) else { return };
-    let args = vec![JsValue::from_str(id), JsValue::from_str(name), JsValue::from_str(text)];
-    let name = name.to_string();
-    wasm_bindgen_futures::spawn_local(async move {
-        if let Err(e) = call("writeInFolder", args).await {
-            deliver(Incoming::Failed(format!("Writing {name} failed: {e}")));
-        }
-    });
 }
 
 /// Reads the files dropped on the page together, by name, and the airfoil

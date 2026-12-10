@@ -162,16 +162,28 @@ pub fn labelled_row<R>(ui: &mut Ui, p: &Palette, label: &str, label_width: f32, 
     inner
 }
 
-/// The primary action, the one per window: an ink button with its label
-/// in the sheet colour (Base Bold) 12 points in from the left, and its
-/// shortcut at the right in the key hint grey. Not available, it is raised
-/// with its label in the disabled grey.
-pub fn primary_button(ui: &mut Ui, p: &Palette, text: &str, key: &str, width: f32, enabled: bool) -> Response {
-    let enabled = enabled && ui.is_enabled();
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, size::CONTROL_HEIGHT), sense);
-    unfaded(ui, |ui| {
-        let (fill, label, hint) = if !enabled {
+/// The primary action, the one per window, as a split button: the action
+/// across `width` less a chevron part a control's height wide at its
+/// right, which opens a menu of more ways to take it (`more` names that
+/// part for assistive tools). The action is an ink button with its label
+/// in the sheet colour (Base Bold) 12 points in from the left and its
+/// shortcut at the right in the key hint grey. Each part is ink (ink
+/// hover, ink pressed), raised with its label in the disabled grey where
+/// it is not available, and takes the pointer and the keys on its own; a
+/// 1-point line in the labels' colour, 4 short of each edge, divides them.
+/// The action's response, then the chevron's.
+#[allow(clippy::too_many_arguments)]
+pub fn split_primary_button(ui: &mut Ui, p: &Palette, text: &str, key: &str, width: f32, enabled: bool, more: &str, more_enabled: bool) -> (Response, Response) {
+    let (enabled, more_enabled) = (enabled && ui.is_enabled(), more_enabled && ui.is_enabled());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, size::CONTROL_HEIGHT), Sense::hover());
+    let chevron = egui::Rect::from_min_max(egui::pos2(rect.right() - size::CONTROL_HEIGHT, rect.top()), rect.max);
+    let main = rect.with_max_x(chevron.left());
+    let sense = |on: bool| if on { Sense::click() } else { Sense::hover() };
+    let id = ui.auto_id_with("split_primary");
+    let main_response = ui.interact(main, id.with("main"), sense(enabled));
+    let more_response = ui.interact(chevron, id.with("more"), sense(more_enabled));
+    let fills = |response: &Response, on: bool| {
+        if !on {
             (p.raised, p.disabled, p.disabled)
         } else if response.is_pointer_button_down_on() {
             (p.ink_pressed, p.sheet, p.key_hint)
@@ -179,26 +191,38 @@ pub fn primary_button(ui: &mut Ui, p: &Palette, text: &str, key: &str, width: f3
             (p.ink_hover, p.sheet, p.key_hint_hover)
         } else {
             (p.ink, p.sheet, p.key_hint)
-        };
-        let painter = ui.painter();
-        painter.rect_filled(rect, control_radius(), fill);
-        let middle = rect.center().y;
-        painter.text(egui::pos2(rect.left() + size::BUTTON_PADDING, middle), egui::Align2::LEFT_CENTER, text, crate::fonts::bold_id(typeface::BASE), label);
-        if !key.is_empty() {
-            painter.text(egui::pos2(rect.right() - size::BUTTON_PADDING, middle), egui::Align2::RIGHT_CENTER, key, FontId::proportional(typeface::BASE), hint);
         }
-        // With the keys: a border in the edge grey, as a field's, over the ink.
-        if response.has_focus() {
-            painter.add(focus_border(p, rect, control_radius()));
+    };
+    let r = control_radius();
+    unfaded(ui, |ui| {
+        let painter = ui.painter();
+        let (fill, label, hint) = fills(&main_response, enabled);
+        painter.rect_filled(main, CornerRadius { nw: r.nw, sw: r.sw, ne: 0, se: 0 }, fill);
+        let middle = rect.center().y;
+        painter.text(egui::pos2(main.left() + size::BUTTON_PADDING, middle), egui::Align2::LEFT_CENTER, text, crate::fonts::bold_id(typeface::BASE), label);
+        if !key.is_empty() {
+            painter.text(egui::pos2(main.right() - size::BUTTON_PADDING, middle), egui::Align2::RIGHT_CENTER, key, FontId::proportional(typeface::BASE), hint);
+        }
+        let (fill, glyph, _) = fills(&more_response, more_enabled);
+        painter.rect_filled(chevron, CornerRadius { nw: 0, sw: 0, ne: r.ne, se: r.se }, fill);
+        Glyph::ChevronDown.paint(painter, chevron.center(), size::GLYPH, glyph);
+        // The divide, in the colour of the labels it stands between.
+        let line = if enabled || more_enabled { p.sheet } else { p.disabled };
+        let x = chevron.left() - 0.5;
+        painter.vline(x, (rect.top() + size::CONTROL_GAP)..=(rect.bottom() - size::CONTROL_GAP), egui::Stroke::new(1.0, line));
+        // With the keys: each part's own border in the edge grey, over the ink.
+        for (part, response, radius) in [(main, &main_response, CornerRadius { nw: r.nw, sw: r.sw, ne: 0, se: 0 }), (chevron, &more_response, CornerRadius { nw: 0, sw: 0, ne: r.ne, se: r.se })] {
+            if response.has_focus() {
+                painter.add(focus_border(p, part, radius));
+            }
         }
     });
-    // Painted, not a widget of egui's: named for a screen reader here.
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
-    if enabled {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        response
-    }
+    // Painted, not widgets of egui's: named for a screen reader here.
+    main_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
+    more_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, more_enabled, more));
+    let main_response = if enabled { main_response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { main_response };
+    let more_response = if more_enabled { more_response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { more_response };
+    (main_response, more_response)
 }
 
 /// Adds a widget of egui's for its behaviour and its name for assistive
@@ -1572,7 +1596,8 @@ pub fn chip_width(ui: &Ui, text: &str) -> f32 {
 
 /// The primary button while its job runs: Cancel on a raised track, the
 /// progress at its right in pencil ("12 evaluations", "searching, fit 4",
-/// "5 of 23"). With a `share` of the work done (a sweep or a batch), an
+/// "5 of 23"). With a `share` of the work done (a sweep, the fits of
+/// several airfoils), an
 /// ink fill grows from the left one finished fit at a time, and the
 /// label is drawn twice, in the sheet colour over the ink and in ink over
 /// the track. Cancelling, it reads "Cancelling..." in the disabled grey

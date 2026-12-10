@@ -1,22 +1,21 @@
-//! Fits, parameter sweeps and batch conversion, driven by the window: each
-//! fit runs on a worker; the window starts the next one when it ends.
+//! Fits, parameter sweeps and the fits of several airfoils (Fit all, Fit
+//! the selected airfoils), driven by the window: each fit runs on a
+//! worker; the window starts the next one when it ends.
 
-use std::path::PathBuf;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 use web_time::Instant;
 
-#[cfg(not(target_arch = "wasm32"))]
-use spline_fitter::batch::airfoil_files;
-use spline_fitter::batch::{prepare, prepare_bytes, result_text, write_result, BatchItem};
 use spline_fitter::bspline_varpro::KnotPlacement;
 use spline_fitter::formatting::{format_count, format_count_with, format_duration, number};
-use spline_fitter::geometry::{AirfoilData, Seam};
+use spline_fitter::geometry::{AirfoilData, Outline, Seam};
 use spline_fitter::models::{FitResult, IterationRecord, OptimizationConfig, SplineConfig, ToleranceMetric};
 use spline_fitter::optimize::fitted_junctions;
-use spline_fitter::project::{AirfoilKey, ProjectFile, Run, Search, SearchOutcomeStored};
+use spline_fitter::project::{AirfoilKey, Run, Search, SearchOutcomeStored};
 use spline_fitter::BSpline;
 
 use crate::app::App;
+use crate::explorer::Row;
 use crate::job::{FitJob, Live, Outcome};
 use crate::messages::{lower_first, Kind};
 use crate::settings::{combination_configs, sweep_axes, sweep_x_axis, Axis, AxisValue, Combination};
@@ -41,90 +40,127 @@ pub struct Sweep {
     first_message: u64,
 }
 
-/// A batch conversion in progress.
-pub struct Batch {
-    files: Vec<String>,
+/// Fit all airfoils, or the selected ones, in progress (spec 19.18): each
+/// airfoil in the log's order fitted with the sidebar's settings as Fit
+/// spline fits the airfoil on screen, the whole sweep where one is on.
+pub struct Airfoils {
+    keys: Vec<AirfoilKey>,
+    /// The airfoil being fitted, by its place in `keys`, and its step.
     index: usize,
-    source: PathBuf,
-    target: PathBuf,
-    config: SplineConfig,
+    step: usize,
+    /// One combination a step: a sweep's, or one without values.
+    combos: Vec<Combination>,
+    base: SplineConfig,
     opt: OptimizationConfig,
+    /// Auto is checked: each airfoil gets its own automatic tolerance.
     auto: bool,
-    /// Where each file is placed as it is read.
-    frame: spline_fitter::io::LoadFrame,
-    item: Option<BatchItem>,
+    /// The airfoil being fitted, as the project holds it, and its
+    /// settings (its own automatic tolerance).
+    current: Option<(Outline, OptimizationConfig)>,
+    /// A step of it failed.
+    failed_here: bool,
+    /// The steps finished, those that failed too.
+    steps_done: usize,
+    /// The airfoils whose every step finished, and those of them a step of
+    /// which failed.
     done: usize,
     failed: usize,
-    skipped: usize,
-    /// Files whose mistakes the reader removed.
-    corrected: usize,
-    /// The airfoil of the latest fit kept in the project.
-    kept: Option<AirfoilKey>,
+    cancelled: bool,
+    /// The lowest RMS deviation of the fits of the airfoil on screen, and
+    /// the run it shows (a search's, the fit it ended on).
+    best_shown: Option<(f64, Option<u32>)>,
+    /// The airfoil of the latest fit kept.
+    last: Option<AirfoilKey>,
     started: Instant,
     /// The number of the first message said after it started.
     first_message: u64,
-    /// The browser's batch: the source files read first and the names in
-    /// the target folder, which it writes into as each fit finishes.
-    read: Option<ReadFolders>,
 }
 
-struct ReadFolders {
-    sources: std::collections::HashMap<String, Vec<u8>>,
-    existing: std::collections::HashSet<String>,
+impl Airfoils {
+    /// Whether it sweeps: each airfoil gets several fits.
+    fn sweeping(&self) -> bool {
+        self.combos.len() > 1 || self.combos.first().is_some_and(|c| !c.is_empty())
+    }
+
+    /// Its steps: each airfoil's fits.
+    fn steps(&self) -> usize {
+        self.keys.len() * self.combos.len()
+    }
+
+    /// The airfoils fitted, those a step of which failed left out.
+    fn fitted(&self) -> usize {
+        self.done - self.failed
+    }
+
+    /// The name of the airfoil being fitted.
+    fn name(&self) -> &str {
+        self.current.as_ref().map_or("", |(o, _)| o.display_name())
+    }
 }
 
 /// What runs in the background.
 pub enum Running {
     Fit(FitJob),
     Sweep(FitJob, Box<Sweep>),
-    Batch(FitJob, Box<Batch>),
+    Airfoils(FitJob, Box<Airfoils>),
 }
 
 impl Running {
     fn job(&mut self) -> &mut FitJob {
         match self {
-            Running::Fit(j) | Running::Sweep(j, _) | Running::Batch(j, _) => j,
+            Running::Fit(j) | Running::Sweep(j, _) | Running::Airfoils(j, _) => j,
         }
     }
 
     /// The settings of the fit running now (of a sweep's, its step's base).
     pub fn configs(&self) -> (&SplineConfig, &OptimizationConfig) {
         match self {
-            Running::Fit(j) | Running::Sweep(j, _) | Running::Batch(j, _) => (&j.config, &j.options),
+            Running::Fit(j) | Running::Sweep(j, _) | Running::Airfoils(j, _) => (&j.config, &j.options),
         }
     }
 
     /// The junctions of the fit running now, in chain order: the
     /// continuity each is fitted with, and whether it is a corner.
     pub fn junctions(&self) -> Vec<(String, bool)> {
-        let (Running::Fit(j) | Running::Sweep(j, _) | Running::Batch(j, _)) = self;
+        let (Running::Fit(j) | Running::Sweep(j, _) | Running::Airfoils(j, _)) = self;
         let labels = fitted_junctions(&j.config, &j.options, &j.cut.seams);
         labels.into_iter().enumerate().map(|(k, l)| (l, j.cut.seams.get(k).is_some_and(|s| s.corner))).collect()
     }
 
     pub fn live(&self) -> Arc<Live> {
         match self {
-            Running::Fit(j) | Running::Sweep(j, _) | Running::Batch(j, _) => j.live.clone(),
+            Running::Fit(j) | Running::Sweep(j, _) | Running::Airfoils(j, _) => j.live.clone(),
         }
     }
 
     /// How far the job is, for the Fit area: a fit's evaluations, the
-    /// fit a search is on, or the finished fits of a sweep or batch.
+    /// fit a search is on, or the finished fits of a sweep or of several
+    /// airfoils.
     pub fn progress(&self) -> Progress {
         let live = self.live();
         match self {
             Running::Fit(j) if j.options.tolerance.is_some() => Progress::Search { fit: live.refits().len() + 1 },
             Running::Fit(_) => Progress::Fit { evaluations: live.evaluations() },
             Running::Sweep(_, sweep) => Progress::Steps { done: sweep.index, of: sweep.combos.len() },
-            // A batch counts its file on starting it.
-            Running::Batch(_, batch) => Progress::Steps { done: batch.index.saturating_sub(1), of: batch.files.len() },
+            Running::Airfoils(_, all) => Progress::Steps { done: all.steps_done, of: all.steps() },
         }
     }
 
-    /// What a sweep fits now: "degree 5, 12 control points".
+    /// What a sweep fits now: "degree 5, 12 control points"; of a sweep
+    /// of each airfoil too.
     pub fn step_label(&self) -> Option<String> {
         match self {
             Running::Sweep(_, sweep) => sweep.combos.get(sweep.index).map(|c| sweep_words(c)),
+            Running::Airfoils(_, all) if all.sweeping() => all.combos.get(all.step).map(|c| sweep_words(c)),
+            _ => None,
+        }
+    }
+
+    /// The airfoil being fitted of several, its place among them (from 1)
+    /// and their count.
+    pub fn airfoil_label(&self) -> Option<(String, usize, usize)> {
+        match self {
+            Running::Airfoils(_, all) => Some((all.name().to_string(), all.index + 1, all.keys.len())),
             _ => None,
         }
     }
@@ -156,13 +192,14 @@ impl Running {
                 let (done, of) = (grouped(sweep.index), format_count(sweep.combos.len(), "run"));
                 Some(("Cancel sweep", format!("{done} of {of} are fitted. Cancelling stops the sweep; the runs fitted so far are kept.")))
             }
-            Running::Batch(_, batch) => {
-                // The file being fitted is not done yet.
-                let (done, of) = (grouped(batch.index.saturating_sub(1)), format_count(batch.files.len(), "file"));
-                Some((
-                    "Cancel batch",
-                    format!("{done} of {of} are done. Cancelling stops the batch; the files fitted so far are kept."),
-                ))
+            Running::Airfoils(_, all) => {
+                // With a sweep the runs are counted, else the airfoils.
+                let (done, of) = if all.sweeping() {
+                    (grouped(all.steps_done), format_count(all.steps(), "run"))
+                } else {
+                    (grouped(all.fitted()), format_count(all.keys.len(), "airfoil"))
+                };
+                Some((CANCEL_FITTING, format!("{done} of {of} are fitted. Cancelling stops the others; the runs fitted so far are kept.")))
             }
         }
     }
@@ -206,6 +243,10 @@ pub struct SweepChart {
     best: Option<(Combination, f64)>,
 }
 
+/// The title of the question before cancelling the fits of several
+/// airfoils.
+pub const CANCEL_FITTING: &str = "Cancel fitting";
+
 /// How far a running job is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Progress {
@@ -213,7 +254,8 @@ pub enum Progress {
     Fit { evaluations: usize },
     /// A tolerance search, on its `fit`th fit.
     Search { fit: usize },
-    /// A sweep or batch: `done` of `of` fits finished.
+    /// A sweep, or the fits of several airfoils: `done` of `of` fits
+    /// finished.
     Steps { done: usize, of: usize },
 }
 
@@ -494,7 +536,7 @@ impl App {
         match self.running.take().unwrap() {
             Running::Fit(mut job) => self.finish_fit(&mut job),
             Running::Sweep(mut job, sweep) => self.finish_sweep_step(&mut job, sweep),
-            Running::Batch(mut job, batch) => self.finish_batch_step(&mut job, batch),
+            Running::Airfoils(mut job, all) => self.finish_airfoil_step(&mut job, all),
         }
     }
 
@@ -504,18 +546,14 @@ impl App {
     /// loss history of its own fit. That airfoil's search of the same cut
     /// and settings ([`Search::same_fit`]) is replaced, its number kept; a
     /// cancelled search does not replace a finished one (then Ok(false)).
-    /// `every_fit`: all its fits; without it (a batch, whose project would
-    /// grow by every fit of every file) only the fit it ended on, the one
-    /// within the tolerance or else the closest, under a search that still
-    /// says how many fits it took. An error, the project unchanged, when
-    /// the project has no number left to give.
+    /// An error, the project unchanged, when the project has no number left
+    /// to give.
     fn add_search(
         &mut self,
         airfoil: AirfoilKey,
         job: &FitJob,
         outcome: &Outcome,
         history: &[IterationRecord],
-        every_fit: bool,
         replot: bool,
     ) -> spline_fitter::Result<bool> {
         let _s = crate::perf::span("add_search");
@@ -557,8 +595,7 @@ impl App {
         // The numbers first: a project without enough of them to give stays
         // as it was.
         let counters = (file.next_run, file.next_search);
-        let kept = if every_fit { fits.len() } else { 1 };
-        let numbers = (0..kept).map(|_| file.take_run_number()).collect::<spline_fitter::Result<Vec<u32>>>().and_then(|numbers| {
+        let numbers = (0..fits.len()).map(|_| file.take_run_number()).collect::<spline_fitter::Result<Vec<u32>>>().and_then(|numbers| {
             let number = match existing {
                 Some(i) => file.searches[i].number,
                 None => file.take_search_number()?,
@@ -597,9 +634,6 @@ impl App {
             // As the run of its own count would have taken.
             fit.elapsed_seconds = seconds - since;
             since = seconds;
-            if !(every_fit || ended_on) {
-                continue;
-            }
             let run = numbers.next().expect("a number for every fit kept");
             if ended_on {
                 search.ended_on = Some(run);
@@ -621,7 +655,7 @@ impl App {
                 transform: None,
             }));
         }
-        // A batch's log follows its last fit.
+        // The log, following a job of several fits, follows its last fit.
         if let Some(last) = file.runs.last().filter(|r| r.search == Some(number)) {
             self.explorer.follow.added(last.number);
         }
@@ -672,7 +706,7 @@ impl App {
                     log.history().map(|(i, t, e)| IterationRecord { iteration: i, error: e, elapsed_seconds: t }).collect();
                 // A fit is of the airfoil on screen, which the project holds.
                 let added = match self.projects.current {
-                    Some(airfoil) if outcome.raw.search.is_some() => self.add_search(airfoil, job, &outcome, &history, true, true),
+                    Some(airfoil) if outcome.raw.search.is_some() => self.add_search(airfoil, job, &outcome, &history, true),
                     Some(airfoil) => {
                         self.add_run(airfoil, &job.config, &job.options, Some(job.cut.clone()), outcome.fit.clone(), history, true)
                     }
@@ -838,7 +872,7 @@ impl App {
                 let history: Vec<IterationRecord> =
                     log.history().map(|(i, t, e)| IterationRecord { iteration: i, error: e, elapsed_seconds: t }).collect();
                 let added = match self.projects.current {
-                    Some(airfoil) if outcome.raw.search.is_some() => self.add_search(airfoil, job, &outcome, &history, true, false),
+                    Some(airfoil) if outcome.raw.search.is_some() => self.add_search(airfoil, job, &outcome, &history, false),
                     Some(airfoil) => {
                         self.add_run(airfoil, &job.config, &job.options, Some(job.cut.clone()), outcome.fit.clone(), history, false)
                     }
@@ -1117,231 +1151,275 @@ impl App {
     }
 
     // -----------------------------------------------------------------
-    // Batch conversion
+    // Fit all airfoils, Fit the selected airfoils (spec 19.18)
 
-    /// The browser: reads the folders first (Chrome, Edge); the batch starts
-    /// when they arrive (`start_batch_with`).
-    #[cfg(target_arch = "wasm32")]
-    pub fn start_batch(&mut self) {
-        if crate::web::fsa_id(&self.batch_source).is_none() {
-            return self.set_status("Choose a source folder first");
-        }
-        if crate::web::fsa_id(&self.batch_target).is_none() {
-            return self.set_status("Choose a target folder first");
-        }
-        self.set_status("Reading the folders");
-        crate::web::read_batch(&self.batch_source, &self.batch_target);
+    /// The airfoils of the project in the order the log lists their
+    /// folders (as the Rows and the Columns views sort them, also while
+    /// the Chart shows runs); those the filters hide after them, in the
+    /// project's order.
+    pub(crate) fn airfoils_in_log_order(&mut self) -> Vec<AirfoilKey> {
+        let chart = std::mem::replace(&mut self.explorer.chart, false);
+        let mut order: Vec<AirfoilKey> = self.build_rows().rows.iter().filter_map(|(row, _)| row.airfoil()).collect();
+        self.explorer.chart = chart;
+        let listed: HashSet<AirfoilKey> = order.iter().copied().collect();
+        order.extend(self.projects.airfoils().iter().map(|a| a.key).filter(|k| !listed.contains(k)));
+        order
     }
 
-    /// The browser's batch, from the files of its folders.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    pub fn start_batch_with(&mut self, sources: Vec<(String, Vec<u8>)>, existing: Vec<String>) {
+    /// The airfoils of the selected rows, each once: a run's and a
+    /// search's airfoil, an airfoil's row itself.
+    pub(crate) fn selected_airfoils(&self) -> BTreeSet<AirfoilKey> {
+        let p = &self.projects;
+        p.selected
+            .iter()
+            .filter_map(|row| match *row {
+                Row::Run(n) => p.run(n).map(|r| r.airfoil),
+                Row::Search(s) => p.search(s).map(|s| s.airfoil),
+                Row::Airfoil(key) => Some(key),
+            })
+            .collect()
+    }
+
+    /// Why Fit all cannot start now: a fit runs, there is no project, or
+    /// it holds one airfoil (Fit spline fits that).
+    pub(crate) fn fit_all_why_not(&self) -> Option<&'static str> {
         if self.fitting() {
-            return;
+            return Some(crate::app::BUSY);
         }
-        let mut files: Vec<String> =
-            sources.iter().map(|(name, _)| name.clone()).filter(|n| spline_fitter::batch::is_airfoil_file(n)).collect();
-        files.sort();
-        if files.is_empty() {
-            return self.set_status("No .dat files in the source folder");
+        match self.projects.airfoils().len() {
+            0 => Some(crate::app::NO_PROJECT),
+            1 => Some("The project holds one airfoil"),
+            _ => None,
         }
-        let read = ReadFolders { sources: sources.into_iter().collect(), existing: existing.into_iter().collect() };
-        self.begin_batch(files, PathBuf::from(&self.batch_source), PathBuf::from(&self.batch_target), Some(read));
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn start_batch(&mut self) {
-        let (source, target) = (PathBuf::from(&self.batch_source), PathBuf::from(&self.batch_target));
-        if self.batch_source.is_empty() || !source.is_dir() {
-            return self.set_status("Choose a source folder first");
-        }
-        if self.batch_target.is_empty() || !target.is_dir() {
-            return self.set_status("Choose a target folder first");
-        }
-        let files = match airfoil_files(&source) {
-            Ok(f) if !f.is_empty() => f,
-            _ => return self.set_status("No .dat files in the source folder"),
-        };
-        self.begin_batch(files, source, target, None);
+    /// Why Fit the selected airfoils cannot start now: as Fit all, or
+    /// nothing is selected.
+    pub(crate) fn fit_selected_why_not(&self) -> Option<&'static str> {
+        self.fit_all_why_not().or_else(|| self.projects.selected.is_empty().then_some("Select runs or airfoils in the log first"))
     }
 
-    fn begin_batch(&mut self, files: Vec<String>, source: PathBuf, target: PathBuf, read: Option<ReadFolders>) {
-        let (config, opt) = match (self.settings.spline_config(), self.settings.optimization_config()) {
+    /// Fit all's menu item: "Fit all 3 airfoils" (the access key marked).
+    pub(crate) fn fit_all_label(&self) -> String {
+        match self.projects.airfoils().len() {
+            n @ 2.. => format!("Fit &all {} airfoils", grouped(n)),
+            _ => "Fit &all airfoils".into(),
+        }
+    }
+
+    /// Fit the selected airfoils' menu item: "Fit the 2 selected airfoils".
+    pub(crate) fn fit_selected_label(&self) -> String {
+        match self.selected_airfoils().len() {
+            0 => "Fit the &selected airfoils".into(),
+            1 => "Fit the &selected airfoil".into(),
+            k => format!("Fit the {} &selected airfoils", grouped(k)),
+        }
+    }
+
+    /// Fit all (`selected` false) or Fit the selected airfoils: one job
+    /// over the airfoils in the log's order, each fitted with the sidebar's
+    /// settings as Fit spline would fit it on screen (cut by the Sections
+    /// value, its automatic tolerance from its own points where Auto is
+    /// checked), each result added as Fit spline adds it; with a sweep on,
+    /// each airfoil gets the whole sweep. The airfoil being fitted shows in
+    /// the plots with the live preview; the log follows the runs.
+    pub fn fit_airfoils(&mut self, selected: bool) {
+        let why_not = if selected { self.fit_selected_why_not() } else { self.fit_all_why_not() };
+        if let Some(why) = why_not {
+            return self.set_status(why);
+        }
+        let (base, opt) = match (self.settings.spline_config(), self.settings.optimization_config()) {
             (Ok(c), Ok(o)) => (c, o),
-            (Err(e), _) | (_, Err(e)) => return self.fail(format!("Cannot start the batch: {}", lower_first(&settings_words(&e.0)))),
+            (Err(e), _) | (_, Err(e)) => return self.fail(settings_words(&e.0)),
         };
-        let auto = self.settings.auto_tolerance;
-        let batch = Batch {
-            files,
+        let mut keys = self.airfoils_in_log_order();
+        if selected {
+            let chosen = self.selected_airfoils();
+            keys.retain(|k| chosen.contains(k));
+        }
+        let combos = if self.settings.sweeping() {
+            let (combos, _) = crate::settings::sweep_fits(&base, &opt, &sweep_axes(&self.settings));
+            if combos.is_empty() {
+                return self.fail("Every combination of the sweep has too few control points for its degree and junctions");
+            }
+            combos
+        } else {
+            vec![Vec::new()]
+        };
+        let auto = opt.tolerance.is_some() && self.settings.auto_tolerance;
+        let all = Airfoils {
+            keys,
             index: 0,
-            source,
-            target,
-            config,
+            step: 0,
+            combos,
+            base,
             opt,
             auto,
-            frame: self.batch_frame,
-            item: None,
+            current: None,
+            failed_here: false,
+            steps_done: 0,
             done: 0,
             failed: 0,
-            skipped: 0,
-            corrected: 0,
-            kept: None,
+            cancelled: false,
+            best_shown: None,
+            last: None,
             started: Instant::now(),
             first_message: self.messages.next_number(),
-            read,
         };
         // The log follows the runs it adds, and so does the chart.
         self.explorer.follow.start();
         self.comparison.view.autoscale();
-        self.next_batch_file(Box::new(batch));
+        self.next_airfoil_step(Box::new(all));
     }
 
-    fn next_batch_file(&mut self, mut batch: Box<Batch>) {
+    /// Starts the next fit of the job: the next step of the airfoil being
+    /// fitted, else the first of the next airfoil; its end where none is
+    /// left or it was cancelled. A step whose airfoil cannot be cut as its
+    /// settings cut it fails, said in the message log.
+    fn next_airfoil_step(&mut self, mut all: Box<Airfoils>) {
         loop {
-            if batch.index >= batch.files.len() {
-                return self.finish_batch(*batch, false);
+            if all.cancelled || all.index >= all.keys.len() {
+                return self.finish_airfoils(*all);
             }
-            let file = batch.files[batch.index].clone();
-            batch.index += 1;
-            let mut opt = batch.opt.clone();
-            let prepared = match &batch.read {
-                Some(read) => {
-                    let bytes = read.sources.get(&file).map_or(&[][..], Vec::as_slice);
-                    prepare_bytes(&file, bytes, &batch.target, &batch.config, &batch.opt, batch.auto, batch.frame)
+            if all.current.is_none() {
+                let key = all.keys[all.index];
+                let Some(outline) = self.projects.file.as_ref().and_then(|f| f.airfoil(key)).map(|a| a.outline.clone()) else {
+                    // Not in the project any more: nothing to fit.
+                    all.steps_done += all.combos.len();
+                    all.index += 1;
+                    continue;
+                };
+                self.set_status(format!("[{}/{}] Fitting {}...", all.index + 1, all.keys.len(), outline.display_name()));
+                let mut opt = all.opt.clone();
+                if all.auto {
+                    let (tolerance, _) = spline_fitter::analysis::default_tolerance_and_source(&outline.coordinates, outline.precision);
+                    opt.tolerance = Some(tolerance.max(1e-9));
                 }
-                None => prepare(&batch.source.join(&file), &batch.target, &batch.config, &batch.opt, batch.auto, batch.frame),
-            };
-            let exists = |item: &BatchItem| match &batch.read {
-                Some(read) => item.output.file_name().is_some_and(|n| read.existing.contains(&*n.to_string_lossy())),
-                None => item.output.exists(),
-            };
-            match prepared {
-                Err(e) => {
-                    batch.failed += 1;
-                    self.log_error(format!("{file}: {}", lower_first(&e.to_string())));
-                }
-                Ok(item) if exists(&item) => batch.skipped += 1,
-                Ok(item) => {
-                    batch.corrected += usize::from(item.corrections > 0);
-                    if opt.tolerance.is_some() && batch.auto {
-                        opt.tolerance = Some(spline_fitter::analysis::default_tolerance(&item.airfoil.coordinates, item.airfoil.precision));
-                    }
-                    self.main_plot.set_data(&item.airfoil.coordinates);
+                self.main_plot.set_data(&outline.coordinates);
+                (all.current, all.step, all.failed_here) = (Some((outline, opt)), 0, false);
+            }
+            if all.step >= all.combos.len() {
+                all.done += 1;
+                all.failed += usize::from(all.failed_here);
+                all.current = None;
+                all.index += 1;
+                continue;
+            }
+            let (outline, opt) = all.current.as_ref().expect("an airfoil being fitted");
+            let combo = &all.combos[all.step];
+            let (config, opt) = combination_configs(&all.base, opt, combo);
+            match outline.cut(config.split()) {
+                Ok(airfoil) => {
+                    self.main_plot.clear_items();
                     self.loss.reset();
-                    let live = Live::new(item.airfoil.display_name(), self.live_mode);
-                    let job = FitJob::start(batch.config.clone(), opt, item.airfoil.clone(), live);
-                    batch.item = Some(item);
-                    self.running = Some(Running::Batch(job, batch));
+                    let live = Live::new(airfoil.display_name(), self.live_mode);
+                    let job = FitJob::start(config, opt, airfoil, live);
+                    self.running = Some(Running::Airfoils(job, all));
                     return;
                 }
+                Err(e) => {
+                    let words = cut_words(outline.display_name(), &e.0);
+                    let words = if all.sweeping() { format!("{}: {words}", sweep_words(combo)) } else { words };
+                    self.log_error(words);
+                    all.failed_here = true;
+                    all.step += 1;
+                    all.steps_done += 1;
+                }
             }
         }
     }
 
-    fn finish_batch_step(&mut self, job: &mut FitJob, mut batch: Box<Batch>) {
-        let file = batch.files[batch.index - 1].clone();
+    /// A fit of the job ended: its run (or search) is added to its airfoil
+    /// as Fit spline adds one, and the next starts. A cancelled fit is kept
+    /// as Fit spline keeps one, and ends the job.
+    fn finish_airfoil_step(&mut self, job: &mut FitJob, mut all: Box<Airfoils>) {
         let log = job.live.log();
         self.loss.set_data(log.history().collect());
-        let item = batch.item.take().expect("a batch job has its item");
-        let result = job.join().and_then(|outcome| {
-            if outcome.cancelled {
-                return Ok(None);
-            }
-            // Every finished fit is kept in the project, on its airfoil
-            // (also one that missed its tolerance, which is not written);
-            // of a tolerance search, the fit it ended on.
-            let history: Vec<IterationRecord> =
-                log.history().map(|(i, t, e)| IterationRecord { iteration: i, error: e, elapsed_seconds: t }).collect();
-            // The outline, which an airfoil the project holds already does
-            // not add again; the run keeps the cut it was fitted on.
-            let project = self.projects.file.get_or_insert_with(ProjectFile::default);
-            let airfoils = project.airfoils.len();
-            let key = project.add_airfoil(item.airfoil.outline());
-            if project.airfoils.len() != airfoils {
-                self.projects.modified = true;
-                self.projects.touch();
-            }
-            if batch.read.is_none() {
-                self.projects.sources.insert(key, batch.source.join(&file).to_string_lossy().into_owned());
-            }
-            if outcome.raw.search.is_some() {
-                self.add_search(key, job, &outcome, &history, false, false)?;
-            } else {
-                self.add_run(key, &job.config, &job.options, Some(job.cut.clone()), outcome.fit.clone(), history, false)?;
-            }
-            batch.kept = Some(key);
-            // The chart, where the log shows it, takes in each run as it
-            // comes (its range following unless the user moved it); else
-            // the runs are plotted once, at the batch's end.
-            if self.explorer.chart {
-                self.explorer.forget_points();
-                self.refresh_comparison();
-            }
-            if let Some(search) = outcome.raw.search.as_ref().filter(|s| !s.met) {
-                return Err(spline_fitter::Error::new(search.message.clone()));
-            }
-            if !outcome.raw.success {
-                return Err(spline_fitter::Error::new(format!("Optimizer did not converge: {}", outcome.raw.message)));
-            }
-            self.main_plot.show_curves(outcome.fit.curves(), outcome.fit.cancelled);
-            match &mut batch.read {
-                // The browser writes into the target folder it was given.
-                Some(read) => {
-                    let text = result_text(&item, &batch.config, &outcome.raw)?;
-                    let name = item.output.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    write_in_folder(&batch.target, &name, &text);
-                    read.existing.insert(name);
-                }
-                None => write_result(&item, &batch.config, &outcome.raw)?,
-            }
-            Ok(Some(outcome))
-        });
-        match result {
-            Ok(None) => return self.finish_batch(*batch, true),
-            Ok(Some(_)) => batch.done += 1,
+        let key = all.keys[all.index];
+        let name = all.name().to_string();
+        let combo = all.combos[all.step].clone();
+        all.step += 1;
+        all.steps_done += 1;
+        let what = if all.sweeping() { format!("{name}, {}", sweep_words(&combo)) } else { name };
+        // Cancel ends the job with the fit that runs, whenever in that fit
+        // it came.
+        let stopped = job.live.cancelled();
+        match job.join() {
+            Err(_) if stopped => {}
             Err(e) => {
-                batch.failed += 1;
-                self.log_error(format!("{file}: {}", lower_first(&e.to_string())));
+                eprintln!("The fit of {what} failed: {e}");
+                all.failed_here = true;
+                self.log_error(format!("{what}: {}", lower_first(&e.to_string())));
+            }
+            Ok(outcome) => {
+                let history: Vec<IterationRecord> =
+                    log.history().map(|(i, t, e)| IterationRecord { iteration: i, error: e, elapsed_seconds: t }).collect();
+                let added = if outcome.raw.search.is_some() {
+                    self.add_search(key, job, &outcome, &history, false)
+                } else {
+                    self.add_run(key, &job.config, &job.options, Some(job.cut.clone()), outcome.fit.clone(), history, false)
+                };
+                match added {
+                    // Fitted, but not kept.
+                    Err(e) => {
+                        all.failed_here = true;
+                        self.log_error(format!("{what}: {}", lower_first(&e.0)));
+                    }
+                    Ok(_) if outcome.cancelled => {}
+                    Ok(_) => {
+                        all.last = Some(key);
+                        self.main_plot.show_curves(outcome.fit.curves(), false);
+                        // The airfoil on screen shows its best fit at the end.
+                        let rms = outcome.fit.rms_deviation();
+                        if self.projects.of_current(key) && all.best_shown.is_none_or(|(best, _)| rms < best) {
+                            all.best_shown = Some((rms, self.projects.shown_run));
+                        }
+                    }
+                }
+                all.cancelled |= outcome.cancelled;
+                // The chart, where the log shows it, takes in each run as it
+                // comes (its range following unless the user moved it); else
+                // the runs are plotted once, at the end.
+                if self.explorer.chart {
+                    self.explorer.forget_points();
+                    self.refresh_comparison();
+                }
             }
         }
-        if job.live.cancelled() {
-            return self.finish_batch(*batch, true);
-        }
-        self.next_batch_file(batch);
+        all.cancelled |= stopped;
+        self.next_airfoil_step(all);
     }
 
-    /// The batch's end, in its own words: "Batch done: 1,597 of 1,600
-    /// files in 4m 12s, 3 failed. The message log lists them."
-    fn finish_batch(&mut self, batch: Batch, cancelled: bool) {
-        let total = batch.files.len();
-        let duration = format_duration(batch.started.elapsed().as_secs_f64());
-        let mut status = if cancelled {
-            format!("Batch cancelled after {duration}: {} of {} done", grouped(batch.done), format_count(total, "file"))
+    /// The job's end, in its own words: "Fitted 3 airfoils in 1.20 s",
+    /// "Fitted 2 airfoils in 1.20 s (1 failed). The message log lists
+    /// them.", "Cancelled after 0.80 s: 1 of 3 airfoils fitted". The
+    /// airfoil that was on screen shows again, with its new run (with a
+    /// sweep, its best).
+    fn finish_airfoils(&mut self, all: Airfoils) {
+        let duration = format_duration(all.started.elapsed().as_secs_f64());
+        let mut status = if all.cancelled {
+            format!("Cancelled after {duration}: {} of {} fitted", grouped(all.fitted()), format_count(all.keys.len(), "airfoil"))
         } else {
-            format!("Batch done: {} of {} in {duration}", grouped(batch.done), format_count(total, "file"))
+            format!("Fitted {} in {duration}", format_count(all.fitted(), "airfoil"))
         };
-        if batch.failed > 0 {
-            status += &format!(", {} failed", grouped(batch.failed));
-        }
-        if batch.skipped > 0 {
-            status += &format!(", {} already in the target folder with these settings", grouped(batch.skipped));
-        }
-        if batch.corrected > 0 {
-            status += &format!(", mistakes corrected in {}", format_count(batch.corrected, "source file"));
-        }
-        if batch.failed > 0 {
-            let words = self.failures_words(batch.failed, batch.first_message);
+        if all.failed > 0 {
+            status += &format!(" ({} failed)", grouped(all.failed));
+            let words = self.failures_words(all.failed, all.first_message);
             self.fail_after_logged(format!("{status}. {words}"));
         } else {
             self.set_status(status);
+            if !all.cancelled {
+                crate::chime::completion();
+            }
         }
         // The runs it added show in the runs plot.
         self.explorer.forget_points();
         self.refresh_comparison();
-        match (&self.airfoil, batch.kept) {
-            // The airfoil that was on screen is back, with its fit (the
-            // batch's, when the batch fitted it).
-            (Some(a), _) => {
+        match &self.airfoil {
+            Some(a) => {
+                if let Some((_, Some(run))) = all.best_shown {
+                    self.projects.shown_run = Some(run);
+                }
                 let coords = a.coordinates.clone();
                 self.main_plot.set_data(&coords);
                 match self.projects.shown().cloned() {
@@ -1350,26 +1428,13 @@ impl App {
                 }
             }
             // None was: the last one fitted shows.
-            (None, Some(key)) => {
-                if let Some(run) = self.projects.last_run_of(key).cloned() {
-                    self.show_run(&run);
-                }
-            }
-            (None, None) => self.main_plot.set_data(&[]),
+            None => match all.last.and_then(|key| self.projects.last_run_of(key).cloned()) {
+                Some(run) => self.show_run(&run),
+                None => self.main_plot.set_data(&[]),
+            },
         }
         self.explorer.follow.end();
     }
-}
-
-/// Writes a batch result into the browser's target folder.
-#[cfg(target_arch = "wasm32")]
-fn write_in_folder(folder: &std::path::Path, name: &str, text: &str) {
-    crate::web::write_in_folder(&folder.to_string_lossy(), name, text);
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn write_in_folder(folder: &std::path::Path, name: &str, text: &str) {
-    let _ = std::fs::write(folder.join(name), text);
 }
 
 #[cfg(test)]

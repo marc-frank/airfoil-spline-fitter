@@ -401,7 +401,6 @@ fn dialogs() {
         ("d_points", Dialog::points_per_side(81)),
         ("d_cad", Dialog::cad(&h.state().store)),
         ("d_about", Dialog::about()),
-        ("d_batch", Dialog::batch()),
     ] {
         h.state_mut().dialog = Some(dialog);
         h.run_steps(3);
@@ -987,38 +986,114 @@ fn cancel_asks_before_ending_a_job_of_several_fits() {
     assert!(!asking(&h));
 }
 
-/// A batch asks before Cancel ends it, and goes on while it asks; when it
-/// ends meanwhile, the question closes.
-#[test]
-fn a_batch_that_ends_closes_its_cancel_question() {
-    use crate::dialogs::Dialog;
-    use egui_kittest::kittest::Queryable;
-    let dir = tempfile::tempdir().unwrap();
-    let (source, target) = (dir.path().join("source"), dir.path().join("target"));
-    std::fs::create_dir_all(&source).unwrap();
-    std::fs::create_dir_all(&target).unwrap();
-    for code in ["0012", "2412", "4415"] {
-        let points = spline_fitter::bspline_varpro::airfoil::Naca4::new(code, true).unwrap().points(41);
-        let lines: String = points.iter().map(|p| format!("{:.6} {:.6}\n", p.x, p.y)).collect();
-        std::fs::write(source.join(format!("naca{code}.dat")), format!("NACA {code}\n{lines}")).unwrap();
-    }
+/// A project of NACA airfoils, one per code (41 points a side), none
+/// fitted, the last on screen; Fit spline set to 10 control points.
+fn naca_airfoils(codes: &[&str]) -> (Harness<'static, App>, Vec<spline_fitter::project::AirfoilKey>) {
     let mut h = harness();
-    h.state_mut().batch_source = source.to_string_lossy().into_owned();
-    h.state_mut().batch_target = target.to_string_lossy().into_owned();
+    for code in codes {
+        h.state_mut().new_naca_airfoil(code, 41, true);
+        h.run_steps(2);
+    }
     h.state_mut().settings.control_points.value.set(10);
     h.run_steps(2);
-    h.state_mut().start_batch();
+    let ids = h.state().projects.airfoils().iter().map(|a| a.key).collect();
+    (h, ids)
+}
+
+/// Fitting several airfoils asks before Cancel ends it ("Cancel
+/// fitting", counting the airfoils), and goes on while it asks; when it
+/// ends meanwhile, the question closes. Cancel fitting ends it, the runs
+/// fitted so far kept.
+#[test]
+fn fitting_several_airfoils_asks_before_it_is_cancelled() {
+    use crate::dialogs::Dialog;
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness();
+    for code in ["0012", "2412", "4415"] {
+        h.state_mut().new_naca_airfoil(code, 81, true);
+        h.run_steps(2);
+    }
+    h.state_mut().settings.control_points.value.set(10);
+    h.run_steps(2);
+    let ids: Vec<_> = h.state().projects.airfoils().iter().map(|a| a.key).collect();
+    h.state_mut().fit_airfoils(false);
+    assert!(matches!(h.state().running, Some(crate::fitting::Running::Airfoils(..))));
     h.state_mut().on_cancel();
     assert!(matches!(h.state().dialog, Some(Dialog::CancelJob)), "Cancel asks");
     h.run_steps(2);
     if h.state().fitting() {
-        assert!(h.query_by_label_contains("of 3 files are done. Cancelling stops the batch").is_some());
-        shot(&mut h, "cancel_batch_asked");
+        assert!(h.query_by_label_contains("of 3 airfoils are fitted. Cancelling stops the others; the runs fitted so far are kept.").is_some());
+        assert!(h.query_by_role_and_label(Role::Button, "Cancel fitting").is_some());
+        shot(&mut h, "cancel_fitting_asked");
     }
-    // Not answered: the batch goes on to its end, which closes the question.
+    // Not answered: the job goes on to its end, which closes the question.
     finish(&mut h);
-    assert!(h.state().dialog.is_none(), "the batch's end closes the question");
-    assert!(h.state().status.starts_with("Batch done: 3 of 3 files in "), "{}", h.state().status);
+    assert!(h.state().dialog.is_none(), "the job's end closes the question");
+    assert!(h.state().status.starts_with("Fitted 3 airfoils in "), "{}", h.state().status);
+    assert_eq!(h.state().projects.runs().len(), 3);
+
+    // Answered: Cancel fitting stops the others. The busy button first
+    // says what it stops.
+    h.state_mut().settings.control_points.value.set(60);
+    h.state_mut().live_mode = crate::job::LiveMode::Detailed;
+    h.run_steps(2);
+    h.state_mut().fit_airfoils(false);
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::Button, "Cancel").hover();
+    h.run_steps(40);
+    assert!(h.state().fitting(), "the first airfoil's fit takes longer");
+    assert!(h.query_by_label("Stop fitting the airfoils (Esc)").is_some(), "the busy button's tooltip");
+    shot(&mut h, "fit_all_busy");
+    h.state_mut().on_cancel();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::Button, "Cancel fitting").click();
+    h.run_steps(1);
+    finish(&mut h);
+    let app = h.state();
+    assert!(app.status.starts_with("Cancelled after ") && app.status.ends_with(" of 3 airfoils fitted"), "{}", app.status);
+    // The fits so far are kept (the one it stopped too, as a sweep keeps
+    // it), in the log's order; the others were not fitted.
+    let added: Vec<_> = app.projects.runs()[3..].iter().map(|r| r.airfoil).collect();
+    assert!((1..3).contains(&added.len()) && added == ids[..added.len()], "{added:?}");
+}
+
+/// A sweep fits every airfoil with its whole sweep: 3 airfoils × 12
+/// combinations are 36 runs, counted so in the Fit area and the question.
+#[test]
+fn a_sweep_over_several_airfoils_counts_its_runs() {
+    use egui_kittest::kittest::Queryable;
+    let (mut h, ids) = naca_airfoils(&["0012", "2412", "4415"]);
+    {
+        let s = &mut h.state_mut().settings;
+        s.control_points.toggle(true);
+        s.control_points.end.set(21);
+    }
+    h.run_steps(2);
+    h.state_mut().fit_airfoils(false);
+    h.run_steps(2);
+    let progress = h.state().running.as_ref().map(|r| r.progress());
+    assert!(matches!(progress, Some(crate::fitting::Progress::Steps { of: 36, .. })), "{progress:?}");
+    assert!(h.state().running.as_ref().unwrap().doing().starts_with("Fitting naca0012, the 1st of 3 airfoils: 10 control points."), "{}", h.state().running.as_ref().unwrap().doing());
+    h.state_mut().on_cancel();
+    h.run_steps(2);
+    if h.state().fitting() {
+        assert!(h.query_by_label_contains("of 36 runs are fitted. Cancelling stops the others; the runs fitted so far are kept.").is_some());
+        shot(&mut h, "fit_all_sweep_asked");
+    }
+    h.state_mut().dialog = None;
+    finish(&mut h);
+    let app = h.state();
+    assert!(app.status.starts_with("Fitted 3 airfoils in "), "{}", app.status);
+    assert_eq!(app.projects.runs().len(), 36);
+    for key in &ids {
+        assert_eq!(app.projects.runs().iter().filter(|r| r.airfoil == *key).count(), 12);
+    }
+    // The airfoil on screen shows its best run of the twelve.
+    let shown = app.projects.shown().unwrap();
+    assert_eq!(shown.airfoil, ids[2]);
+    let best = app.projects.runs().iter().filter(|r| r.airfoil == ids[2]).map(|r| r.result.rms_deviation()).fold(f64::INFINITY, f64::min);
+    assert_eq!(shown.result.rms_deviation(), best);
 }
 
 /// A dialog is modal also where it is drawn inside the main window (the
@@ -4514,118 +4589,84 @@ fn new_runs_inside_closed_airfoils_are_counted() {
     assert_eq!(unseen, [(Row::Airfoil(airfoil), 3)]);
 }
 
-/// A batch's files that fail land in the message log one line each, in
-/// the file's name; the batch's end counts them and says where they are.
+/// An airfoil that cannot be fitted lands in the message log in its name,
+/// and the others are fitted; the end counts it and says where it is.
 #[test]
-fn a_batch_lists_its_failures_in_the_message_log() {
-    let dir = tempfile::tempdir().unwrap();
-    let (source, target) = (dir.path().join("in"), dir.path().join("out"));
-    std::fs::create_dir_all(&source).unwrap();
-    std::fs::create_dir_all(&target).unwrap();
-    let points = spline_fitter::bspline_varpro::airfoil::Naca4::new("2412", true).unwrap().points(41);
-    let lines: String = points.iter().map(|p| format!("{:.6} {:.6}
-", p.x, p.y)).collect();
-    std::fs::write(source.join("naca2412.dat"), format!("NACA 2412
-{lines}")).unwrap();
-    std::fs::write(source.join("e912.dat"), "E912
-no numbers here
-").unwrap();
-    let mut h = harness();
-    h.state_mut().batch_source = source.to_string_lossy().into_owned();
-    h.state_mut().batch_target = target.to_string_lossy().into_owned();
-    h.state_mut().settings.control_points.value.set(10);
+fn fitting_several_airfoils_lists_its_failures_in_the_message_log() {
+    let (mut h, ids) = naca_airfoils(&["2412"]);
+    // Three points: too few for six sections (set with 2412 on screen,
+    // which has room for them).
+    h.state_mut().new_naca_airfoil("0012", 2, true);
     h.run_steps(2);
-    h.state_mut().start_batch();
+    h.state_mut().switch_airfoil(ids[0]);
+    h.state_mut().settings.sections.value.set(6);
+    h.run_steps(2);
+    h.state_mut().fit_airfoils(false);
     finish(&mut h);
     let app = h.state();
-    assert!(app.status.starts_with("Batch done: 1 of 2 files in "), "{}", app.status);
-    assert!(app.status.ends_with(", 1 failed. The message log lists them."), "{}", app.status);
+    assert!(app.status.starts_with("Fitted 1 airfoil in "), "{}", app.status);
+    assert!(app.status.ends_with(" (1 failed). The message log lists them."), "{}", app.status);
     assert_eq!(app.status_kind, crate::messages::Kind::Error);
     let errors: Vec<&str> = app.messages.shown(true).map(|m| m.text.as_str()).collect();
     assert_eq!(errors.len(), 2, "{errors:?}");
-    assert!(errors[1].starts_with("e912.dat: "), "{errors:?}");
+    assert!(errors[1].starts_with("naca0012 has 3 points, too few for 6 sections."), "{errors:?}");
     assert_eq!(app.messages.unseen_errors(), 1, "the failure, not the end that counts it");
+    assert_eq!(app.projects.runs().len(), 1);
 }
 
-/// A batch keeps every fit in the project, each on its own airfoil, beside
-/// the files it writes.
+/// Fit all adds a run to every airfoil, as Fit spline would on screen,
+/// and the airfoil on screen shows its new run. Fit the selected airfoils
+/// fits those the log's selection is of; a tolerance search adds a search
+/// to each, which keeps every fit it went through.
 #[test]
-fn a_batch_adds_its_fits_to_the_project() {
-    let dir = tempfile::tempdir().unwrap();
-    let (source, target) = (dir.path().join("in"), dir.path().join("out"));
-    std::fs::create_dir_all(&source).unwrap();
-    std::fs::create_dir_all(&target).unwrap();
-    for code in ["0012", "2412", "4415"] {
-        let points = spline_fitter::bspline_varpro::airfoil::Naca4::new(code, true).unwrap().points(41);
-        let lines: String = points.iter().map(|p| format!("{:.6} {:.6}\n", p.x, p.y)).collect();
-        std::fs::write(source.join(format!("naca{code}.dat")), format!("NACA {code}\n{lines}")).unwrap();
-    }
-    let mut h = harness();
-    h.state_mut().batch_source = source.to_string_lossy().into_owned();
-    h.state_mut().batch_target = target.to_string_lossy().into_owned();
-    h.state_mut().settings.control_points.value.set(10);
+fn fit_all_adds_a_run_to_every_airfoil() {
+    let (mut h, ids) = naca_airfoils(&["2412", "0012", "4415"]);
+    h.state_mut().fit_airfoils(false);
     h.run_steps(2);
-    h.state_mut().start_batch();
+    assert!(h.state().status.starts_with("[1/3] Fitting naca2412..."), "{}", h.state().status);
+    shot(&mut h, "fit_all_running");
     finish(&mut h);
-    let ids: Vec<spline_fitter::project::AirfoilKey> = h.state().projects.airfoils().iter().map(|a| a.key).collect();
     {
         let app = h.state();
-        assert!(app.status.starts_with("Batch done: 3 of 3 files in "), "{}", app.status);
-        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 3);
+        assert!(app.status.starts_with("Fitted 3 airfoils in "), "{}", app.status);
         assert_eq!(app.projects.label(), "Unsaved project*\n3 airfoils, 3 optimization runs");
-        let of: Vec<&str> = app.projects.runs().iter().map(|r| app.projects.airfoil_name(r.airfoil)).collect();
-        assert_eq!(of, vec!["naca0012", "naca2412", "naca4415"]);
-        assert!(app.projects.runs().iter().all(|r| !r.loss_history.is_empty() && r.result.report.is_some()));
-        // No airfoil was on screen: the last one fitted shows, with its fit.
-        // It is called by its file; the first line of the file says more.
-        let shown = app.airfoil.as_ref().unwrap();
-        assert_eq!((shown.display_name(), shown.description(), shown.name.as_str()), ("naca4415", Some("NACA 4415"), "NACA 4415"));
-        assert_eq!(app.projects.shown_run, Some(app.projects.runs()[2].number));
-        assert_eq!(app.airfoil_source(), source.join("naca4415.dat").to_string_lossy());
+        let mut of: Vec<_> = app.projects.runs().iter().map(|r| r.airfoil).collect();
+        of.sort();
+        let mut all = ids.clone();
+        all.sort();
+        assert_eq!(of, all, "a run of each");
+        assert!(app.projects.runs().iter().all(|r| !r.loss_history.is_empty() && r.result.report.is_some() && r.cut.is_some()));
+        // The airfoil on screen stays, with its new run.
+        assert_eq!(app.projects.current, Some(ids[2]));
+        let shown = app.projects.shown().unwrap();
+        assert_eq!(shown.airfoil, ids[2]);
+        assert_eq!(app.fit.as_ref(), Some(&shown.result));
+        assert_eq!(app.airfoil.as_ref().unwrap().name, "NACA 4415");
     }
-    // Again with these settings: the files are there, so nothing is fitted
-    // or added.
-    h.state_mut().start_batch();
-    finish(&mut h);
-    assert!(h.state().status.contains(", 3 already in the target folder with these settings"), "{}", h.state().status);
-    assert_eq!(h.state().projects.runs().len(), 3);
-    // Other settings fit the same airfoils again: runs of the airfoils the
-    // project holds, and the airfoil on screen stays.
-    h.state_mut().switch_airfoil(ids[0]);
+    shot(&mut h, "fit_all_done");
+    // The selection: a run of the first and the folder of the second.
     {
         let app = h.state_mut();
+        let first = app.projects.runs().iter().find(|r| r.airfoil == ids[0]).unwrap().number;
+        app.projects.selected = [Row::Run(first), Row::Airfoil(ids[1])].into_iter().collect();
         app.settings.tolerance_goal = true;
         app.settings.auto_tolerance = false;
         app.settings.tolerance = 1e-4;
     }
     h.run_steps(2);
-    h.state_mut().start_batch();
+    assert_eq!(h.state().fit_selected_label(), "Fit the 2 &selected airfoils");
+    h.state_mut().fit_airfoils(true);
     finish(&mut h);
     let app = h.state();
-    assert!(app.status.starts_with("Batch done: 3 of 3 files in "), "{}", app.status);
-    assert_eq!(app.projects.airfoils().iter().map(|a| a.key).collect::<Vec<_>>(), ids);
-    assert_eq!(app.projects.searches().iter().map(|s| s.airfoil).collect::<Vec<_>>(), ids);
-    // Of each search the project keeps the fit it ended on, not the others
-    // it went through: the search holds that one fit and says how many
-    // fits it took.
+    assert!(app.status.starts_with("Fitted 2 airfoils in "), "{}", app.status);
+    assert_eq!(app.projects.searches().iter().map(|s| s.airfoil).collect::<Vec<_>>(), &ids[..2]);
     for s in app.projects.searches() {
-        let kept: Vec<&spline_fitter::project::Run> = app.projects.runs().iter().map(|r| &**r).filter(|r| r.search == Some(s.number)).collect();
-        assert_eq!(kept.iter().map(|r| Some(r.number)).collect::<Vec<_>>(), vec![s.ended_on]);
-        assert_eq!(kept[0].airfoil, s.airfoil);
-        let o = &s.outcome;
-        assert!(o.met && o.fits > 1, "{} fits", o.fits);
-        let fit = &kept[0].result;
-        assert_eq!(fit.section_control_points[0].len(), o.control_points);
-        assert_eq!(fit.report.as_ref().map(|r| r.max_deviation), Some(o.max_deviation));
-        assert_eq!(kept[0].loss_history.len(), fit.num_evaluations);
+        let kept = app.projects.runs().iter().filter(|r| r.search == Some(s.number)).count();
+        assert!(s.outcome.met && kept == s.outcome.fits && kept > 1, "{kept} of {} fits", s.outcome.fits);
     }
-    assert_eq!(app.projects.label(), "Unsaved project*\n3 airfoils, 6 optimization runs, 3 tolerance searches");
-    assert_eq!(app.airfoil.as_ref().unwrap().name, "NACA 0012");
-    assert_eq!(app.projects.current, Some(ids[0]));
-    // It shows the fit the batch made of it.
-    let shown = app.projects.shown().unwrap();
-    assert_eq!((shown.airfoil, shown.search), (ids[0], Some(app.projects.searches()[0].number)));
-    assert_eq!(app.fit.as_ref(), Some(&shown.result));
+    // The airfoil on screen was not fitted: it shows as it did.
+    assert_eq!(app.projects.current, Some(ids[2]));
+    assert_eq!(app.projects.shown().unwrap().airfoil, ids[2]);
 }
 
 /// The run table fills the log, in Columns or Rows, under the log's top row
@@ -5926,45 +5967,29 @@ fn adding_an_airfoil_marks_the_project_modified() {
     assert_eq!(again.state().projects.label(), "airfoils.asfproj*\n1 airfoil, 0 optimization runs");
 }
 
-/// A batch that fits an airfoil the project holds adds its runs to that
-/// airfoil, each with the cut it was fitted on: the run fitted before keeps
-/// its own, each shows on its own sections, and both are saved so.
+/// Fit all adds each airfoil's run with the cut it was fitted on: the
+/// run fitted before keeps its own, each shows on its own sections, and
+/// both are saved so.
 #[test]
-fn a_batch_into_an_existing_airfoil_keeps_each_runs_cut() {
+fn fit_all_keeps_each_runs_cut() {
     let dir = tempfile::tempdir().unwrap();
-    let (source, target) = (dir.path().join("in"), dir.path().join("out"));
-    std::fs::create_dir_all(&source).unwrap();
-    std::fs::create_dir_all(&target).unwrap();
-    let points = spline_fitter::bspline_varpro::airfoil::Naca4::new("2412", true).unwrap().points(41);
-    let lines: String = points.iter().map(|p| format!("{:.6} {:.6}\n", p.x, p.y)).collect();
-    let file = source.join("naca2412.dat");
-    std::fs::write(&file, format!("NACA 2412\n{lines}")).unwrap();
-    // The airfoil opened and fitted in two sections.
-    let mut h = harness();
-    h.state_mut().open_path(&file);
-    load_offered(&mut h);
-    h.state_mut().settings.control_points.value.set(10);
-    h.run_steps(2);
+    // 2412 on screen, fitted in two sections.
+    let (mut h, ids) = naca_airfoils(&["0012", "2412"]);
     h.state_mut().on_fit();
     finish(&mut h);
-    // A batch of three sections over its folder.
-    {
-        let app = h.state_mut();
-        app.batch_source = source.to_string_lossy().into_owned();
-        app.batch_target = target.to_string_lossy().into_owned();
-        app.settings.sections.value.set(3);
-    }
+    // Fit all in three sections.
+    h.state_mut().settings.sections.value.set(3);
     h.run_steps(2);
-    h.state_mut().start_batch();
+    h.state_mut().fit_airfoils(false);
     finish(&mut h);
     let cuts: Vec<usize> = {
         let app = h.state();
-        assert!(app.status.starts_with("Batch done: 1 of 1 file in "), "{}", app.status);
-        assert_eq!(app.projects.airfoils().len(), 1, "the airfoil the project holds");
-        let runs = app.projects.runs();
-        assert!(runs.iter().all(|r| r.airfoil == app.projects.airfoils()[0].key));
+        assert!(app.status.starts_with("Fitted 2 airfoils in "), "{}", app.status);
+        let runs: Vec<_> = app.projects.runs().iter().filter(|r| r.airfoil == ids[1]).collect();
         assert_eq!(runs.iter().map(|r| r.result.section_counts().len()).collect::<Vec<_>>(), [2, 3]);
-        // The batch's fit is on screen, on its three sections.
+        let other: Vec<_> = app.projects.runs().iter().filter(|r| r.airfoil == ids[0]).collect();
+        assert_eq!(other.iter().map(|r| r.result.section_counts().len()).collect::<Vec<_>>(), [3]);
+        // The new fit is on screen, on its three sections.
         assert_eq!(app.projects.shown_run, Some(runs[1].number));
         assert_eq!(Some(app.airfoil.as_ref().unwrap().cut()), runs[1].cut.clone());
         runs.iter().map(|r| r.cut.as_ref().unwrap().junctions.len()).collect()
@@ -5979,11 +6004,92 @@ fn a_batch_into_an_existing_airfoil_keeps_each_runs_cut() {
         assert_eq!(app.fit.as_ref().unwrap().section_counts().len(), 2);
     }
     // Saved, each run keeps its cut.
-    let path = dir.path().join("batch.asfproj");
+    let path = dir.path().join("airfoils.asfproj");
     save_project(h.state().projects.file.as_ref().unwrap(), &path);
     let read = read_project(&path);
     let kept: Vec<_> = h.state().projects.runs().iter().map(|r| r.cut.clone()).collect();
     assert_eq!(read.runs.iter().map(|r| r.cut.clone()).collect::<Vec<_>>(), kept);
+}
+
+/// Fit spline is a split button: the chevron at its right, as tall, makes
+/// the two one control as wide as the column's others; it opens Fit all
+/// and Fit the selected airfoils, each saying why it is not available, as
+/// the Fit menu's items do.
+#[test]
+fn fit_spline_is_a_split_button_with_the_fits_of_several_airfoils() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let more = crate::sidebar::FIT_MORE;
+    let mut h = harness();
+    h.run_steps(3);
+    // No project: the chevron is not available either.
+    assert!(h.get_by_label(more).accesskit_node().is_disabled());
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(3);
+    let size = crate::theme::size::CONTROL_HEIGHT;
+    let (fit, chevron) = (h.get_by_role_and_label(Role::Button, "Fit spline").rect(), h.get_by_label(more).rect());
+    assert!((fit.height() - size).abs() < 0.5 && (chevron.height() - size).abs() < 0.5, "{fit:?} {chevron:?}");
+    assert!((chevron.width() - size).abs() < 0.5 && (chevron.left() - fit.right()).abs() < 0.5 && chevron.top() == fit.top(), "{fit:?} {chevron:?}");
+    // From the labels' edge to the controls': as wide as Fit spline was.
+    let (live, row) = (live_preview(&h), h.state().settings_rows.iter().find(|(l, _)| l == "Live preview").map(|(_, r)| r.label).unwrap());
+    assert!((fit.left() - row.left()).abs() < 0.5 && (chevron.right() - live.right()).abs() < 0.5, "{fit:?} {chevron:?} {row:?} {live:?}");
+    assert!(!h.get_by_label(more).accesskit_node().is_disabled());
+    shot(&mut h, "fit_split_button");
+    // One airfoil: both items say why not, in the chevron's menu and in
+    // the Fit menu.
+    let item = |h: &Harness<'static, App>, label: &str| h.query_all_by_label(label).map(|n| n.accesskit_node().is_disabled()).collect::<Vec<_>>();
+    h.get_by_label(more).click();
+    h.run_steps(3);
+    assert_eq!(item(&h, "Fit all airfoils"), [true]);
+    assert_eq!(item(&h, "Fit the selected airfoils"), [true]);
+    h.get_by_label("Fit all airfoils").hover();
+    h.run_steps(40);
+    assert!(h.query_by_label("The project holds one airfoil").is_some(), "the reason in its tooltip");
+    shot(&mut h, "fit_split_menu_one_airfoil");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    // Three airfoils, nothing selected.
+    for code in ["0012", "4415"] {
+        h.state_mut().new_naca_airfoil(code, 41, true);
+        h.run_steps(2);
+    }
+    h.state_mut().projects.selected.clear();
+    h.run_steps(2);
+    h.get_by_label(more).click();
+    h.run_steps(3);
+    assert_eq!(item(&h, "Fit all 3 airfoils"), [false]);
+    assert_eq!(item(&h, "Fit the selected airfoils"), [true]);
+    h.get_by_label("Fit the selected airfoils").hover();
+    h.run_steps(40);
+    assert!(h.query_by_label("Select runs or airfoils in the log first").is_some());
+    shot(&mut h, "fit_split_menu");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    // Two airfoils selected, in the Fit menu.
+    let keys: Vec<_> = h.state().projects.airfoils().iter().map(|a| a.key).collect();
+    h.state_mut().projects.selected = [Row::Airfoil(keys[0]), Row::Airfoil(keys[2])].into_iter().collect();
+    h.run_steps(2);
+    key(&mut h, egui::Key::I, egui::Modifiers::ALT);
+    h.run_steps(3);
+    assert_eq!(item(&h, "Fit all 3 airfoils"), [false]);
+    assert_eq!(item(&h, "Fit the 2 selected airfoils"), [false]);
+    shot(&mut h, "fit_menu_airfoils");
+    // Its access key starts the job; while it runs neither is available.
+    key(&mut h, egui::Key::S, egui::Modifiers::NONE);
+    h.run_steps(2);
+    assert!(matches!(h.state().running, Some(crate::fitting::Running::Airfoils(..))), "Fit the selected airfoils started");
+    assert_eq!(h.state().fit_all_why_not(), Some(crate::app::BUSY));
+    assert_eq!(h.state().fit_selected_why_not(), Some(crate::app::BUSY));
+    key(&mut h, egui::Key::I, egui::Modifiers::ALT);
+    h.run_steps(3);
+    assert_eq!(item(&h, "Fit all 3 airfoils"), [true]);
+    h.key_press(egui::Key::Escape);
+    finish(&mut h);
+    assert!(h.state().status.starts_with("Fitted 2 airfoils in "), "{}", h.state().status);
+    // Without a project the items say so.
+    let h = harness();
+    assert_eq!(h.state().fit_all_why_not(), Some(crate::app::NO_PROJECT));
+    assert_eq!(h.state().fit_selected_why_not(), Some(crate::app::NO_PROJECT));
 }
 
 /// Logbook's one control height: every button, field, dropdown and icon
@@ -6329,6 +6435,12 @@ fn the_report_charts_show_their_axis_titles_and_labels_whole() {
     }
 }
 
+/// Fit spline, its chevron part too: the split button's whole rect.
+fn fit_spline_rect(h: &Harness<'static, App>) -> egui::Rect {
+    use egui_kittest::kittest::Queryable;
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Fit spline").rect().union(h.get_by_label(crate::sidebar::FIT_MORE).rect())
+}
+
 /// Fit spline is the settings column's last control, with Live preview
 /// directly above it, every control ending on one right edge.
 #[test]
@@ -6343,7 +6455,7 @@ fn fit_spline_is_the_last_control_under_live_preview() {
         h.state_mut().new_naca_airfoil("2412", 41, true);
         h.run_steps(3);
         let side = h.state().sidebar_rect;
-        let fit = h.get_by_label("Fit spline").rect();
+        let fit = fit_spline_rect(&h);
         let live = live_preview(&h);
         assert!((fit.right() - live.right()).abs() < 0.5, "one right edge at {w}: {fit:?} {live:?}");
         let form = side.with_min_y(side.top() + crate::theme::size::BAR_HEIGHT).with_max_y(live.top() - 30.0);
@@ -6360,7 +6472,7 @@ fn fit_spline_is_the_last_control_under_live_preview() {
     h.state_mut().new_naca_airfoil("2412", 41, true);
     h.run_steps(3);
     let side = h.state().sidebar_rect;
-    let fit = h.get_by_label("Fit spline").rect();
+    let fit = fit_spline_rect(&h);
     let live = live_preview(&h);
     assert!(side.contains_rect(fit) && side.contains_rect(live));
     assert!((fit.top() - live.bottom() - crate::theme::size::LABEL_GAP).abs() <= crate::theme::size::LABEL_GAP, "{live:?} right above {fit:?}");
@@ -6748,7 +6860,7 @@ fn every_control_shows_the_keys_as_a_field_does() {
                 let mut tab = 0;
                 w::caption_tabs(ui, &p, &mut tab, &["Report", "Points"]);
             });
-            w::primary_button(ui, &p, "Fit spline", "Ctrl+Enter", 200.0, true);
+            w::split_primary_button(ui, &p, "Fit spline", "Ctrl+Enter", 200.0, true, "More", true);
             w::busy_button(ui, &p, 200.0, "2 of 4", Some(0.5), false);
             w::push_button(ui, &p, true, "Reset");
             w::key_button(ui, &p, "Open airfoil", "Ctrl+O", 200.0);
@@ -6823,9 +6935,10 @@ fn every_control_shows_the_keys_as_a_field_does() {
         assert!(border || raised, "the control at {at:?} shows no border of its own with the keys: {shown:?}");
         assert!(shown.iter().all(|(r, ..)| on(*r)), "the control at {at:?} draws beside itself: {shown:?}");
     }
-    // 24 controls, and the parts that are Tab stops of their own: a number
-    // field's two chevrons, a clearable field's × and a token's ×.
-    assert_eq!(seen.len(), 31, "every control and part is a Tab stop");
+    // 24 controls, and the parts that are Tab stops of their own: the split
+    // button's chevron, a number field's two chevrons, a clearable field's
+    // × and a token's ×.
+    assert_eq!(seen.len(), 32, "every control and part is a Tab stop");
 }
 
 /// The rule between the sheet and the log is dragged: the log follows the
@@ -9197,8 +9310,8 @@ fn the_log_has_its_keys_tokens_and_columns() {
     assert!(!h.state().explorer.sections.iter().any(|(c, _)| *c == degree), "every run has degree 5");
 }
 
-/// Copies of run 1 appended to the project as new runs (as a batch that
-/// finishes appends its runs).
+/// Copies of run 1 appended to the project as new runs (as a job of
+/// several fits that finishes appends its runs).
 fn append_runs(h: &mut Harness<'static, App>, count: usize) {
     let app = h.state_mut();
     let file = app.projects.file.as_mut().unwrap();
@@ -9366,7 +9479,7 @@ fn new_runs_below_are_counted_by_the_round_button() {
     shot(&mut h, "log_new_runs_below_short");
 }
 
-/// Runs a batch adds one after another, as a sweep or Batch fit adds them
+/// Runs a batch adds one after another, as a sweep or Fit all adds them
 /// (`add_run` says each to the log's `Follow`), a frame or two apart.
 fn batch_adds(h: &mut Harness<'static, App>, count: usize) {
     for _ in 0..count {
@@ -9624,27 +9737,15 @@ fn the_chart_keeps_a_moved_view_while_a_batch_adds_runs() {
     assert!(h.state().comparison.view.follow);
 }
 
-/// A real Batch fit: the log follows from its start to its end, and in the
+/// A real Fit all: the log follows from its start to its end, and in the
 /// Chart view each run is plotted as it comes rather than at the end.
 #[test]
-fn a_batch_is_followed_from_start_to_end() {
+fn fit_all_is_followed_from_start_to_end() {
     use crate::log::Following;
-    let dir = tempfile::tempdir().unwrap();
-    let (source, target) = (dir.path().join("in"), dir.path().join("out"));
-    std::fs::create_dir_all(&source).unwrap();
-    std::fs::create_dir_all(&target).unwrap();
-    for code in ["0012", "2412", "4415"] {
-        let points = spline_fitter::bspline_varpro::airfoil::Naca4::new(code, true).unwrap().points(41);
-        let lines: String = points.iter().map(|p| format!("{:.6} {:.6}\n", p.x, p.y)).collect();
-        std::fs::write(source.join(format!("naca{code}.dat")), format!("NACA {code}\n{lines}")).unwrap();
-    }
-    let mut h = harness();
-    h.state_mut().batch_source = source.to_string_lossy().into_owned();
-    h.state_mut().batch_target = target.to_string_lossy().into_owned();
-    h.state_mut().settings.control_points.value.set(10);
+    let (mut h, _) = naca_airfoils(&["0012", "2412", "4415"]);
     h.state_mut().set_log_view(2);
     h.run_steps(2);
-    h.state_mut().start_batch();
+    h.state_mut().fit_airfoils(false);
     assert_eq!(h.state().explorer.follow.state, Following::On);
     let mut plotted_while_running = 0;
     for _ in 0..3000 {
@@ -10279,43 +10380,6 @@ fn the_status_line_menus_and_notices_in_their_states() {
     }
 }
 
-/// Batch convert says what it will do before it starts, by the batch's own
-/// rules: the airfoil files of the source folder (not the fits it wrote,
-/// not other files), less those whose fit the target folder holds; and
-/// what stands in its way under the row it concerns.
-#[test]
-fn batch_convert_says_what_it_will_do() {
-    use crate::dialogs::Dialog;
-    use egui_kittest::kittest::Queryable;
-    let (source, target, empty) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    for name in ["a.dat", "b.dat", "c.dat", "a.spline.dat", "notes.txt"] {
-        std::fs::write(source.path().join(name), "x\n1 0\n0 0\n1 0\n").unwrap();
-    }
-    let mut h = harness();
-    h.run_steps(2);
-    let app = h.state();
-    let (config, opt) = (app.settings.spline_config().unwrap(), app.settings.optimization_config().unwrap());
-    let done = spline_fitter::batch::output_name("a", &config, &opt, app.settings.auto_tolerance, app.batch_frame);
-    std::fs::write(target.path().join(done), "").unwrap();
-    h.state_mut().dialog = Some(Dialog::batch());
-    h.run_steps(3);
-    assert_eq!(h.query_all_by_label("Not chosen").count(), 2);
-    assert!(h.query_by_label("Choose a source folder").is_some(), "why Convert is not available");
-    h.state_mut().batch_source = source.path().to_string_lossy().into_owned();
-    h.state_mut().batch_target = target.path().to_string_lossy().into_owned();
-    h.run_steps(3);
-    assert!(h.query_by_label("3 .dat files. 1 is already in the target with these settings and is skipped.").is_some());
-    assert!(h.query_by_label("Convert 2 files").is_some());
-    // A source folder without airfoil files, then one that is gone.
-    h.state_mut().batch_source = empty.path().to_string_lossy().into_owned();
-    h.run_steps(3);
-    assert!(h.query_by_label("This folder holds no .dat files. Choose another folder.").is_some());
-    h.state_mut().batch_source = empty.path().join("gone").to_string_lossy().into_owned();
-    h.run_steps(3);
-    assert!(h.query_by_label("This folder no longer exists. Choose it again.").is_some());
-    assert!(h.query_by_label("Choose other folders").is_some());
-}
-
 /// F1 opens Keyboard shortcuts, which finds a key by its action or the
 /// key itself, and leaves the window live; F1 again closes it.
 #[test]
@@ -10546,8 +10610,7 @@ fn windows_beside_the_main_window_take_only_their_own_keys() {
 
 /// A dialog is placed once, as it opens: while its content changes its top
 /// stays, so the field typed in and the buttons stay under the caret and
-/// the pointer (New NACA airfoil as digits are typed, Batch convert as its
-/// folders are chosen).
+/// the pointer (New NACA airfoil as digits are typed).
 #[test]
 fn a_dialog_stays_where_it_opened() {
     use crate::dialogs::Dialog;
@@ -10566,23 +10629,6 @@ fn a_dialog_stays_where_it_opened() {
         h.run_steps(3);
         assert_eq!(place(&h), opened, "with {code:?}");
     }
-    h.state_mut().dialog = None;
-    h.run_steps(2);
-    let (source, target) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    std::fs::write(source.path().join("a.dat"), "x\n1 0\n0 0\n1 0\n").unwrap();
-    (h.state_mut().batch_source, h.state_mut().batch_target) = (String::new(), String::new());
-    h.state_mut().dialog = Some(Dialog::batch());
-    h.run_steps(6);
-    // The Choose... buttons clicked stay; the summary that comes is added
-    // under them.
-    let place = |h: &Harness<'static, App>| h.query_all_by_label("Choose...").map(|n| n.rect()).collect::<Vec<_>>();
-    let opened = place(&h);
-    h.state_mut().batch_source = source.path().to_string_lossy().into_owned();
-    h.run_steps(3);
-    h.state_mut().batch_target = target.path().to_string_lossy().into_owned();
-    h.run_steps(3);
-    assert!(h.query_by_label("Convert 1 file").is_some());
-    assert_eq!(place(&h), opened);
 }
 
 /// New NACA airfoil's sentence takes two lines at most, for every code, so
@@ -10642,13 +10688,6 @@ fn dialog_states(width: f32, height: f32, mode: crate::theme::ThemeMode, prefix:
     use crate::dialogs::{Confirm, Dialog, Section};
     use crate::update::{Failure, Kind, Release, ReleaseFile, UpdateDialog};
     let dir = tempfile::tempdir().unwrap();
-    let (source, target, empty) = (dir.path().join("airfoils"), dir.path().join("fits"), dir.path().join("empty"));
-    for folder in [&source, &target, &empty] {
-        std::fs::create_dir_all(folder).unwrap();
-    }
-    for k in 0..24 {
-        std::fs::write(source.join(format!("airfoil{k:02}.dat")), "x\n1 0\n0 0\n1 0\n").unwrap();
-    }
     let mut h = harness_of(width, height);
     h.state_mut().set_theme(Some(mode), Some(0));
     h.state_mut().new_naca_airfoil("2412", 81, true);
@@ -10660,11 +10699,6 @@ fn dialog_states(width: f32, height: f32, mode: crate::theme::ThemeMode, prefix:
     }
     h.state_mut().new_naca_airfoil("0012", 81, true);
     h.run_steps(2);
-    let app = h.state();
-    let (config, opt) = (app.settings.spline_config().unwrap(), app.settings.optimization_config().unwrap());
-    for k in 0..5 {
-        std::fs::write(target.join(spline_fitter::batch::output_name(&format!("airfoil{k:02}"), &config, &opt, app.settings.auto_tolerance, app.batch_frame)), "").unwrap();
-    }
     let project = dir.path().join("library.asfproj");
     save_project(h.state().projects.file.as_ref().unwrap(), &project);
     let notes = "The second release.\n\n## Changes\n\n- **Corners are joined with G0.** A junction on a corner.\n- Sections can be Bézier curves.\n- The log keeps every run of a session.";
@@ -10675,8 +10709,6 @@ fn dialog_states(width: f32, height: f32, mode: crate::theme::ThemeMode, prefix:
     };
     let mistakes = "e387 typed by hand\n1 0\n0.75 0.03\n0.5 0.05\n0.25 0.055\n0.1 0.04\n0 0\n0 0\n0.1 -0.04\n0.25 -0.055\n0.5 -0.05\n0.75 -0.03\n1 0\n0 0\n";
     type Setup = Box<dyn Fn(&mut Harness<'static, App>)>;
-    let path = |p: &std::path::Path| p.to_string_lossy().into_owned();
-    let (s, t, e) = (path(&source), path(&target), path(&empty));
     let states: Vec<(&str, Setup)> = vec![
         ("naca_typed", Box::new(|h| h.state_mut().dialog = Some(Dialog::naca(&h.state().store)))),
         (
@@ -10695,27 +10727,6 @@ fn dialog_states(width: f32, height: f32, mode: crate::theme::ThemeMode, prefix:
         ),
         ("export_cad", Box::new(|h| h.state_mut().dialog = Some(Dialog::cad(&h.state().store)))),
         ("save_dat", Box::new(|h| h.state_mut().dialog = Some(Dialog::points_per_side(81)))),
-        (
-            "batch_not_chosen",
-            Box::new(|h| {
-                (h.state_mut().batch_source, h.state_mut().batch_target) = (String::new(), String::new());
-                h.state_mut().dialog = Some(Dialog::batch());
-            }),
-        ),
-        (
-            "batch_chosen",
-            Box::new(move |h| {
-                (h.state_mut().batch_source, h.state_mut().batch_target) = (s.clone(), t.clone());
-                h.state_mut().dialog = Some(Dialog::batch());
-            }),
-        ),
-        (
-            "batch_error",
-            Box::new(move |h| {
-                (h.state_mut().batch_source, h.state_mut().batch_target) = (e.clone(), path(&target));
-                h.state_mut().dialog = Some(Dialog::batch());
-            }),
-        ),
         ("preferences", Box::new(|h| h.state_mut().open_preferences(Section::Appearance))),
         (
             "delete_runs",
@@ -10831,7 +10842,7 @@ fn every_dialog_light_and_small() {
     use crate::theme::ThemeMode;
     dialog_states(1500.0, 950.0, ThemeMode::Light, "1500_light", None);
     dialog_states(1366.0, 768.0, ThemeMode::Dark, "1366_dark", None);
-    let largest = ["export_cad", "batch_chosen", "preferences", "mistakes", "load", "update", "update_failed", "about_licence", "shortcuts", "naca_typed"];
+    let largest = ["export_cad", "preferences", "mistakes", "load", "update", "update_failed", "about_licence", "shortcuts", "naca_typed"];
     dialog_states(911.0, 512.0, ThemeMode::Light, "911_light", Some(&largest));
 }
 
@@ -10844,10 +10855,6 @@ fn a_dialog_over_a_library() {
     h.state_mut().open_preferences(crate::dialogs::Section::Appearance);
     h.run_steps(6);
     shot(&mut h, "p8_library_preferences");
-    h.state_mut().preferences = None;
-    h.state_mut().dialog = Some(crate::dialogs::Dialog::batch());
-    h.run_steps(6);
-    shot(&mut h, "p8_library_batch");
 }
 
 /// The lamp of the log's current row: whether it asks for the user.

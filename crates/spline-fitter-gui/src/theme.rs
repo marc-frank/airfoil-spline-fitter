@@ -519,7 +519,6 @@ pub mod size {
     pub const DIALOG_CONFIRM: f32 = 380.0;
     pub const DIALOG_FORM: f32 = 420.0;
     pub const DIALOG_WIDE: f32 = 440.0;
-    pub const DIALOG_BATCH: f32 = 520.0;
     pub const DIALOG_DOCUMENT: f32 = 560.0;
     pub const DIALOG_TABLE: f32 = 640.0;
     /// The list of files at the left of the load window for several files,
@@ -969,7 +968,7 @@ pub enum Glyph {
     /// The sweep toggle: a bar, a double arrow, a bar.
     Sweep,
     /// An arrow to where the newest run is (the log's round button while a
-    /// batch adds runs).
+    /// job of several fits adds runs).
     ArrowDown,
     ArrowUp,
     ArrowRight,

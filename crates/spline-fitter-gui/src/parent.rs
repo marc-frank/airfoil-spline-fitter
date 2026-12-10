@@ -1,7 +1,7 @@
 //! The main window as the owner of the native file pickers: Windows shows
 //! an owned dialog over its owner and keeps it in front. The browser has no
-//! native window, folder picker or clipboard access by name: there the
-//! functions below do without.
+//! native window or clipboard access by name: there the functions below do
+//! without.
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::*;
@@ -62,11 +62,6 @@ mod native {
         dirs::home_dir().unwrap_or_default()
     }
 
-    /// A folder chosen in the native picker (`label`: Source or Target).
-    pub fn pick_folder(parent: Option<&ParentWindow>, label: &str) -> Option<PathBuf> {
-        file_dialog(parent).set_title(format!("{label} folder")).set_directory(home()).pick_folder()
-    }
-
     /// Puts `text` on the clipboard. Under test it is handed to the
     /// toolkit, which the test reads: a test leaves the clipboard of the
     /// computer it runs on alone.
@@ -88,24 +83,6 @@ mod native {
 
 #[cfg(target_arch = "wasm32")]
 mod web {
-    use std::path::PathBuf;
-
-    /// No native window in the browser.
-    pub struct ParentWindow;
-
-    impl ParentWindow {
-        pub fn of(_cc: &eframe::CreationContext<'_>) -> Option<Self> {
-            None
-        }
-    }
-
-    /// Asks the browser for a folder (Chrome, Edge); it arrives later
-    /// (crate::web::Incoming::Folder).
-    pub fn pick_folder(_parent: Option<&ParentWindow>, label: &str) -> Option<PathBuf> {
-        crate::web::pick_folder(label == "Target");
-        None
-    }
-
     /// Puts `text` on the clipboard (through the page).
     pub fn copy_text(ctx: &eframe::egui::Context, text: String) -> Result<(), String> {
         ctx.copy_text(text);

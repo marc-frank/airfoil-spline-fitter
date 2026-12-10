@@ -95,7 +95,7 @@
   const supported = () => typeof window.showOpenFilePicker === "function";
 
   // An airfoil file of a folder: .dat, not a spline file (as the desktop
-  // app and spline_fitter::batch::is_airfoil_file take them).
+  // app and spline_fitter::naming::is_airfoil_file take them).
   const isAirfoil = (name) => {
     const lower = name.toLowerCase();
     return lower.endsWith(".dat") && !lower.includes(".spline.");
@@ -355,57 +355,5 @@
           return { id: await keep(h), name: h.name };
         })
         .catch(quiet),
-
-    // { id, name } or null.
-    pickFolder: () =>
-      window
-        .showDirectoryPicker({ id: "batch", mode: "readwrite" })
-        .then(async (h) => ({ id: await keep(h), name: h.name }))
-        .catch(quiet),
-
-    // A batch: { sources: [[name, bytes], ...], existing: [name, ...] } (the
-    // source folder's .dat files that are not spline files, and every name
-    // in the target folder).
-    readBatch: async (sourceId, targetId) => {
-      const source = await handle(sourceId);
-      const target = await handle(targetId);
-      if (!source || !target || !(await permitted(source, "read")) || !(await permitted(target, "readwrite"))) {
-        throw "The browser did not allow access to the folders";
-      }
-      const sources = [];
-      for await (const [name, h] of source.entries()) {
-        const lower = name.toLowerCase();
-        if (h.kind === "file" && lower.endsWith(".dat") && !lower.includes(".spline.")) {
-          sources.push([name, new Uint8Array(await (await h.getFile()).arrayBuffer())]);
-        }
-      }
-      const existing = [];
-      for await (const name of target.keys()) existing.push(name);
-      return { sources, existing };
-    },
-
-    // The names a batch would read and the names already in its target,
-    // without reading the files: the Batch convert dialog's summary.
-    listBatch: async (sourceId, targetId) => {
-      const source = await handle(sourceId);
-      const target = await handle(targetId);
-      if (!source || !target || !(await permitted(source, "read")) || !(await permitted(target, "read"))) {
-        throw "The browser did not allow access to the folders";
-      }
-      const sources = [];
-      for await (const [name, h] of source.entries()) {
-        if (h.kind === "file") sources.push(name);
-      }
-      const existing = [];
-      for await (const name of target.keys()) existing.push(name);
-      return { sources, existing };
-    },
-
-    // Writes a file into a folder picked before.
-    writeInFolder: async (folderId, name, text) => {
-      const folder = await handle(folderId);
-      if (!folder || !(await permitted(folder, "readwrite"))) throw "The browser did not allow writing to the folder";
-      await write(await folder.getFileHandle(name, { create: true }), text);
-    },
   };
 })();
