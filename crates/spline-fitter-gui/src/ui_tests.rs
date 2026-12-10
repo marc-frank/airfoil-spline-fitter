@@ -13244,7 +13244,10 @@ fn a_searched_lists_chevron_points_by_the_whole_list() {
 /// same run at the nose with the report's junctions (`leading-edge-*`);
 /// three airfoils each fitted over a sweep of control points, the log in
 /// Chart view (`compare-*`); and that search with Live preview, from the
-/// loaded airfoil to the verdict (`video/`).
+/// loaded airfoil to the verdict (`video/`). Each shown run is normalized
+/// and aligned to its curve at the end, as the report offers for a
+/// cambered section (whose curve's nose is not quite on (0, 0)), so the
+/// pictures end on a run that asks nothing more of the user.
 #[test]
 #[ignore = "screenshots only: run with SPLINE_FITTER_SHOTS=docs/media"]
 fn readme_media() {
@@ -13280,6 +13283,18 @@ fn readme_media() {
         s.tolerance = 1e-5;
         h.run_steps(3);
     };
+    // Normalize and align to curve, which the report offers for these
+    // cambered sections: the notice is gone. The view, held where it was,
+    // follows the moved data again (autoscale, a double-click).
+    let align = |h: &mut Harness<'static, App>| {
+        h.state_mut().normalize_and_align();
+        h.run_steps(2);
+        h.state_mut().main_plot.view.autoscale();
+        h.run_steps(4);
+        assert!(h.state().status.contains("normalized and aligned"), "{}", h.state().status);
+        let offered = h.state().notices().into_iter().any(|n| n.actions.iter().any(|(_, a)| *a == crate::report::NoticeAction::NormalizeAndAlign));
+        assert!(!offered, "no notice left");
+    };
 
     // The fit and its nose, light and dark.
     for (mode, tag) in [(ThemeMode::Light, "light"), (ThemeMode::Dark, "dark")] {
@@ -13290,6 +13305,7 @@ fn readme_media() {
         h.state_mut().main_plot.refresh_comb();
         h.run_steps(4);
         assert!(h.state().status.starts_with("Fitted naca2412: ") && !h.state().status.contains("missed"), "{}", h.state().status);
+        align(&mut h);
         shot(&mut h, &format!("fit-{tag}"));
         for (group, open) in [("Deviation", true), ("Junctions", true), ("Solver", false)] {
             h.state_mut().store.set_bool(&format!("report/open/{group}"), open);
@@ -13325,6 +13341,7 @@ fn readme_media() {
         let shown = h.state().projects.runs().iter().find(|r| r.result.section_counts() == vec![12, 12] && h.state().projects.airfoil_name(r.airfoil).contains("2412")).map(|r| r.number);
         h.state_mut().select_run(Row::Run(shown.expect("NACA 2412 at 2 x 12")));
         h.run_steps(6);
+        align(&mut h);
         shot(&mut h, &format!("compare-{tag}"));
     }
 
@@ -13377,6 +13394,7 @@ fn readme_media() {
     h.state_mut().set_report_column(true);
     h.run_steps(4);
     assert!(!h.state().status.contains("missed"), "{}", h.state().status);
+    align(&mut h);
     frame(&mut h, &mut n, &mut saving);
     eprintln!("the search took {took:?} in the window ({saving:?} saving frames), {n} frames; {}", h.state().status);
 }

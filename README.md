@@ -5,7 +5,7 @@ points that meet your tolerance, and export them exactly to STEP, IGES and DXF.
 
 **[Open in the browser](https://marc-frank.github.io/airfoil-spline-fitter/)** ·
 **[Download](https://github.com/marc-frank/airfoil-spline-fitter/releases/latest)** ·
-**[Python module](crates/bspline-varpro-py/README.md)** ·
+**[Python module](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/crates/bspline-varpro-py/README.md)** ·
 **[Documentation](#documentation)**
 
 <!--
@@ -80,13 +80,14 @@ pip install ./crates/bspline-varpro-py
 ```python
 import bspline_varpro as bv
 
-points = bv.naca4("2412")                 # or bv.read_airfoil("naca2412.dat")
+points = bv.naca4("2412")                 # or, from a file:
+# name, points, decimals = bv.read_airfoil("naca2412.dat")
 fit = bv.fit_airfoil(points)              # the app's tolerance search
 print(fit)                                # control points, RMS error, max deviation
 fit.export("naca2412.step", scale=100.0, units="mm", merge=True)
 ```
 
-Every function and its arguments: [the module's README](crates/bspline-varpro-py/README.md).
+Every function and its arguments: [the module's README](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/crates/bspline-varpro-py/README.md).
 
 ## Build from source
 
@@ -96,19 +97,19 @@ cargo test --workspace
 ```
 
 The toolchain, the ignored tests, the packages and the browser build are in
-[docs/building.md](docs/building.md).
+[docs/building.md](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/building.md).
 
 ## Documentation
 
-- [Guide](docs/guide.md): what the app does, feature by feature
-- [Building](docs/building.md): toolchain, tests, packages and releases
-- [Browser](docs/browser.md): what the browser version can and cannot do
-- [File formats](docs/file-formats.md): `.spline.dat` and `.asfproj`
-- [Python API](crates/bspline-varpro-py/README.md): the `bspline_varpro` module
-- [Specification](docs/spec.md): every rule, constant and message
-- [Differences from the Python version](docs/differences-from-python.md):
+- [Guide](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/guide.md): what the app does, feature by feature
+- [Building](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/building.md): toolchain, tests, packages and releases
+- [Browser](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/browser.md): what the browser version can and cannot do
+- [File formats](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/file-formats.md): `.spline.dat` and `.asfproj`
+- [Python API](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/crates/bspline-varpro-py/README.md): the `bspline_varpro` module
+- [Specification](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/spec.md): every rule, constant and message
+- [Differences from the Python version](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/differences-from-python.md):
   where this Rust version departs from the one it replaces, and why
-- [Design language](docs/design-language.md): the Logbook look of the window
+- [Design language](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/design-language.md): the Logbook look of the window
 
 ## License
 
