@@ -183,7 +183,7 @@ fn the_empty_window_says_how_to_start() {
     h.run_steps(3);
     shot(&mut h, "1e_empty_hints");
     let sheet = h.state().regions.profile;
-    for text in [crate::sheet::INVITATION, "Open an airfoil or a project", "Paste coordinates", "New NACA airfoil", "Or drop a .dat or .asfproj file anywhere in this window."] {
+    for text in [crate::sheet::INVITATION, "Open an airfoil or a project", "Paste coordinates", "New NACA airfoil", "Or drop .dat files, a folder or an .asfproj file here."] {
         let r = rects_of(&h, text);
         assert!(r.iter().any(|r| sheet.contains_rect(*r)), "{text} in the sheet");
     }
@@ -3169,6 +3169,222 @@ fn a_box_changed_keeps_the_preview_on_the_mistake_shown() {
     h.run_steps(3);
     let b = load_window(&h).view.shown.unwrap();
     assert!(b.min()[0] < 0.0 && b.max()[0] > 0.9 && b.width() < 2.0, "the whole airfoil: {b:?}");
+}
+
+/// The load window for several files, open.
+#[cfg(test)]
+fn load_many_window<'a>(h: &'a Harness<'static, App>) -> &'a crate::dialogs::LoadMany {
+    match &h.state().dialog {
+        Some(crate::dialogs::Dialog::LoadMany(m)) => m,
+        _ => panic!("the load window for several files is not open"),
+    }
+}
+
+/// A folder of airfoil files for the load window: a.dat clean, b.dat with
+/// its tenth point written twice (one mistake), c.dat without coordinates,
+/// and beside them a spline file and a text file, which are not airfoils.
+#[cfg(test)]
+fn airfoil_folder() -> (tempfile::TempDir, [std::path::PathBuf; 3]) {
+    let dir = tempfile::tempdir().unwrap();
+    let naca = spline_fitter::bspline_varpro::airfoil::Naca4::new("2412", true).unwrap().points(41);
+    let a = drawn("a", &naca, 1.0, 0.0, (0.0, 0.0), 6);
+    let mut b = drawn("b", &naca, 250.0, 12.0, (40.0, -15.0), 3);
+    let tenth = b.lines().nth(10).unwrap().to_string();
+    b = b.replacen(&format!("{tenth}\n"), &format!("{tenth}\n{tenth}\n"), 1);
+    let paths = ["a.dat", "b.dat", "c.dat"].map(|n| dir.path().join(n));
+    std::fs::write(&paths[0], a).unwrap();
+    std::fs::write(&paths[1], b).unwrap();
+    std::fs::write(&paths[2], "c\nno numbers here\n").unwrap();
+    std::fs::write(dir.path().join("a.spline.dat"), "a spline").unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "notes").unwrap();
+    (dir, paths)
+}
+
+/// Several files open in one load window, titled Open airfoils: the list
+/// of them at its left by name (points, the count of mistakes), the file
+/// selected in it as the window shows one file, with its own mistakes and
+/// checks, a file that cannot be read listed with why; the boxes place them
+/// all. Load 2 airfoils loads the two that were read, each with its own
+/// corrections, shows the first and says how many could not be read.
+#[test]
+fn several_files_wait_in_one_load_window() {
+    use egui_kittest::kittest::Queryable;
+    let (_dir, [a, b, c]) = airfoil_folder();
+    let mut h = harness();
+    h.run_steps(2);
+    // Chosen in another order: listed by name.
+    h.state_mut().open_airfoil_paths(&[c.clone(), a.clone(), b.clone()]);
+    h.run_steps(4);
+    let many = load_many_window(&h);
+    let names: Vec<String> = many.files.iter().map(|f| f.as_ref().map_or_else(|u| u.source.clone(), |r| r.source.clone())).collect();
+    assert_eq!(names, ["a.dat", "b.dat", "c.dat"]);
+    assert_eq!((many.selected, many.readable(), many.load_label()), (0, 2, "Load 2 airfoils".to_string()));
+    assert_eq!(many.files[1].as_ref().map(|r| r.findings().len()).ok(), Some(1));
+    let reason = many.files[2].as_ref().err().map(|u| u.reason.clone());
+    assert_eq!(reason.as_deref(), Some("No coordinates in c.dat: the file needs x y pairs, one point per line."));
+    assert!(h.state().airfoil.is_none(), "nothing is loaded before the answer");
+    assert!(h.query_by_label("Open airfoils").is_some(), "the title");
+    for name in ["a.dat", "b.dat", "c.dat"] {
+        assert!(h.query_by_role_and_label(egui::accesskit::Role::ListItem, name).is_some(), "{name} is listed");
+    }
+    let read = |path: &std::path::Path| spline_fitter::io::parse_airfoil_text(&std::fs::read_to_string(path).unwrap(), None).unwrap().read_points.len();
+    let (a_points, b_points) = (read(&a), read(&b));
+    assert!(h.query_by_label_contains(&format!("a.dat holds {a_points} points, written with 6 decimals.")).is_some(), "the first file is shown");
+    assert!(h.query_by_label("Load 2 airfoils").is_some() && h.query_by_label("Cancel").is_some());
+    assert!(h.query_by_label("Load corrected").is_none() && h.query_by_label("Load as read").is_none());
+    let first = h.get_by_role_and_label(egui::accesskit::Role::ListItem, "a.dat");
+    assert!(egui_kittest::kittest::NodeT::accesskit_node(&first).is_focused(), "the list has the keys");
+    shot(&mut h, "s_load_many");
+
+    // b.dat selected: its mistake with its check box; cleared, it stays so.
+    h.get_by_role_and_label(egui::accesskit::Role::ListItem, "b.dat").click();
+    h.run_steps(3);
+    assert_eq!(load_many_window(&h).selected, 1);
+    assert!(h.query_by_label_contains("b.dat has 1 mistake that would make the fitted curve loop or turn back.").is_some());
+    shot(&mut h, "s_load_many_mistakes");
+    if let Some(crate::dialogs::Dialog::LoadMany(m)) = &mut h.state_mut().dialog {
+        m.report_mut().unwrap().accept[0] = false;
+    }
+    h.run_steps(2);
+    // c.dat: why it is not loaded, and the boxes that place the others.
+    h.get_by_role_and_label(egui::accesskit::Role::ListItem, "c.dat").click();
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("No coordinates in c.dat: the file needs x y pairs, one point per line. It is not loaded; the other files are.").is_some());
+    assert!(h.query_by_label("Normalize to unit chord").is_some());
+    shot(&mut h, "s_load_many_unread");
+    // Up moves the selection while the list has the keys; b keeps its checks.
+    key(&mut h, egui::Key::ArrowUp, egui::Modifiers::NONE);
+    h.run_steps(2);
+    let many = load_many_window(&h);
+    assert_eq!(many.selected, 1, "Up selects b.dat");
+    assert_eq!(many.report().unwrap().accept, [false], "b.dat keeps its own checks");
+    // Normalize places every file.
+    h.get_by_label("Normalize to unit chord").click();
+    h.run_steps(3);
+    assert!(load_many_window(&h).frame.normalize);
+    let b_loads = load_many_window(&h).report().unwrap().loads().to_vec();
+    assert!((spline_fitter::geometry::Chord::of(&b_loads).unwrap().length() - 1.0).abs() < 1e-9, "b.dat at unit chord");
+    h.get_by_label("Load 2 airfoils").click();
+    h.run_steps(3);
+    assert!(h.state().dialog.is_none());
+    assert_eq!(h.state().status, "Loaded 2 airfoils, normalized | 1 could not be read");
+    let airfoils = h.state().projects.airfoils();
+    assert_eq!(airfoils.len(), 2);
+    assert_eq!(airfoils[1].outline.coordinates, b_loads, "b.dat as read (its mistake left in), normalized");
+    assert_eq!(airfoils[1].outline.coordinates.len(), b_points);
+    assert_eq!(h.state().airfoil.as_ref().unwrap().name, "a", "the first is shown");
+    assert!(h.state().store.bool("load/normalize", false), "the box is kept");
+    assert!(h.state().messages.shown(true).any(|m| m.text.starts_with("No coordinates in c.dat")), "the message log says why");
+    let keys: Vec<_> = airfoils.iter().map(|a| a.key).collect();
+    assert!(keys.iter().all(|k| h.state().explorer.open_airfoils.contains(k)), "each airfoil's folder opens");
+    assert_eq!(h.state().store.recent_files().first().map(|f| f.ends_with("a.dat")), Some(true), "the first tops the recent files");
+    shot(&mut h, "s_load_many_loaded");
+}
+
+/// File > Open folder of airfoils takes every airfoil file of the folder,
+/// by name (not spline files, not other files); Cancel loads none, and an
+/// airfoil the project holds already is not added again. A folder without
+/// airfoils says so; one with a single airfoil opens it as one file.
+#[test]
+fn a_folder_of_airfoils_opens_in_the_load_window() {
+    use egui_kittest::kittest::Queryable;
+    let (dir, _) = airfoil_folder();
+    let mut h = harness();
+    h.run_steps(2);
+    // The File menu has it under Open airfoil.
+    key(&mut h, egui::Key::F, egui::Modifiers::ALT);
+    h.run_steps(2);
+    let (open, folder) = (h.get_by_label("Open airfoil...").rect(), h.get_by_label("Open folder of airfoils...").rect());
+    assert!(folder.top() > open.top() && (folder.left() - open.left()).abs() < 1.0, "{open:?} {folder:?}");
+    shot(&mut h, "s_file_menu");
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    h.run_steps(2);
+    h.state_mut().open_airfoil_paths(&[dir.path().to_path_buf()]);
+    h.run_steps(3);
+    let names: Vec<String> = load_many_window(&h).files.iter().map(|f| f.as_ref().map_or_else(|u| u.source.clone(), |r| r.source.clone())).collect();
+    assert_eq!(names, ["a.dat", "b.dat", "c.dat"]);
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    h.run_steps(3);
+    assert!(h.state().dialog.is_none() && h.state().projects.airfoils().is_empty());
+    assert_eq!(h.state().status, "Cancelled: the airfoils were not loaded");
+    // Enter loads (the list has the keys); a second time adds nothing.
+    for _ in 0..2 {
+        h.state_mut().open_airfoil_paths(&[dir.path().to_path_buf()]);
+        h.run_steps(3);
+        key(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
+        h.run_steps(3);
+        assert!(h.state().dialog.is_none());
+        assert_eq!(h.state().projects.airfoils().len(), 2);
+        assert_eq!(h.state().status, "Loaded 2 airfoils | 1 could not be read");
+    }
+    // No airfoils in a folder; one alone opens as one file.
+    let empty = tempfile::tempdir().unwrap();
+    std::fs::write(empty.path().join("notes.txt"), "notes").unwrap();
+    let name = crate::actions::file_name(empty.path());
+    h.state_mut().open_airfoil_paths(&[empty.path().to_path_buf()]);
+    h.run_steps(2);
+    assert_eq!(h.state().status, format!("No airfoils in {name}: the folder holds no .dat files."));
+    std::fs::copy(dir.path().join("a.dat"), empty.path().join("a.dat")).unwrap();
+    h.state_mut().open_airfoil_paths(&[empty.path().to_path_buf()]);
+    h.run_steps(3);
+    assert_eq!(load_window(&h).title(), "Open airfoil");
+}
+
+/// Files the browser read together (its picker, a folder, a drop) wait in
+/// the same window: a file of another type is listed as not read, a
+/// project among them opens alone, a folder without airfoils says so.
+#[test]
+fn files_read_together_wait_in_one_load_window() {
+    use crate::actions::ReadFile;
+    let (_dir, [a, b, _]) = airfoil_folder();
+    let file = |name: &str, bytes: Vec<u8>| ReadFile { name: name.into(), bytes: Ok(bytes), path: None };
+    let mut h = harness();
+    h.run_steps(2);
+    let mut files = vec![file("a.dat", std::fs::read(&a).unwrap()), file("b.dat", std::fs::read(&b).unwrap()), file("notes.txt", b"notes".to_vec())];
+    files.push(ReadFile { name: "uiuc".into(), bytes: Err("The folder could not be read".into()), path: None });
+    h.state_mut().open_read_files(files, None);
+    h.run_steps(3);
+    let many = load_many_window(&h);
+    assert_eq!(many.readable(), 2);
+    let reasons: Vec<&str> = many.files.iter().filter_map(|f| f.as_ref().err()).map(|u| u.reason.as_str()).collect();
+    assert_eq!(reasons, ["Cannot open notes.txt: it is not an airfoil file (.dat).", "Cannot open uiuc: the folder could not be read"]);
+    h.state_mut().dialog = None;
+    h.state_mut().open_read_files(vec![], Some("uiuc"));
+    h.run_steps(2);
+    assert_eq!(h.state().status, "No airfoils in uiuc: the folder holds no .dat files.");
+    // One file alone: the window for one file.
+    h.state_mut().open_read_files(vec![file("a.dat", std::fs::read(&a).unwrap())], None);
+    h.run_steps(3);
+    assert_eq!(load_window(&h).title(), "Open airfoil");
+}
+
+/// Dropping several airfoil files, or a folder, opens them in the load
+/// window for several files.
+#[test]
+fn dropping_several_files_or_a_folder_opens_them_together() {
+    #[derive(Debug)]
+    struct Dropped(std::path::PathBuf);
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+    let (dir, [a, b, _]) = airfoil_folder();
+    let mut h = harness();
+    h.run_steps(2);
+    for path in [a, b] {
+        h.input_mut().dropped_files.push(std::sync::Arc::new(Dropped(path)));
+    }
+    h.run_steps(3);
+    assert_eq!(load_many_window(&h).files.len(), 2);
+    h.state_mut().dialog = None;
+    h.run_steps(2);
+    h.input_mut().dropped_files.push(std::sync::Arc::new(Dropped(dir.path().to_path_buf())));
+    h.run_steps(3);
+    assert_eq!(load_many_window(&h).files.len(), 3);
 }
 
 /// Corners the points show are joined with G0 by the fit, whatever the
@@ -11835,7 +12051,13 @@ fn a_drop_says_what_it_does() {
     h.run_steps(2);
     assert_eq!(h.state().drop_said, None, "nothing dragged");
     assert_eq!(hover(&mut h, &["C:/a/e387.dat"]).as_deref(), Some("Drop to open e387.dat"));
-    assert_eq!(hover(&mut h, &["C:/a/notes.txt", "C:/a/e387.dat", "C:/a/b.asfproj"]).as_deref(), Some("Drop to open 3 files: the first, e387.dat, opens"));
+    assert_eq!(hover(&mut h, &["C:/a/notes.txt", "C:/a/e387.dat", "C:/a/b.asfproj"]).as_deref(), Some("Drop to open 3 files: the project, b.asfproj, opens alone"));
+    assert_eq!(hover(&mut h, &["C:/a/e387.dat", "C:/a/naca0012.dat", "C:/a/notes.txt"]).as_deref(), Some("Drop to open 2 airfoils"));
+    let folder = tempfile::tempdir().unwrap();
+    let folder_name = crate::actions::file_name(folder.path());
+    let folder_path = folder.path().to_string_lossy().into_owned();
+    assert_eq!(hover(&mut h, &[&folder_path]), Some(format!("Drop to open the airfoils in {folder_name}")));
+    assert_eq!(hover(&mut h, &[&folder_path, "C:/a/e387.dat"]).as_deref(), Some("Drop to open the airfoils of 2 files and folders"));
     assert_eq!(hover(&mut h, &["C:/a/notes.txt"]).as_deref(), Some("Cannot open .txt files. Open an airfoil (.dat) or a project (.asfproj)."));
     shot(&mut h, "drop_overlay_refused");
     hover(&mut h, &[]);

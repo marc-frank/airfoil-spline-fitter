@@ -196,6 +196,43 @@ pub(crate) fn cannot_open_type(ext: &str) -> String {
     format!("Cannot open {what}. Open an airfoil (.dat) or a project (.asfproj).")
 }
 
+/// Why a file of several is not loaded for its type: "Cannot open
+/// notes.txt: it is not an airfoil file (.dat)."
+fn not_an_airfoil(source: &str) -> String {
+    format!("Cannot open {source}: it is not an airfoil file (.dat).")
+}
+
+/// What a folder without airfoil files says: "No airfoils in uiuc: the
+/// folder holds no .dat files."
+fn no_airfoils_in(folder: &str) -> String {
+    format!("No airfoils in {folder}: the folder holds no .dat files.")
+}
+
+/// A file the browser read, of several read together: its name, its bytes
+/// or why they could not be read, and its path where it can be written
+/// back (crate::web).
+pub struct ReadFile {
+    pub name: String,
+    pub bytes: std::result::Result<Vec<u8>, String>,
+    pub path: Option<String>,
+}
+
+/// An airfoil file read, for the load window; why not, as the window or
+/// the status line says it, where it could not be read or holds no
+/// coordinates. `path` is empty for a file the browser read.
+fn read_report(parsed: Result<Option<ParsedAirfoil>>, filename: &str, path: &str, verb: &str) -> std::result::Result<ReadReport, String> {
+    let source = Path::new(path).file_name().map_or_else(|| format!("{filename}.dat"), |f| f.to_string_lossy().into_owned());
+    // A browser's path (fsa/<id>/<name>) ends in the name too.
+    match parsed {
+        Err(e) => Err(format!("Cannot open {source}: {}", lower_first(&e.0))),
+        Ok(None) => Err(format!("No coordinates in {source}: the file needs x y pairs, one point per line.")),
+        Ok(Some(parsed)) => {
+            let name = parsed.name.clone().unwrap_or_else(|| filename.to_string());
+            Ok(ReadReport::new(parsed, &source, filename, &name, path, verb))
+        }
+    }
+}
+
 /// A save that failed: "Could not save library.asfproj: the disk is
 /// full. The file on disk is unchanged." (a project is written beside its
 /// file and put in its place only when whole).
@@ -241,44 +278,235 @@ pub fn openable(path: &Path) -> bool {
 
 impl App {
     /// The side bar's Open: any file the app opens, an airfoil or a
-    /// project (the menu's entries each ask for one kind).
+    /// project (the menu's entries each ask for one kind); several
+    /// airfoils wait in the load window together, a project opens alone.
     pub fn on_open(&mut self) {
         if self.fitting() {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(path) = self
+        if let Some(paths) = self
             .file_dialog()
             .set_title("Open")
             .set_directory(crate::parent::home())
             .add_filter("Airfoils and projects", &OPENABLE)
             .add_filter("Airfoil data", &["dat"])
             .add_filter("Spline project", &["asfproj"])
-            .pick_file()
+            .pick_files()
         {
-            self.open_path(&path);
+            self.open_airfoil_paths(&paths);
         }
         #[cfg(target_arch = "wasm32")]
-        crate::web::pick_file("Open", "Airfoils and projects", &OPENABLE);
+        crate::web::pick_files("Open", "Airfoils and projects", &OPENABLE);
     }
 
-    /// File > Open airfoil.
+    /// File > Open airfoil: one file or several (the load window for
+    /// several files).
     pub fn on_open_airfoil(&mut self) {
         if self.fitting() {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(path) = self
+        if let Some(paths) = self
             .file_dialog()
             .set_title("Open airfoil")
             .set_directory(crate::parent::home())
             .add_filter("Airfoil data", &["dat"])
-            .pick_file()
+            .pick_files()
         {
-            self.load_airfoil(&path);
+            self.open_airfoil_paths(&paths);
         }
         #[cfg(target_arch = "wasm32")]
-        crate::web::pick_file("Open airfoil", "Airfoil data", &["dat"]);
+        crate::web::pick_files("Open airfoil", "Airfoil data", &["dat"]);
+    }
+
+    /// File > Open folder of airfoils: every airfoil file of a folder (not
+    /// its subfolders), sorted by name. In the browser where it can open
+    /// folders (Chrome, Edge); the folder arrives later.
+    pub fn on_open_folder(&mut self) {
+        if self.fitting() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(folder) = self.file_dialog().set_title("Open folder of airfoils").set_directory(crate::parent::home()).pick_folder() {
+            self.open_airfoil_paths(&[folder]);
+        }
+        #[cfg(target_arch = "wasm32")]
+        crate::web::pick_airfoil_folder();
+    }
+
+    /// Opens airfoil files and folders chosen or dropped together: a
+    /// project among them opens alone; else every airfoil file, and those
+    /// of each folder (sorted by name, not its subfolders), waits in the
+    /// load window, as one file does alone. A file of another type is
+    /// listed as one that could not be read.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn open_airfoil_paths(&mut self, paths: &[PathBuf]) {
+        if self.fitting() {
+            return self.set_status("Cancel the fit first (Esc) to open a file");
+        }
+        if let Some(project) = paths.iter().find(|p| !p.is_dir() && extension(p) == ".asfproj") {
+            return self.open_path(project);
+        }
+        // The files chosen by name, then each folder's.
+        let (folders, mut files): (Vec<&PathBuf>, Vec<&PathBuf>) = paths.iter().partition(|p| p.is_dir());
+        files.sort_by_key(|p| file_name(p));
+        let mut listed: Vec<std::result::Result<PathBuf, crate::dialogs::Unread>> = files.into_iter().map(|p| Ok(p.clone())).collect();
+        for folder in &folders {
+            match spline_fitter::batch::airfoil_files(folder) {
+                Ok(names) => listed.extend(names.into_iter().map(|n| Ok(folder.join(n)))),
+                Err(e) => {
+                    let source = file_name(folder);
+                    listed.push(Err(crate::dialogs::Unread { reason: format!("Cannot read the folder {source}: {}", lower_first(&e.0)), source }));
+                }
+            }
+        }
+        match &listed[..] {
+            [] => match &folders[..] {
+                [folder] => self.fail(no_airfoils_in(&file_name(folder))),
+                _ => self.fail(format!("No airfoils in the {} folders: they hold no .dat files.", folders.len())),
+            },
+            [Ok(path)] => self.open_path(path),
+            [Err(u)] => self.fail(u.reason.clone()),
+            _ => {
+                let frame = self.load_frame();
+                let reports = listed
+                    .into_iter()
+                    .map(|l| {
+                        l.and_then(|path| {
+                            let source = file_name(&path);
+                            if extension(&path) != ".dat" {
+                                return Err(crate::dialogs::Unread { reason: not_an_airfoil(&source), source });
+                            }
+                            let filename = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                            let parsed = spline_fitter::io::read_text(&path).map(|text| parse_airfoil_text(&text, Some(&filename)));
+                            read_report(parsed, &filename, &path.to_string_lossy(), "Loaded").map_err(|reason| crate::dialogs::Unread { source, reason })
+                        })
+                    })
+                    .collect();
+                self.dialog = Some(Dialog::LoadMany(crate::dialogs::LoadMany::new(reports, frame)));
+            }
+        }
+    }
+
+    /// Opens files the browser read together (chosen in its picker, of a
+    /// folder, dropped): a project among them opens alone; else the airfoil
+    /// files wait in the load window, one alone as it always did. `folder`:
+    /// the folder they are of, which says so when it holds none.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn open_read_files(&mut self, mut files: Vec<ReadFile>, folder: Option<&str>) {
+        if self.fitting() {
+            return self.set_status("Cancel the fit first (Esc) to open a file");
+        }
+        if let Some(k) = files.iter().position(|f| extension(Path::new(&f.name)) == ".asfproj") {
+            let f = files.swap_remove(k);
+            return match f.bytes {
+                Ok(bytes) => self.open_bytes(&f.name, &bytes, f.path.as_deref()),
+                Err(e) => self.fail(format!("Cannot open {}: {}", f.name, lower_first(&e))),
+            };
+        }
+        match &files[..] {
+            [] => {
+                if let Some(folder) = folder {
+                    self.fail(no_airfoils_in(folder));
+                }
+                return;
+            }
+            [f] => {
+                return match &f.bytes {
+                    Ok(bytes) => self.open_bytes(&f.name, bytes, f.path.as_deref()),
+                    Err(e) => self.fail(format!("Cannot open {}: {}", f.name, lower_first(e))),
+                };
+            }
+            _ => {}
+        }
+        let frame = self.load_frame();
+        let reports = files
+            .into_iter()
+            .map(|f| {
+                let source = f.name.clone();
+                // Not read at all (a folder that could not be), then not an airfoil.
+                let bytes = match f.bytes {
+                    Err(e) => return Err(crate::dialogs::Unread { reason: format!("Cannot open {source}: {}", lower_first(&e)), source }),
+                    Ok(_) if extension(Path::new(&f.name)) != ".dat" => return Err(crate::dialogs::Unread { reason: not_an_airfoil(&source), source }),
+                    Ok(bytes) => bytes,
+                };
+                let stem = Path::new(&f.name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let parsed = Ok(parse_airfoil_text(&decode(&bytes), Some(&stem)));
+                read_report(parsed, &stem, f.path.as_deref().unwrap_or(""), "Loaded").map_err(|reason| crate::dialogs::Unread { source, reason })
+            })
+            .collect();
+        self.dialog = Some(Dialog::LoadMany(crate::dialogs::LoadMany::new(reports, frame)));
+    }
+
+    /// Where the load window places airfoils at first: the user's last
+    /// choice, off at first.
+    fn load_frame(&self) -> LoadFrame {
+        LoadFrame { normalize: self.store.bool("load/normalize", false), align: self.store.bool("load/align", false) }
+    }
+
+    /// Loads the files of the load window for several: every one that was
+    /// read, with its own corrections checked and placed in `frame`, joins
+    /// the project (one it holds already is not added twice), and the
+    /// first is shown with its latest fit. "Loaded 3 airfoils, normalized |
+    /// 1 could not be read"; the message log says why of each.
+    pub fn load_many(&mut self, files: Vec<std::result::Result<ReadReport, crate::dialogs::Unread>>, frame: LoadFrame) {
+        let (mut first, mut loaded, mut failed) = (None, 0, 0);
+        let mut recent = Vec::new();
+        for file in files {
+            let r = match file {
+                Ok(r) => r,
+                Err(unread) => {
+                    failed += 1;
+                    self.log_error(unread.reason);
+                    continue;
+                }
+            };
+            let (coords, precision) = r.parsed.with_corrections(&r.accept, frame);
+            let outline = Outline { coordinates: coords, filename: r.filename.clone(), name: r.name.clone(), precision };
+            match self.add_outline(outline, &r.path) {
+                Ok(key) => {
+                    loaded += 1;
+                    first.get_or_insert(key);
+                    if !r.path.is_empty() {
+                        recent.push(r.path.clone());
+                    }
+                }
+                Err(e) => {
+                    failed += 1;
+                    self.log_error(e);
+                }
+            }
+        }
+        // The boxes keep their last choice, the first file loaded tops the
+        // recent files: one write of the settings.
+        self.store.set_many(|store| {
+            for (key, on) in [("load/normalize", frame.normalize), ("load/align", frame.align)] {
+                if store.bool(key, false) != on {
+                    store.set_bool(key, on);
+                }
+            }
+            for path in recent.iter().rev() {
+                store.add_recent(Path::new(path));
+            }
+        });
+        if let Some(key) = first {
+            self.show_airfoil(key);
+            if let Some(run) = self.projects.last_run_of(key).cloned() {
+                self.show_run(&run);
+            }
+        }
+        let placed = crate::dialogs::placed_words(frame);
+        let mut status = format!("Loaded {}", format_count(loaded, "airfoil"));
+        if !placed.is_empty() {
+            status += &format!(", {placed}");
+        }
+        if failed > 0 {
+            status += &format!(" | {} could not be read", format_count_with(failed, "", "").trim_end());
+            self.fail_after_logged(status);
+        } else {
+            self.set_status(status);
+        }
     }
 
     /// Opens a file the browser read: an airfoil or a project.
@@ -342,14 +570,10 @@ impl App {
     /// Makes a read airfoil file the airfoil; `path` is empty for one the
     /// browser read.
     fn set_parsed_airfoil(&mut self, parsed: Result<Option<ParsedAirfoil>>, filename: &str, path: &str) {
-        let source = Path::new(path).file_name().map_or_else(|| format!("{filename}.dat"), |f| f.to_string_lossy().into_owned());
-        let parsed = match parsed {
-            Err(e) => return self.fail(format!("Cannot open {source}: {}", lower_first(&e.0))),
-            Ok(None) => return self.fail(format!("No coordinates in {source}: the file needs x y pairs, one point per line.")),
-            Ok(Some(p)) => p,
-        };
-        let name = parsed.name.clone().unwrap_or_else(|| filename.to_string());
-        self.offer_corrections(parsed, &source, filename, &name, path, "Loaded");
+        match read_report(parsed, filename, path, "Loaded") {
+            Ok(report) => self.offer(report),
+            Err(e) => self.fail(e),
+        }
     }
 
     /// Offers a read airfoil in the load window before it loads: where it
@@ -357,9 +581,9 @@ impl App {
     /// found mistakes, which corrections to make (all by default). The
     /// decimals are those the values use: a text without decimals (pasted,
     /// or a file) is of whole numbers, as in millimetres.
-    fn offer_corrections(&mut self, parsed: ParsedAirfoil, source: &str, filename: &str, name: &str, path: &str, verb: &str) {
-        let frame = LoadFrame { normalize: self.store.bool("load/normalize", false), align: self.store.bool("load/align", false) };
-        self.dialog = Some(Dialog::ReadReport(ReadReport::new(parsed, source, filename, name, path, verb).in_frame(frame)));
+    fn offer(&mut self, report: ReadReport) {
+        let frame = self.load_frame();
+        self.dialog = Some(Dialog::ReadReport(report.in_frame(frame)));
     }
 
     /// Puts `coords` on screen as an airfoil of the project: added to it,
@@ -367,28 +591,18 @@ impl App {
     /// goes to the recent files); false when the coordinates cannot be
     /// split.
     pub fn set_airfoil(&mut self, coords: Vec<Vec2>, filename: &str, name: &str, precision: i32, path: &str, verb: &str) -> bool {
-        // The airfoil is cut before anything changes, so a failure leaves
-        // the window as it was.
         let outline = Outline { coordinates: coords, filename: filename.into(), name: name.into(), precision };
-        if let Err(e) = self.cut_by_settings(&outline) {
-            self.fail(format!("Cannot open {}: {}", outline.display_name(), lower_first(&e.0)));
-            return false;
-        }
-        let project = self.projects.file.get_or_insert_with(ProjectFile::default);
-        let airfoils = project.airfoils.len();
-        let key = project.add_airfoil(outline);
-        // An airfoil new to the project is a change to it, to be saved.
-        if project.airfoils.len() != airfoils {
-            self.projects.modified = true;
-        }
-        self.projects.touch();
+        let key = match self.add_outline(outline, path) {
+            Ok(key) => key,
+            Err(e) => {
+                self.fail(e);
+                return false;
+            }
+        };
         if !path.is_empty() {
-            self.projects.sources.insert(key, path.to_string());
             self.store.add_recent(Path::new(path));
         }
         self.show_airfoil(key);
-        // Its folder in the log opens, so its first fit shows there.
-        self.toggle_airfoil(key, true);
         if let Some(run) = self.projects.last_run_of(key).cloned() {
             self.show_run(&run);
         }
@@ -400,6 +614,30 @@ impl App {
             self.set_status(status);
         }
         true
+    }
+
+    /// Adds an outline to the project, or finds the one it holds already
+    /// (a file's `path` is kept as its source), and opens its folder in the
+    /// log, so its first fit shows there; why not, where the outline cannot
+    /// be split by the settings. The airfoil is cut before anything
+    /// changes, so a failure leaves the window as it was.
+    fn add_outline(&mut self, outline: Outline, path: &str) -> std::result::Result<AirfoilKey, String> {
+        if let Err(e) = self.cut_by_settings(&outline) {
+            return Err(format!("Cannot open {}: {}", outline.display_name(), lower_first(&e.0)));
+        }
+        let project = self.projects.file.get_or_insert_with(ProjectFile::default);
+        let airfoils = project.airfoils.len();
+        let key = project.add_airfoil(outline);
+        // An airfoil new to the project is a change to it, to be saved.
+        if project.airfoils.len() != airfoils {
+            self.projects.modified = true;
+        }
+        self.projects.touch();
+        if !path.is_empty() {
+            self.projects.sources.insert(key, path.to_string());
+        }
+        self.toggle_airfoil(key, true);
+        Ok(key)
     }
 
     /// An outline cut as the next fit will cut it: for the sidebar's
@@ -595,7 +833,7 @@ impl App {
         match parse_airfoil_text(text, None) {
             Some(parsed) if parsed.coords.len() >= MIN_PASTED_POINTS => {
                 let name = parsed.name.clone().unwrap_or_else(|| "Pasted airfoil".into());
-                self.offer_corrections(parsed, "The pasted airfoil", "", &name, "", "Pasted");
+                self.offer(ReadReport::new(parsed, "The pasted airfoil", "", &name, "", "Pasted"));
             }
             _ => self.fail("No airfoil coordinates on the clipboard: copy x y pairs, one point per line"),
         }

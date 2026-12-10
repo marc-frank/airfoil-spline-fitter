@@ -1492,6 +1492,7 @@ Central widget, left to right: a horizontal splitter `[sidebar | centre | explor
 |---|---|---|---|---|
 | `&File` | `&New NACA airfoil...` | Ctrl+N | enabled | 19.11.5 |
 | | `&Open airfoil...` | Ctrl+O | enabled | 19.11.1 |
+| | `Open &folder of airfoils...` [Rust; the browser: Chrome and Edge, else disabled with `Needs Chrome or Edge, which can open folders and files directly`] | | enabled | 19.11.1 |
 | | `Open &recent` (submenu, tooltips shown) | | enabled | 19.11.3 |
 | | separator | | | |
 | | `Save fitted airfoil (.dat)...` | | disabled | 19.15.1 |
@@ -1684,6 +1685,13 @@ Open dialog: title `Open airfoil`, home directory, filter `Airfoil data (*.dat)`
 - Buttons `Load` (default) and `Cancel` without mistakes. Normalize has the keys first (with mistakes, the table's head); Enter loads, also on a check box (Space toggles it), Esc cancels: status `Cancelled: the airfoil was not loaded`.
 - Loading calls `set_airfoil` with the points and decimals in the frame chosen (3.7); its status names after the airfoil the corrections made (`with all 2 corrections`, `with 1 of 2 corrections`, `as read`) and the placing (`normalized`, `aligned`, `normalized and aligned`, after a comma where corrections are named): `Loaded e387 with all 2 corrections, normalized: ...`, `Pasted t normalized and aligned: ...`; a file without mistakes loaded where it has the airfoil, `Loaded e387: ...`.]
 
+[Rust, new: several airfoils at once. The dialog takes several files (multi-select), and so do the side bar's Open and the browser's file picker; one file goes on as above. `File > Open folder of airfoils...` (a folder dialog titled `Open folder of airfoils`, home directory) takes every airfoil file of a folder: names ending in `.dat` (case-insensitive) that do not contain `.spline.`, not its subfolders, sorted by name (byte order, as Batch convert sorted them, 19.18). In the browser it needs the File System Access API (Chrome, Edge) and is disabled elsewhere with `Needs Chrome or Edge, which can open folders and files directly`. A folder without one says `No airfoils in {folder}: the folder holds no .dat files.` (an error); a folder with one opens it as one file. Files chosen together are listed by name, a folder's after them. A project among them (the side bar's Open, a drop, 19.11.2) opens alone (19.16.2) and the others are not opened.
+
+- Several files wait together in the **load window for several files**, titled `Open airfoils` and 876 wide: at its left a list of the files (224 wide, as tall as the column beside it, its head `File`, `Points`, `Mistakes`): per file its name, the points read and the count of its mistakes where it has any (in alert), or `Not read` (in pencil) for a file that could not be read; the tooltip says it in words. A click selects a file; the list has the keys first, and Up, Down, Page Up, Page Down, Home and End move the selection. Beside the list the file selected shows as the load window shows one file (what was read, or its mistakes with their check boxes, and the preview); each file keeps its own checks, all checked at first. For a file not read the column says why: `{reason}. It is not loaded; the other files are.`, the reasons being `Cannot open {name}: it is not an airfoil file (.dat).`, `Cannot open {name}: {error}`, `No coordinates in {name}: the file needs x y pairs, one point per line.` and `Cannot read the folder {name}: {error}`.
+- `Normalize to unit chord` and `Align the chord with the x axis` place every file (the same `load/normalize` and `load/align`, written when the airfoils load).
+- Buttons `Load {n} airfoils` (default; `n` the files read, `Load 1 airfoil` for one; disabled with `None of the files could be read` where none was) and `Cancel` (Esc; status `Cancelled: the airfoils were not loaded`). Enter loads, also on a check box.
+- Loading adds every airfoil read to the project, with its own corrections checked and placed by the boxes (one the project holds already is not added twice; one the Sections setting cannot split is not added), opens its folder in the log, puts the files in the recent files with the first on top (in the browser only those it keeps: files picked by name in Chrome and Edge), and shows the first with its latest run. Status `Loaded {n} airfoils` with `, normalized`, `, aligned` or `, normalized and aligned` after it, and ` | {k} could not be read` where files were not read or not added: then an error, the message log listing each reason.]
+
 `set_airfoil(coords, filename, name, precision, path="", verb="Loaded")`:
 
 1. `confirm_discard()` false: status `Cancelled: the project stays open`; return false.
@@ -1699,6 +1707,8 @@ Open dialog: title `Open airfoil`, home directory, filter `Airfoil data (*.dat)`
 #### 19.11.2 Drag and drop
 
 A drag is accepted when not fitting and its URLs include a local file with extension `.dat` or `.asfproj` (case-insensitive). On drop: activate the window and `open_path` the first such file.
+
+[Rust, differs on purpose: a drop opens what Open would open of the same files (19.11.1): a project among them opens alone; else every `.dat` file and the airfoil files of every folder dropped (as Open folder of airfoils takes them) wait together in the load window for several files, one alone in the load window for one file; files of other types dropped with airfoils are listed there as not read. A drop of nothing the app opens says why (`Cannot open {ext} files. Open an airfoil (.dat) or a project (.asfproj).`), and one while fitting `Cancel the fit first (Esc) to open a file`. In the browser the page reads a folder as it is dropped (web/fs.js, where the browser gives the drop's entries), as egui hands it over as a file it cannot read.]
 
 #### 19.11.3 Recent files
 

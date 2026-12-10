@@ -853,6 +853,7 @@ impl App {
         use crate::web::Incoming;
         match item {
             Incoming::File { name, bytes, path } => self.open_bytes(&name, &bytes, path.as_deref()),
+            Incoming::Files { files, folder } => self.open_read_files(files, folder.as_deref()),
             Incoming::Text(text) => self.paste_text(&text),
             Incoming::Saved { path, project } => {
                 self.set_status(format!("Saved {}", crate::web::name_of(&path)));
@@ -899,9 +900,11 @@ impl App {
         }
     }
 
-    /// Files dropped on the window: the first the app opens is opened. A
-    /// drop is never ignored silently: while a fit runs, or when none of
-    /// the files is one the app opens, the status line says why.
+    /// Files and folders dropped on the window: a project among them
+    /// opens alone; else every airfoil file, and those of each folder,
+    /// waits in the load window (one alone as it always did). A drop is
+    /// never ignored silently: while a fit runs, or when none of them is
+    /// one the app opens, the status line says why.
     fn dropped_files(&mut self, ctx: &egui::Context) {
         let files: Vec<_> = ctx.input(|i| i.raw.dropped_files.clone());
         let Some(first) = files.first() else { return };
@@ -909,18 +912,23 @@ impl App {
             self.set_status("Cancel the fit first (Esc) to open a file");
             return;
         }
-        let Some(file) = files.iter().find(|f| crate::actions::openable(f.path())).cloned() else {
+        // The browser hands a folder over as a file by its name, which
+        // mostly has no extension; it reads what is in it.
+        let folder = |p: &std::path::Path| if cfg!(target_arch = "wasm32") { p.extension().is_none() } else { p.is_dir() };
+        let opens = |f: &egui::DroppedFileHandle| folder(f.path()) || crate::actions::openable(f.path());
+        if !files.iter().any(opens) {
             // As Open says of a file of another type.
             self.fail(crate::actions::cannot_open_type(&crate::actions::extension(first.path())));
             return;
-        };
-        // The browser reads the file later and hands it over (crate::web).
+        }
+        // The browser reads the files later and hands them over (crate::web).
         #[cfg(target_arch = "wasm32")]
-        crate::web::read_dropped(file);
+        crate::web::read_dropped(files);
         #[cfg(not(target_arch = "wasm32"))]
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            self.open_path(&file.path().to_path_buf());
+            let paths: Vec<std::path::PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
+            self.open_airfoil_paths(&paths);
         }
     }
 
@@ -934,15 +942,28 @@ impl App {
         if self.fitting() {
             return Some("Cancel the fit (Esc) to open files".into());
         }
-        let name = |f: &egui::HoveredFile| f.path.as_deref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
-        let opens = files.iter().find(|f| f.path.as_deref().is_some_and(crate::actions::openable));
-        let named = files.iter().all(|f| f.path.is_some());
-        Some(match (files.len(), opens) {
-            (1, Some(f)) => format!("Drop to open {}", name(f).unwrap_or_default()),
-            (n, Some(f)) => format!("Drop to open {n} files: the first, {}, opens", name(f).unwrap_or_default()),
-            (_, None) if named => crate::actions::cannot_open_type(&crate::actions::extension(files[0].path.as_deref().unwrap_or(std::path::Path::new("")))),
-            (1, None) => "Drop to open the file".into(),
-            (n, None) => format!("Drop to open {n} files: the first airfoil (.dat) or project (.asfproj) opens"),
+        let name = |p: &std::path::Path| crate::actions::file_name(p);
+        let paths: Vec<&std::path::Path> = files.iter().filter_map(|f| f.path.as_deref()).collect();
+        if paths.len() < files.len() {
+            return Some(match files.len() {
+                1 => "Drop to open the file".into(),
+                n => format!("Drop to open {n} files: a project opens alone, else every airfoil (.dat) loads"),
+            });
+        }
+        let project = paths.iter().find(|p| !p.is_dir() && crate::actions::extension(p) == ".asfproj");
+        let folders: Vec<&&std::path::Path> = paths.iter().filter(|p| p.is_dir()).collect();
+        let airfoils = paths.iter().filter(|p| !p.is_dir() && crate::actions::extension(p) == ".dat").count();
+        Some(match (project, &folders[..], airfoils) {
+            (Some(p), _, _) if files.len() == 1 => format!("Drop to open {}", name(p)),
+            (Some(p), _, _) => format!("Drop to open {} files: the project, {}, opens alone", files.len(), name(p)),
+            (None, [], 0) => crate::actions::cannot_open_type(&crate::actions::extension(paths[0])),
+            (None, [], 1) => match paths.iter().find(|p| crate::actions::extension(p) == ".dat") {
+                Some(p) if files.len() == 1 => format!("Drop to open {}", name(p)),
+                _ => "Drop to open 1 airfoil".into(),
+            },
+            (None, [], n) => format!("Drop to open {}", spline_fitter::formatting::format_count(n, "airfoil")),
+            (None, [folder], 0) => format!("Drop to open the airfoils in {}", name(folder)),
+            (None, _, _) => format!("Drop to open the airfoils of {} files and folders", files.len()),
         })
     }
 
@@ -955,7 +976,7 @@ impl App {
         self.drop_said = if self.modal_open() { None } else { self.drop_line(&files) };
         let Some(line) = self.drop_said.clone() else { return };
         let p = &self.palette;
-        let refused = self.fitting() || !files.iter().any(|f| f.path.as_deref().is_none_or(crate::actions::openable));
+        let refused = self.fitting() || !files.iter().any(|f| f.path.as_deref().is_none_or(|p| p.is_dir() || crate::actions::openable(p)));
         let color = if refused { p.pencil } else { p.ink };
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop_overlay")));
         let body = self.regions.body;
@@ -1061,6 +1082,7 @@ impl App {
         let entries = [
             ("&New NACA airfoil...", browsers_own("Ctrl+N")),
             ("&Open airfoil...", "Ctrl+O"),
+            ("Open &folder of airfoils...", ""),
             ("Open &recent", ""),
             ("Save fitted airfoil (.dat)...", ""),
             ("Save spline (.spline.dat)...", ""),
@@ -1082,41 +1104,44 @@ impl App {
         if m.item_why(ui, p, entries[1], busy) {
             self.on_open_airfoil();
         }
-        self.submenu(ui, p, &m, entries[2].0, files, Self::recent_menu);
+        if m.item_why(ui, p, entries[2], files) {
+            self.on_open_folder();
+        }
+        self.submenu(ui, p, &m, entries[3].0, files, Self::recent_menu);
         menu_separator(ui);
-        if m.item_why(ui, p, entries[3], no_fit) {
+        if m.item_why(ui, p, entries[4], no_fit) {
             self.on_save_airfoil();
         }
-        if m.item_why(ui, p, entries[4], no_fit) {
+        if m.item_why(ui, p, entries[5], no_fit) {
             self.on_save_spline();
         }
-        if m.item_why(ui, p, entries[5], no_fit) {
+        if m.item_why(ui, p, entries[6], no_fit) {
             self.on_export_cad();
         }
         menu_separator(ui);
-        if m.item_why(ui, p, entries[6], busy.or(unless(has_project, "The project is empty: there is nothing to start over from"))) {
+        if m.item_why(ui, p, entries[7], busy.or(unless(has_project, "The project is empty: there is nothing to start over from"))) {
             self.on_new_project();
         }
-        if m.item_why(ui, p, entries[7], busy) {
+        if m.item_why(ui, p, entries[8], busy) {
             self.on_open_project();
         }
         let no_project = unless(has_project, "No project yet: open an airfoil first (Ctrl+O)");
-        if m.item_why(ui, p, entries[8], no_project) {
+        if m.item_why(ui, p, entries[9], no_project) {
             self.on_save_project();
         }
-        if m.item_why(ui, p, entries[9], no_project) {
+        if m.item_why(ui, p, entries[10], no_project) {
             self.on_save_project_as();
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if m.item_why(ui, p, entries[10], unless(!self.projects.runs().is_empty(), "No runs yet: fit an airfoil first")) {
+        if m.item_why(ui, p, entries[11], unless(!self.projects.runs().is_empty(), "No runs yet: fit an airfoil first")) {
             self.on_export_runs();
         }
         menu_separator(ui);
-        if m.item_why(ui, p, entries[11], files) {
+        if m.item_why(ui, p, entries[12], files) {
             self.dialog = Some(Dialog::batch());
         }
         menu_separator(ui);
-        if m.item_why(ui, p, entries[12], WEB.then_some("The browser closes the page")) {
+        if m.item_why(ui, p, entries[13], WEB.then_some("The browser closes the page")) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }

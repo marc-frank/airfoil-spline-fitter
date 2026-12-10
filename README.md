@@ -50,7 +50,10 @@ where sections meet, written exactly to STEP, IGES or DXF.
   mistakes lists each with its line and a check box (all checked), rings
   the points the checked corrections remove, and loads corrected or as
   read; batch conversion makes every correction, counts the files and has
-  the same two boxes.
+  the same two boxes. Several airfoils open at once (several files chosen,
+  File > Open folder of airfoils, or files or a folder dropped) in one
+  load window that lists them, each with its own corrections, the two
+  boxes placing them all.
 - Tolerances and measures are in chords of the airfoil, whatever its units,
   place and tilt: 1e-5 means the same on a file in millimetres as at unit
   chord, and a worst point "at x 0.570" is 57 % of the way along the
@@ -148,9 +151,10 @@ Source is set to GitHub Actions). In the browser:
   counts either as one notch, so a notch zooms a plot, steps a number and
   scrolls a list as far as in the desktop app.
 - In Chrome and Edge, files are opened and saved through the File System
-  Access API: Save writes over the opened project, recent files reopen, and
-  batch conversion works on folders. Other browsers open with the file picker
-  or by dropping a file on the page and save as downloads.
+  Access API: Save writes over the opened project, recent files reopen, a
+  folder of airfoils opens, and batch conversion works on folders. Other
+  browsers open with the file picker (several files at once) or by
+  dropping files or a folder on the page and save as downloads.
 - Save project as asks where to save before it writes, while the click
   still lets the page show the picker. Chrome and Edge empty the chosen file
   as soon as it is chosen, so a Save as that is then cancelled or fails
@@ -457,6 +461,21 @@ Python results), and differs on purpose where the behaviour was a defect:
   reading the decimals from the points and taking the larger of the x and
   y ranges, so neither changes when the outline is turned (a level
   unit-chord airfoil gets the values it got).
+- Several airfoils load at once (new; Python opened one file at a time):
+  File > Open airfoil, the side bar's Open and the browser's picker take
+  several files, File > Open folder of airfoils takes every airfoil file
+  of a folder (`.dat`, not `*.spline.*`, not its subfolders, sorted by
+  name as Batch convert sorted them; in the browser in Chrome and Edge),
+  and a drop of several files or of folders opens them all, where Qt
+  opened the first file dropped (a project among them still opens alone).
+  They wait together in the load window for several files, titled Open
+  airfoils: the list of the files at its left (name, points, the count of
+  mistakes in alert, "Not read" with why for a file that could not be
+  read), the file selected in it as the load window shows one, with its
+  own corrections, and Normalize and Align placing every file; Load {n}
+  airfoils adds each to the project (one it holds is not added twice),
+  opens its folder in the log and shows the first: "Loaded 12 airfoils,
+  normalized | 1 could not be read", the message log saying why.
 - Every length the app takes or gives is in chords of the airfoil
   (`geometry::ChordFrame`), so a tolerance of 1e-5, typed or derived,
   means the same on a file in millimetres, in percent or at unit chord;
@@ -1335,7 +1354,8 @@ Python results), and differs on purpose where the behaviour was a defect:
   wrong with a folder under it; the load window (Open airfoil, Paste
   airfoil) says what was read, previews it where it will load and places
   it with Normalize and Align, and the mistakes in an airfoil file are
-  loaded corrected or as read.
+  loaded corrected or as read; several files wait in one load window that
+  lists them (Open airfoils).
   Preferences (new) holds the theme, the scrolling and zooming and the
   profiles in the log, applied as they change, and leaves the window
   live; View > Theme... and Scrolling and zooming... open it at their
@@ -1362,8 +1382,9 @@ Python results), and differs on purpose where the behaviour was a defect:
   folders, which the keys 1 to 5 open; the empty run table says what it
   will hold.
 - Files dragged over the window get an inset frame and a line saying what
-  a drop does ("Drop to open e387.dat", "Drop to open 3 files: the first,
-  e387.dat, opens"); while a fit runs the frame is pencil and the line
+  a drop does ("Drop to open e387.dat", "Drop to open 12 airfoils", "Drop
+  to open the airfoils in uiuc", "Drop to open 3 files: the project,
+  library.asfproj, opens alone"); while a fit runs the frame is pencil and the line
   says "Cancel the fit (Esc) to open files". A drop is never ignored
   silently: one while fitting, or of no file the app opens, says why on
   the status line (Qt ignored both).

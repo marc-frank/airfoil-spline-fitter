@@ -1008,7 +1008,7 @@ impl App {
             self.on_new_naca();
         }
         ui.add_space(size::INSET - size::CONTROL_GAP);
-        ui.label(RichText::new("Or drop a .dat or .asfproj file anywhere in this window.").color(p.pencil));
+        ui.label(RichText::new("Or drop .dat files, a folder or an .asfproj file here.").color(p.pencil));
         if recent.is_empty() {
             return;
         }

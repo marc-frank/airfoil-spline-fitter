@@ -11,10 +11,15 @@ use std::cell::RefCell;
 
 use wasm_bindgen::{JsCast, JsValue};
 
+use crate::actions::ReadFile;
+
 /// What arrived for the window.
 pub enum Incoming {
     /// A chosen or dropped file; `path` for one that can be written back.
     File { name: String, bytes: Vec<u8>, path: Option<String> },
+    /// Files read together: chosen together in the picker, dropped
+    /// together, or the airfoil files of a folder (`folder`, its name).
+    Files { files: Vec<ReadFile>, folder: Option<String> },
     /// The clipboard's text.
     Text(String),
     /// A save finished; `project` when it was the project's file.
@@ -171,6 +176,70 @@ pub fn pick_file(title: &str, filter: &str, exts: &[&str]) {
         if let Some(file) = dialog.pick_file().await {
             let bytes = file.read().await;
             deliver(Incoming::File { name: file.file_name(), bytes, path: None });
+        }
+    });
+}
+
+/// Asks the browser's file picker for one file or several with one of
+/// `exts`; they arrive together as `Files`.
+pub fn pick_files(title: &str, filter: &str, exts: &[&str]) {
+    if files_supported() {
+        let args = vec![JsValue::from_str(filter), extensions(exts)];
+        wasm_bindgen_futures::spawn_local(async move {
+            match call("openMany", args).await {
+                Ok(v) if js_sys::Array::is_array(&v) => {
+                    let files = js_sys::Array::from(&v)
+                        .iter()
+                        .map(|f| {
+                            let (id, name) = (text_field(&f, "id"), text_field(&f, "name"));
+                            ReadFile { path: Some(fsa_path(&id, &name)), bytes: Ok(bytes(&field(&f, "bytes"))), name }
+                        })
+                        .collect();
+                    deliver(Incoming::Files { files, folder: None });
+                }
+                Ok(_) => {}
+                Err(e) => deliver(Incoming::Failed(format!("Open failed: {e}"))),
+            }
+        });
+        return;
+    }
+    let dialog = rfd::AsyncFileDialog::new().set_title(title).add_filter(filter, exts);
+    wasm_bindgen_futures::spawn_local(async move {
+        let Some(handles) = dialog.pick_files().await else { return };
+        let mut files = Vec::new();
+        for file in handles {
+            files.push(ReadFile { name: file.file_name(), bytes: Ok(file.read().await), path: None });
+        }
+        deliver(Incoming::Files { files, folder: None });
+    });
+}
+
+/// The airfoil files `[[name, bytes], ...]` web/fs.js read of a folder,
+/// sorted by name. The browser keeps no handle of each: they are not among
+/// the recent files.
+fn folder_files(list: &JsValue) -> Vec<ReadFile> {
+    let mut files: Vec<ReadFile> = js_sys::Array::from(list)
+        .iter()
+        .map(|pair| {
+            let pair = js_sys::Array::from(&pair);
+            ReadFile { name: pair.get(0).as_string().unwrap_or_default(), bytes: Ok(bytes(&pair.get(1))), path: None }
+        })
+        .collect();
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    files
+}
+
+/// Asks for a folder of airfoils (Chrome, Edge) and reads its airfoil
+/// files (not its subfolders'); they arrive as `Files`.
+pub fn pick_airfoil_folder() {
+    wasm_bindgen_futures::spawn_local(async move {
+        match call("openFolder", vec![]).await {
+            Ok(v) if v.is_object() => {
+                let files = folder_files(&field(&v, "files"));
+                deliver(Incoming::Files { files, folder: Some(text_field(&v, "name")) });
+            }
+            Ok(_) => {}
+            Err(e) => deliver(Incoming::Failed(format!("Opening the folder failed: {e}"))),
         }
     });
 }
@@ -404,13 +473,41 @@ pub fn write_in_folder(folder: &str, name: &str, text: &str) {
     });
 }
 
-/// Reads a file dropped on the page.
-pub fn read_dropped(file: eframe::egui::DroppedFileHandle) {
+/// Reads the files dropped on the page together, by name, and the airfoil
+/// files of each folder among them, which web/fs.js read as it was dropped
+/// (egui hands over a folder as a file that cannot be read); they arrive
+/// together as `Files`, the files first, then each folder's.
+pub fn read_dropped(dropped: Vec<eframe::egui::DroppedFileHandle>) {
+    let folders = call_sync("takeDroppedFolders", &[]).filter(|f| js_sys::Array::is_array(f)).map(|f| js_sys::Array::from(&f));
     wasm_bindgen_futures::spawn_local(async move {
-        let name = file.path().to_string_lossy().into_owned();
-        if let Ok(bytes) = file.bytes_async().await {
-            deliver(Incoming::File { name, bytes, path: None });
+        let mut names = Vec::new();
+        let mut of_folders = Vec::new();
+        for pair in folders.iter().flat_map(|f| f.iter()) {
+            let pair = js_sys::Array::from(&pair);
+            let name = pair.get(0).as_string().unwrap_or_default();
+            match wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&pair.get(1))).await {
+                Ok(list) => of_folders.extend(folder_files(&list)),
+                Err(e) => {
+                    let why = e.as_string().unwrap_or_else(|| format!("{e:?}"));
+                    of_folders.push(ReadFile { name: name.clone(), bytes: Err(format!("the folder could not be read: {why}")), path: None });
+                }
+            }
+            names.push(name);
         }
+        let mut files = Vec::new();
+        for file in &dropped {
+            let name = file.path().to_string_lossy().into_owned();
+            if !names.contains(&name) {
+                files.push(ReadFile { bytes: file.bytes_async().await, name, path: None });
+            }
+        }
+        files.sort_by(|a, b| a.name.cmp(&b.name));
+        let folder = match (&names[..], files.is_empty()) {
+            ([one], true) => Some(one.clone()),
+            _ => None,
+        };
+        files.extend(of_folders);
+        deliver(Incoming::Files { files, folder });
     });
 }
 

@@ -18,7 +18,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 use eframe::egui::{self, Align, Layout, RichText, Ui};
-use spline_fitter::formatting::{format_count, number};
+use spline_fitter::formatting::{format_count, format_count_with, number};
 use spline_fitter::io::{Finding, LoadFrame, ParsedAirfoil};
 use spline_fitter::Vec2;
 
@@ -265,15 +265,97 @@ impl ReadReport {
             m if m == all => format!(" with all {all} corrections"),
             m => format!(" with {m} of {all} corrections"),
         };
-        let placed = match (self.frame.normalize, self.frame.align) {
-            (false, false) => "",
-            (true, false) => "normalized",
-            (false, true) => "aligned",
-            (true, true) => "normalized and aligned",
-        };
+        let placed = placed_words(self.frame);
         let comma = if corrections.is_empty() || placed.is_empty() { "" } else { "," };
         let space = if placed.is_empty() { "" } else { " " };
         format!("{}{corrections}{comma}{space}{placed}", self.verb)
+    }
+}
+
+/// How an airfoil was placed as it loaded, for the status line:
+/// "normalized", "aligned", "normalized and aligned", or nothing.
+pub fn placed_words(frame: LoadFrame) -> &'static str {
+    match (frame.normalize, frame.align) {
+        (false, false) => "",
+        (true, false) => "normalized",
+        (false, true) => "aligned",
+        (true, true) => "normalized and aligned",
+    }
+}
+
+/// The load window's title for several files.
+pub const LOAD_MANY: &str = "Open airfoils";
+
+/// A file of several that could not be read at all: listed with why, and
+/// not loaded.
+pub struct Unread {
+    /// The file's name.
+    pub source: String,
+    /// Why, a sentence that names the file.
+    pub reason: String,
+}
+
+/// The load window for several files (opened together, a folder, a drop):
+/// the list of the files at its left, then for the file selected in it what
+/// the load window shows of one file, its preview and its mistakes with
+/// their check boxes (each file keeps its own checks). Normalize and Align
+/// place every file. Load loads every file that was read, Cancel none.
+pub struct LoadMany {
+    /// Every file, as listed: read, or why it could not be.
+    pub files: Vec<Result<ReadReport, Unread>>,
+    /// The file the window shows.
+    pub selected: usize,
+    /// Where every airfoil is placed as it loads.
+    pub frame: LoadFrame,
+    /// The height of the column right of the list, the tallest drawn yet:
+    /// the list is as tall.
+    column: f32,
+    /// A row the keys moved the selection to: it takes the focus.
+    focus_row: Option<usize>,
+    /// How far the list is scrolled, as last drawn.
+    offset: f32,
+    /// The check boxes of the last frame: Enter on one loads.
+    checks: Vec<egui::Id>,
+}
+
+impl LoadMany {
+    /// The window for `files`, every one placed in `frame`.
+    pub fn new(files: Vec<Result<ReadReport, Unread>>, frame: LoadFrame) -> Self {
+        let files = files.into_iter().map(|f| f.map(|r| r.in_frame(frame))).collect();
+        LoadMany { files, selected: 0, frame, column: 0.0, focus_row: None, offset: 0.0, checks: Vec::new() }
+    }
+
+    /// How many of the files were read: the airfoils Load loads.
+    pub fn readable(&self) -> usize {
+        self.files.iter().filter(|f| f.is_ok()).count()
+    }
+
+    /// Shows file `i` (in range), placed as every file is.
+    pub fn select(&mut self, i: usize) {
+        self.selected = i.min(self.files.len().saturating_sub(1));
+        let frame = self.frame;
+        if let Some(Ok(r)) = self.files.get_mut(self.selected) {
+            if r.frame != frame {
+                r.frame = frame;
+                r.place();
+            }
+        }
+    }
+
+    /// The file shown, where it was read.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn report(&self) -> Option<&ReadReport> {
+        self.files.get(self.selected).and_then(|f| f.as_ref().ok())
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn report_mut(&mut self) -> Option<&mut ReadReport> {
+        self.files.get_mut(self.selected).and_then(|f| f.as_mut().ok())
+    }
+
+    /// The window's Load button: "Load 3 airfoils".
+    pub fn load_label(&self) -> String {
+        format!("Load {}", format_count(self.readable(), "airfoil"))
     }
 }
 
@@ -381,6 +463,8 @@ pub struct Shortcuts {
 pub enum Dialog {
     Confirm(Confirm),
     ReadReport(ReadReport),
+    /// The load window for several files.
+    LoadMany(LoadMany),
     Naca(Naca),
     Cad(CadChoice),
     Batch(BatchDialog),
@@ -1334,6 +1418,7 @@ impl App {
             Dialog::Naca(naca) => self.naca_dialog(ctx, &p, naca),
             Dialog::Cad(choice) => self.cad_dialog(ctx, &p, choice),
             Dialog::Batch(batch) => self.batch_dialog(ctx, &p, batch),
+            Dialog::LoadMany(many) => self.load_many_dialog(ctx, &p, many),
             Dialog::Confirm(c) => {
                 let mut other = false;
                 let answer = open_dialog(ctx, &p, Spec::modal(&c.title, size::DIALOG_CONFIRM).focus_later(), |ui| {
@@ -1414,7 +1499,7 @@ impl App {
                     // its way to the first one as the window opens.
                     let on_check = ui.memory(|m| m.focused()).is_some_and(|f| report.checks.contains(&f) || f == anchor_id(title));
                     let enter = on_check && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-                    read_report_content(ui, &p, report, zoom_ms);
+                    read_report_content(ui, &p, report, zoom_ms, true);
                     group_gap(ui);
                     let row: &[Button] = if report.has_mistakes() {
                         &[Button::new("Load corrected"), Button::new("Load as read"), Button::new("Cancel")]
@@ -1569,6 +1654,44 @@ impl App {
         };
         if keep && self.dialog.is_none() {
             self.dialog = Some(dialog);
+        }
+    }
+
+    /// The load window for several files: the list of them, the file
+    /// selected in it as the load window shows one, the boxes that place
+    /// them all; Load {n} airfoils, Cancel. The list takes the keys first;
+    /// Enter loads, also on a check box.
+    fn load_many_dialog(&mut self, ctx: &egui::Context, p: &Palette, many: &mut LoadMany) -> bool {
+        const NONE_READ: &str = "None of the files could be read";
+        let zoom_ms = self.zoom_ms;
+        let (load, readable) = (many.load_label(), many.readable());
+        let answer = open_dialog(ctx, p, Spec::modal(LOAD_MANY, size::DIALOG_LOAD_MANY).focus_later(), |ui| {
+            let on_check = ui.memory(|m| m.focused()).is_some_and(|f| many.checks.contains(&f));
+            let enter = on_check && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+            load_many_content(ui, p, many, zoom_ms);
+            group_gap(ui);
+            if readable == 0 {
+                reason(ui, p, Some(NONE_READ));
+            }
+            let row = [Button::new(&load).enabled(readable > 0, NONE_READ), Button::new("Cancel")];
+            match buttons(ui, p, &row, Some(0), None) {
+                Some(0) => Answer::Accept,
+                Some(_) => Answer::Reject,
+                None if enter && readable > 0 => Answer::Accept,
+                None => Answer::Open,
+            }
+        });
+        match answer {
+            Answer::Open => true,
+            Answer::Reject => {
+                self.set_status("Cancelled: the airfoils were not loaded");
+                false
+            }
+            Answer::Accept => {
+                let files = std::mem::take(&mut many.files);
+                self.load_many(files, many.frame);
+                false
+            }
         }
     }
 
@@ -2230,7 +2353,9 @@ fn about_content(ui: &mut Ui, p: &Palette, licence: &mut bool) {
 /// they load, ringing those the checked corrections remove; and the boxes
 /// that place the airfoil. Clicking a row zooms the preview to it; clicking
 /// it again shows the whole airfoil.
-fn read_report_content(ui: &mut Ui, p: &Palette, report: &mut ReadReport, motion_ms: u64) {
+/// `focus`: Normalize takes the focus as the window opens (a file without
+/// mistakes in the window for one file).
+fn read_report_content(ui: &mut Ui, p: &Palette, report: &mut ReadReport, motion_ms: u64, focus: bool) {
     const PREVIEW_MIN: f32 = 104.0;
     const PREVIEW_MAX: f32 = 280.0;
     report.checks.clear();
@@ -2308,18 +2433,25 @@ the mistakes left in. Click a row to zoom to it; scroll to zoom, drag to pan.",
     group_gap(ui);
 
     // Where the airfoil is placed: by default where the file has it.
-    if !report.has_mistakes() {
+    if focus && !report.has_mistakes() {
         focus_here(ui, report.title());
     }
     let mut frame = report.frame;
-    let normalize = row(ui, p, "Points", "", |ui| widgets::checkbox(ui, p, &mut frame.normalize, NORMALIZE.0).on_hover_text(NORMALIZE.1));
-    let align = row(ui, p, "", "", |ui| widgets::checkbox(ui, p, &mut frame.align, ALIGN.0).on_hover_text(ALIGN.1));
-    report.checks.extend([normalize.id, align.id]);
+    let boxes = placing_rows(ui, p, &mut frame);
+    report.checks.extend(boxes);
     if frame != report.frame {
         report.frame = frame;
         report.place();
     }
     note(ui, p, &chord_words(report.loads()), false);
+}
+
+/// The rows that place the airfoils as they load, Normalize and Align
+/// under the label Points: their check boxes' ids.
+fn placing_rows(ui: &mut Ui, p: &Palette, frame: &mut LoadFrame) -> [egui::Id; 2] {
+    let normalize = row(ui, p, "Points", "", |ui| widgets::checkbox(ui, p, &mut frame.normalize, NORMALIZE.0).on_hover_text(NORMALIZE.1));
+    let align = row(ui, p, "", "", |ui| widgets::checkbox(ui, p, &mut frame.align, ALIGN.0).on_hover_text(ALIGN.1));
+    [normalize.id, align.id]
 }
 
 /// What the chord of the points that load is: "The chord is 250 long and
@@ -2335,6 +2467,220 @@ fn chord_words(points: &[Vec2]) -> String {
         format!("The chord is {length} long and level.")
     } else {
         format!("The chord is {length} long and turned {} degrees.", number(degrees, ".1f"))
+    }
+}
+
+/// The body of the load window for several files: the list at the left, as
+/// tall as the column beside it; in that column the file selected as the
+/// load window shows one file (what was read, its mistakes, its preview),
+/// or why it could not be read, and the boxes that place every file.
+fn load_many_content(ui: &mut Ui, p: &Palette, many: &mut LoadMany, motion_ms: u64) {
+    many.checks.clear();
+    // The list keeps 6 rows under its head at least.
+    let least = size::CONTROL_HEIGHT + 6.0 * size::ROW_HEIGHT;
+    let height = many.column.max(least);
+    let column = ui
+        .horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = size::INSET;
+            ui.allocate_ui_with_layout(egui::vec2(size::LOAD_LIST, height), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(size::LOAD_LIST);
+                files_list(ui, p, many, height);
+            });
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = size::CONTROL_GAP;
+                let frame = many.frame;
+                let selected = many.selected;
+                let mut placed = frame;
+                match many.files.get_mut(selected) {
+                    Some(Ok(report)) => {
+                        if report.frame != frame {
+                            report.frame = frame;
+                            report.place();
+                        }
+                        report.checks.clear();
+                        // Each file its own table and preview.
+                        ui.push_id(("load_many", selected), |ui| read_report_content(ui, p, report, motion_ms, false));
+                        placed = report.frame;
+                        many.checks.append(&mut report.checks);
+                    }
+                    Some(Err(unread)) => {
+                        let reason = unread.reason.trim_end().trim_end_matches('.');
+                        sentence(ui, p, &format!("{reason}. It is not loaded; the other files are."));
+                        group_gap(ui);
+                        let boxes = placing_rows(ui, p, &mut placed);
+                        many.checks.extend(boxes);
+                    }
+                    None => {}
+                }
+                many.frame = placed;
+                ui.min_rect().height()
+            })
+            .inner
+        })
+        .inner;
+    // The list ends with the tallest column shown yet, from the next frame:
+    // the buttons stay where they are as other files are selected.
+    if column > many.column + 0.5 {
+        many.column = column;
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The list of the load window for several files: per file its name, its
+/// points and the count of its mistakes where it has any (in alert), or
+/// that it was not read, under a head on the frame as the mistakes table's.
+/// A click selects a file; with the keys Up and Down move the selection,
+/// Home and End to the ends. The selected row's tooltip says it all.
+fn files_list(ui: &mut Ui, p: &Palette, many: &mut LoadMany, height: f32) {
+    const ROW: f32 = size::ROW_HEIGHT;
+    const HEAD: f32 = size::CONTROL_HEIGHT;
+    let font = egui::FontId::proportional(typeface::BASE);
+    let header = crate::fonts::bold_id(typeface::BASE);
+    let heads = ["File", "Points", "Mistakes"];
+    struct Line {
+        name: String,
+        points: String,
+        mistakes: String,
+        tip: String,
+        read: bool,
+    }
+    let lines: Vec<Line> = many
+        .files
+        .iter()
+        .map(|f| match f {
+            Ok(r) => {
+                let (points, mistakes) = (r.parsed.read_points.len(), r.findings().len());
+                let tip = match mistakes {
+                    0 => format!("{} holds {}", r.source, format_count(points, "point")),
+                    m => format!("{} holds {} and has {}", r.source, format_count(points, "point"), format_count(m, "mistake")),
+                };
+                let mistakes = if mistakes == 0 { String::new() } else { format_count_with(mistakes, "", "").trim_end().to_string() };
+                Line { name: r.source.clone(), points: format_count_with(points, "", "").trim_end().to_string(), mistakes, tip, read: true }
+            }
+            Err(u) => Line { name: u.source.clone(), points: String::new(), mistakes: String::new(), tip: u.reason.clone(), read: false },
+        })
+        .collect();
+    let painter = ui.painter().clone();
+    let width = |text: &str, font: &egui::FontId| painter.layout_no_wrap(text.to_string(), font.clone(), p.ink).size().x;
+    // Points and mistakes as wide as their widest text; the name takes the rest.
+    let points_w = lines.iter().map(|l| width(&l.points, &font)).fold(width(heads[1], &header), f32::max) + size::INSET;
+    let mistakes_w = lines.iter().map(|l| width(&l.mistakes, &font)).fold(width(heads[2], &header), f32::max) + size::INSET;
+    const NOT_READ: &str = "Not read";
+    let cells = |ui: &Ui, r: egui::Rect, line: Option<&Line>| {
+        let name_room = r.width() - points_w - mistakes_w - 2.0 * size::CELL_PADDING;
+        let right = |x: f32, text: &str, font: egui::FontId, color: egui::Color32| {
+            ui.painter().text(egui::pos2(x - size::CELL_PADDING, r.center().y), egui::Align2::RIGHT_CENTER, text, font, color);
+        };
+        let (points_end, end) = (r.right() - mistakes_w, r.right());
+        let at = egui::pos2(r.left() + size::CELL_PADDING, r.center().y);
+        match line {
+            None => {
+                ui.painter().text(at, egui::Align2::LEFT_CENTER, heads[0], header.clone(), p.ink);
+                right(points_end, heads[1], header.clone(), p.ink);
+                right(end, heads[2], header.clone(), p.ink);
+            }
+            Some(line) => {
+                let name = cut_name(ui, "", &line.name, "", &font, name_room.max(0.0));
+                ui.painter().text(at, egui::Align2::LEFT_CENTER, name, font.clone(), p.ink);
+                if line.read {
+                    right(points_end, &line.points, font.clone(), p.ink);
+                    right(end, &line.mistakes, font.clone(), p.alert);
+                } else {
+                    right(end, NOT_READ, font.clone(), p.pencil);
+                }
+            }
+        }
+    };
+
+    let outline = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let (head, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), HEAD), egui::Sense::hover());
+    ui.painter().rect_filled(head, 0.0, p.frame);
+    cells(ui, head, None);
+
+    // The keys move the selection while a row has them.
+    let rows = many.files.len();
+    let mut moved = None;
+    let row_ids: Vec<egui::Id> = (0..rows).map(|i| ui.scope_id().with(("load_many_row", i))).collect();
+    if ui.memory(|m| m.focused()).is_some_and(|f| row_ids.contains(&f)) {
+        let page = ((height - HEAD) / ROW).floor().max(1.0) as usize;
+        ui.input_mut(|i| {
+            let s = many.selected;
+            for (key, to) in [
+                (egui::Key::ArrowDown, (s + 1).min(rows - 1)),
+                (egui::Key::ArrowUp, s.saturating_sub(1)),
+                (egui::Key::PageDown, (s + page).min(rows - 1)),
+                (egui::Key::PageUp, s.saturating_sub(page)),
+                (egui::Key::Home, 0),
+                (egui::Key::End, rows - 1),
+            ] {
+                if i.consume_key(egui::Modifiers::NONE, key) {
+                    moved = Some(to);
+                }
+            }
+        });
+    }
+    if let Some(to) = moved {
+        many.select(to);
+        many.focus_row = Some(to);
+    }
+
+    // A row the keys moved to is scrolled into view by as little as shows it.
+    let view = height - HEAD;
+    let mut area = egui::ScrollArea::vertical().id_salt("load_many_list").max_height(view).auto_shrink([false, false]);
+    if let Some(to) = moved {
+        let (top, bottom) = (to as f32 * ROW, (to + 1) as f32 * ROW);
+        let offset = if top < many.offset { top } else if bottom > many.offset + view { bottom - view } else { many.offset };
+        area = area.vertical_scroll_offset(offset);
+    }
+    let mut clicked = None;
+    let mut focused = false;
+    // The list takes the keys as the window opens: its first row.
+    focus_here(ui, LOAD_MANY);
+    let shown = area.show_rows(ui, ROW, rows, |ui, range| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for i in range {
+            let line = &lines[i];
+            let rect = ui.allocate_space(egui::vec2(ui.available_width(), ROW)).1;
+            let row = ui.interact(rect, row_ids[i], egui::Sense::click());
+            let fill = if many.selected == i {
+                Some(p.selected)
+            } else if row.hovered() {
+                Some(p.hover)
+            } else if (i / 3) % 2 == 1 {
+                Some(p.band)
+            } else {
+                None
+            };
+            if let Some(fill) = fill {
+                ui.painter().rect_filled(rect, 0.0, fill);
+            }
+            if row.has_focus() {
+                ui.painter().add(widgets::focus_border(p, rect, egui::CornerRadius::ZERO));
+            }
+            cells(ui, rect, Some(line));
+            if many.focus_row == Some(i) {
+                row.request_focus();
+                focused = true;
+            }
+            let selected = many.selected == i;
+            row.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, &line.name));
+            let row = row.on_hover_text(&line.tip);
+            if row.clicked() {
+                row.request_focus();
+                clicked = Some(i);
+            }
+        }
+    });
+    many.offset = shown.state.clamped_offset().y;
+    if focused {
+        many.focus_row = None;
+    }
+    ui.painter().rect_stroke(outline, 0.0, egui::Stroke::new(1.0, p.rule), egui::StrokeKind::Inside);
+    ui.spacing_mut().item_spacing.y = size::CONTROL_GAP;
+    if let Some(i) = clicked {
+        many.select(i);
     }
 }
 

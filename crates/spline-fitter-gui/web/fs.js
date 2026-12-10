@@ -94,6 +94,68 @@
 
   const supported = () => typeof window.showOpenFilePicker === "function";
 
+  // An airfoil file of a folder: .dat, not a spline file (as the desktop
+  // app and spline_fitter::batch::is_airfoil_file take them).
+  const isAirfoil = (name) => {
+    const lower = name.toLowerCase();
+    return lower.endsWith(".dat") && !lower.includes(".spline.");
+  };
+
+  // The airfoil files of a picked folder (not its subfolders): [[name, bytes], ...].
+  async function airfoilsIn(folder) {
+    const files = [];
+    for await (const [name, h] of folder.entries()) {
+      if (h.kind === "file" && isAirfoil(name)) files.push([name, new Uint8Array(await (await h.getFile()).arrayBuffer())]);
+    }
+    return files;
+  }
+
+  // Folders dropped on the page. egui hands the app the dropped files
+  // alone, a folder among them as a file that cannot be read; what is in a
+  // folder can be reached only during the drop event, so each folder of a
+  // drop is read here as it is dropped (before egui's own listener, on the
+  // canvas), and the app takes them with the files (takeDroppedFolders):
+  // [[name, promise of [[name, bytes], ...]], ...].
+  let droppedFolders = [];
+
+  async function airfoilsOfEntry(folder) {
+    const reader = folder.createReader();
+    const entries = [];
+    for (;;) {
+      const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+      if (!batch.length) break;
+      entries.push(...batch.filter((e) => e.isFile && isAirfoil(e.name)));
+    }
+    const files = [];
+    for (const e of entries) {
+      const file = await new Promise((resolve, reject) => e.file(resolve, reject));
+      files.push([e.name, new Uint8Array(await file.arrayBuffer())]);
+    }
+    return files;
+  }
+
+  window.addEventListener(
+    "drop",
+    (event) => {
+      droppedFolders = [];
+      const items = event.dataTransfer ? event.dataTransfer.items : null;
+      if (!items) return;
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        const entry = item.kind === "file" && typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null;
+        if (entry && entry.isDirectory) {
+          const read = airfoilsOfEntry(entry).catch((e) => {
+            throw String((e && e.message) || e);
+          });
+          // A drop the app does not take (a fit runs) leaves no unhandled failure.
+          read.catch(() => {});
+          droppedFolders.push([entry.name, read]);
+        }
+      }
+    },
+    { capture: true },
+  );
+
   // The project's file being saved a chunk at a time, by token (beginSave,
   // writeChunk, saveWaiting, endSave, abortSave). A save to a file chains
   // its writes on the promise of the file's writable stream, so the chunks
@@ -250,6 +312,32 @@
         .showOpenFilePicker({ id: "airfoils", types: types(description, extensions) })
         .then(async ([h]) => read(await keep(h), h))
         .catch(quiet),
+
+    // Several files: [{ id, name, bytes }, ...] or null.
+    openMany: (description, extensions) =>
+      window
+        .showOpenFilePicker({ id: "airfoils", multiple: true, types: types(description, extensions) })
+        .then(async (handles) => {
+          const files = [];
+          for (const h of handles) files.push(await read(await keep(h), h));
+          return files;
+        })
+        .catch(quiet),
+
+    // A folder of airfoils: { name, files: [[name, bytes], ...] } (its
+    // airfoil files, not its subfolders') or null.
+    openFolder: () =>
+      window
+        .showDirectoryPicker({ id: "airfoils", mode: "read" })
+        .then(async (h) => ({ name: h.name, files: await airfoilsIn(h) }))
+        .catch(quiet),
+
+    // The folders of the last drop, read as it happened; taken once.
+    takeDroppedFolders: () => {
+      const folders = droppedFolders;
+      droppedFolders = [];
+      return folders;
+    },
 
     // The file of a recent-files entry: { id, name, bytes } or null.
     reopen: async (id) => {

@@ -522,6 +522,11 @@ pub mod size {
     pub const DIALOG_BATCH: f32 = 520.0;
     pub const DIALOG_DOCUMENT: f32 = 560.0;
     pub const DIALOG_TABLE: f32 = 640.0;
+    /// The list of files at the left of the load window for several files,
+    /// which is the load window's width wider by it and a gap of `INSET`
+    /// (876, within the least window of 880).
+    pub const LOAD_LIST: f32 = 224.0;
+    pub const DIALOG_LOAD_MANY: f32 = DIALOG_TABLE + LOAD_LIST + INSET;
     /// The decoded NACA airfoil's profile in its dialog.
     pub const NACA_PROFILE: [f32; 2] = [280.0, 60.0];
     /// Scrolling text in a dialog (a licence, release notes): at most so
