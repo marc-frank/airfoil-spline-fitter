@@ -8760,6 +8760,20 @@ fn new_runs_below_are_counted_by_the_round_button() {
     key(&mut h, egui::Key::End, egui::Modifiers::COMMAND);
     h.run_steps(4);
     assert!(h.state().explorer.unseen.is_empty(), "{:?}", h.state().explorer.unseen);
+    // A log two rows tall, too short for the inset: the button stays,
+    // nearer the foot, inside the rows.
+    h.state_mut().log_height = Some(crate::theme::size::LOG_FIXED + 2.0 * crate::theme::size::ROW_HEIGHT);
+    h.state_mut().explorer.scroll_to[1] = Some(0.0);
+    h.run_steps(3);
+    append_runs(&mut h, 3);
+    h.run_steps(3);
+    // The rows: under the head, over the scroll bar along the bottom.
+    let mut rows = h.state().explorer.table_rect;
+    (rows.min.y, rows.max.y) = (rows.top() + crate::theme::size::HEAD_HEIGHT, rows.bottom() - crate::theme::size::SCROLL_BAR);
+    assert!(rows.height() < crate::theme::size::CONTROL_HEIGHT + 2.0 * crate::theme::size::INSET, "{rows:?}");
+    let at = button(&h).expect("the round button in a short log");
+    assert!(rows.contains_rect(at), "{at:?} inside {rows:?}");
+    shot(&mut h, "log_new_runs_below_short");
 }
 
 /// Runs a batch adds one after another, as a sweep or Batch fit adds them
@@ -8779,8 +8793,7 @@ fn batch_adds(h: &mut Harness<'static, App>, count: usize) {
 fn follow_button(h: &Harness<'static, App>) -> Option<egui::Rect> {
     let explorer = &h.state().explorer;
     let new_runs = crate::log::new_runs_text(&explorer.unseen, explorer.columns_view);
-    let label = if explorer.unseen.is_empty() { crate::log::FOLLOW_TIP } else { &new_runs };
-    rects_of(h, label).into_iter().next()
+    rects_of(h, &new_runs).into_iter().chain(rects_of(h, crate::log::FOLLOW_TIP)).next()
 }
 
 /// Scrolls the rows (or in the Columns view, the runs sideways) to `offset`,
@@ -8806,9 +8819,17 @@ fn the_log_follows_a_batchs_runs() {
     h.run_steps(2);
     assert_eq!(state(&h), Following::On);
     assert!(follow_button(&h).is_none());
-    // Each run in view as it comes, past the rows the view holds.
+    // Each run in view as it comes, past the rows the view holds, and the
+    // round button not up for it, not even for the frame before the view
+    // reaches it.
     for _ in 0..30 {
-        batch_adds(&mut h, 1);
+        append_runs(&mut h, 1);
+        let number = h.state().projects.runs().last().unwrap().number;
+        h.state_mut().explorer.follow.added(number);
+        for _ in 0..2 {
+            h.run_steps(1);
+            assert!(follow_button(&h).is_none(), "the button up for run {number}");
+        }
         assert!(h.state().explorer.follow.newest_shown, "run {:?} out of view", h.state().explorer.follow.newest);
         assert!(h.state().explorer.unseen.is_empty(), "{:?}", h.state().explorer.unseen);
     }
@@ -12105,3 +12126,4 @@ fn with_a_fit_the_traces_zero_is_the_datas_nose() {
     assert!(readout.starts_with("x 0.000, nose"), "{readout}");
     shot(&mut h, "trace_zero_at_the_nose");
 }
+

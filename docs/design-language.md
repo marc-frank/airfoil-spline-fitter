@@ -1147,7 +1147,9 @@ cost 0.3 to 0.7 s (`perf_tests`, the frame times of the real window).
   it, and the round button (`widgets::round_icon_button`, 26, on the frame
   in a rule border) shows: at the middle of the rows' foot, 12 up from it
   (in the Columns view at the middle of the right edge of the runs'
-  columns, 12 in from it). It is the log's one control for runs out of
+  columns, 12 in from it; in a box too short for that inset, as near
+  its edge as the box leaves room, and none in one shorter than the
+  button). It is the log's one control for runs out of
   view (`log::new_runs_button`): it shows while new runs are past the
   view's end (as above) or a batch's newest run is out of view, and its
   arrow points the way to them: to the newest run where that is away
@@ -1158,7 +1160,13 @@ cost 0.3 to 0.7 s (`perf_tests`, the frame times of the real window).
   runs as they are added"; a click, or Enter or Space with the keys
   (Shift+Tab from the rows reaches it), brings the newest run into view
   and follows again where it is away, else scrolls to the end (as
-  Ctrl+End), clears the count and gives the keys back to the log. A scroll that brings the newest run's
+  Ctrl+End), clears the count and gives the keys back to the log. Where
+  the newest run is away the other way (up, or left), the button is for
+  it alone: the follow tip, and the new runs below stay counted, the
+  button showing them once the newest is in view. A batch's runs that
+  come while the log follows them are not counted: each is brought into
+  view as it comes, and the button never flashes up for the frame before
+  the view reaches it. A scroll that brings the newest run's
   row back into view (to the end) follows again too. The batch over, its
   last run in view, new runs leave the view where it is. The chart
   follows by its range, which takes in each new point (during a batch it

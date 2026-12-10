@@ -1004,8 +1004,11 @@ impl App {
         // Runs appended to the project's: the view keeps its place, and
         // those below it are counted by its round button, each at the row that
         // lists it, or else at the closed row it is inside (its search's,
-        // its airfoil's).
+        // its airfoil's). Not a batch's runs while the log follows them:
+        // each is brought into view as it comes (a frame later where the
+        // runs grew), so the button would flash up for a frame.
         match self.explorer.table.as_ref() {
+            Some(old) if old.project == table.project && table.max_run > old.max_run && self.explorer.follow.state == Following::On => {}
             Some(old) if old.project == table.project && table.max_run > old.max_run => {
                 for r in self.projects.runs().iter().filter(|r| r.number > old.max_run) {
                     let rows = [Some(Row::Run(r.number)), r.search.map(Row::Search), Some(Row::Airfoil(r.airfoil))];
@@ -1108,22 +1111,25 @@ impl App {
     /// says how many new runs there are (`new_runs_text`), or else
     /// `FOLLOW_TIP`. A click brings them into view: following again where
     /// the newest run is away, else to the end (`end`, as Ctrl+End); the
-    /// count cleared and the keys back with the log.
+    /// count cleared and the keys back with the log. Where the newest run
+    /// is away the other way (the sort puts it above, or left), the button
+    /// is for it alone: the follow tip, and the runs below stay counted,
+    /// the button showing them once the newest is in view.
     fn new_runs_button(&mut self, ui: &mut Ui, p: &Palette, id: egui::Id, area: Rect, columns: bool, away: Option<Glyph>, end: f32) {
-        let unseen = !self.explorer.unseen.is_empty();
+        let ahead = if columns { Glyph::ArrowRight } else { Glyph::ArrowDown };
+        let toward = away.is_none_or(|glyph| glyph == ahead);
+        let unseen = toward && !self.explorer.unseen.is_empty();
         if away.is_none() && !unseen {
             return;
         }
+        // In a box too short (narrow) for the inset, nearer its edge.
         let side = size::CONTROL_HEIGHT;
-        if area.width() < side + 2.0 * size::INSET || area.height() < side + 2.0 * size::INSET {
+        if area.width() < side || area.height() < side {
             return;
         }
-        let inset = size::INSET + side / 2.0;
-        let (centre, ahead) = if columns {
-            (egui::pos2(area.right() - inset, area.center().y), Glyph::ArrowRight)
-        } else {
-            (egui::pos2(area.center().x, area.bottom() - inset), Glyph::ArrowDown)
-        };
+        let room = if columns { area.width() } else { area.height() };
+        let inset = size::INSET.min((room - side) / 2.0) + side / 2.0;
+        let centre = if columns { egui::pos2(area.right() - inset, area.center().y) } else { egui::pos2(area.center().x, area.bottom() - inset) };
         let tip = if unseen { new_runs_text(&self.explorer.unseen, columns) } else { FOLLOW_TIP.to_string() };
         if widgets::round_icon_button(ui, p, id, centre.round(), away.unwrap_or(ahead), &tip).clicked() {
             if away.is_some() {
@@ -1131,7 +1137,9 @@ impl App {
             } else {
                 self.explorer.scroll_to[if columns { 0 } else { 1 }] = Some(end);
             }
-            self.explorer.unseen.clear();
+            if toward {
+                self.explorer.unseen.clear();
+            }
             ui.memory_mut(|m| m.request_focus(table_focus()));
             ui.ctx().request_repaint();
         }
