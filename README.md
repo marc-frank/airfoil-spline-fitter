@@ -1526,7 +1526,9 @@ Python results), and differs on purpose where the behaviour was a defect:
   Redo name the step they take ("Undo control points 25 to 30"), Restore
   deleted runs says what it brings back ("Restore 3 deleted runs"), the
   Fit menu holds Fit spline, Fit all {n} airfoils, Fit the {k} selected
-  airfoils, Cancel, Load settings and Live preview, the
+  airfoils, Cancel, Load settings, Restore default settings (new: every
+  fit setting back to its start value, one undo step; also an icon left
+  of Load settings in the settings head) and Live preview, the
   Runs menu the log's filter, views and columns. An item that is not
   available says why in its tooltip; the shortcuts stand at one right
   edge in a column of their own. Save project as has Ctrl+Shift+S. View >

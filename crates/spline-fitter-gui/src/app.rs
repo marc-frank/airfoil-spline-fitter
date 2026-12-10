@@ -596,6 +596,33 @@ impl App {
         }
     }
 
+    /// Why Restore default settings is not available: while a fit runs,
+    /// or where the fields already hold the defaults.
+    pub(crate) fn restore_defaults_why_not(&self) -> Option<&'static str> {
+        if self.fitting() {
+            Some(BUSY)
+        } else if self.settings.holds_defaults() {
+            Some(AT_DEFAULTS)
+        } else {
+            None
+        }
+    }
+
+    /// Restore default settings (the settings head's icon, Fit > Restore
+    /// default settings): every fit setting to the value the window starts
+    /// with, as one undo step with the rules after, as a run's settings
+    /// are loaded. Live preview and the airfoil are not fit settings.
+    pub fn restore_default_settings(&mut self) {
+        if self.fitting() {
+            return self.set_status("Cancel the fit (Esc) to restore the default settings");
+        }
+        self.as_one_step(|app| {
+            app.settings.restore_defaults();
+            app.update_auto_tolerance();
+        });
+        self.set_status("Restored the default settings.");
+    }
+
     /// Edit > Undo as it names the step it takes back: "Undo control
     /// points 25 to 30"; "Undo" when there is none.
     pub fn undo_text(&self) -> String {
@@ -1201,7 +1228,7 @@ impl App {
     }
 
     /// Fit: Fit spline, Fit all airfoils, Fit the selected airfoils,
-    /// Cancel, Load settings and Live preview.
+    /// Cancel, Load settings, Restore default settings and Live preview.
     fn fit_menu(&mut self, ui: &mut Ui, p: &Palette) {
         let fitting = self.fitting();
         let (all, selected) = (self.fit_all_label(), self.fit_selected_label());
@@ -1211,6 +1238,7 @@ impl App {
             (selected.as_str(), ""),
             ("&Cancel", "Esc"),
             ("&Load settings", "Enter"),
+            ("Restore &default settings", ""),
             ("Live &preview", ""),
         ];
         let m = MenuLayout::of(ui, &entries).with_submenus();
@@ -1231,8 +1259,11 @@ impl App {
                 self.load_settings(row);
             }
         }
+        if m.item_why(ui, p, entries[5], self.restore_defaults_why_not()) {
+            self.restore_default_settings();
+        }
         menu_separator(ui);
-        self.submenu(ui, p, &m, entries[5].0, None, Self::live_menu);
+        self.submenu(ui, p, &m, entries[6].0, None, Self::live_menu);
     }
 
     /// The items Fit all airfoils and Fit the selected airfoils, of the Fit
@@ -1502,6 +1533,10 @@ struct Display {
 
 /// Why a menu item is not available while a fit runs.
 pub(crate) const BUSY: &str = "Cancel the fit first (Esc)";
+/// Why Restore default settings is not available where it has nothing to do.
+pub(crate) const AT_DEFAULTS: &str = "These fields hold the default settings";
+/// What Restore default settings does.
+pub(crate) const RESTORE_DEFAULTS_TIP: &str = "Set every fit setting to its default (Ctrl+Z takes it back)";
 /// Why an item on the project is not, without one.
 pub(crate) const NO_PROJECT: &str = "No project yet: open an airfoil first (Ctrl+O)";
 /// Why an item on the shown fit is not.

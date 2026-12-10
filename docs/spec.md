@@ -1525,7 +1525,7 @@ Central widget, left to right: a horizontal splitter `[sidebar | centre | explor
 | | `Check for &updates` [Rust, desktop] | | enabled | 19.24 |
 | | `Check when the app &starts` [Rust, desktop] | | checkable, checked | 19.24 |
 
-[Rust: a `&Fit` menu after Edit holds `&Fit spline` (Ctrl+Enter), `Fit &all {n} airfoils`, `Fit the {k} &selected airfoils` (19.18), a separator, `&Cancel` (Esc), `&Load settings` (Enter), a separator and the `Live &preview` submenu. An item that cannot be chosen says why in its tooltip.]
+[Rust: a `&Fit` menu after Edit holds `&Fit spline` (Ctrl+Enter), `Fit &all {n} airfoils`, `Fit the {k} &selected airfoils` (19.18), a separator, `&Cancel` (Esc), `&Load settings` (Enter), `Restore &default settings` (19.4; disabled with `These fields hold the default settings` where the fields hold them, and while a fit runs), a separator and the `Live &preview` submenu. An item that cannot be chosen says why in its tooltip.]
 
 The paste shortcut reaches the action only when the focused widget does not consume it (a focused text field pastes text instead).
 
@@ -1589,6 +1589,8 @@ Start values come from the models `[D7]`. The `Default` columns above show the v
 
 Only what no model field carries is a literal of the window: `Auto` checked, the `1e-5` and `200` shown while their setting is off, and the collapsed state of Advanced.
 
+[Rust: Restore default settings, an icon (`Glyph::Reset`) just left of Load settings in the settings column's head row and the Fit menu's `Restore &default settings`, sets every fit setting to these start values, the ones the window starts with on a first run (`Settings::default`): Auto checked (its tolerance derived again) and every sweep off; Live preview and the airfoil are not fit settings and stay. It is one undo step (a group, 19.8) with the curve validity rule after (19.7), as a run's settings are applied (19.10), and asks nothing, since Undo takes it back (tooltip `Set every fit setting to its default (Ctrl+Z takes it back)`); status `Restored the default settings.` It is disabled where the fields already hold the defaults (`These fields hold the default settings`; under Auto the tolerance is the airfoil's and does not count) and while a fit runs (`Cancel the fit first (Esc)`). It resets no preference, theme, log column or remembered choice of the load window.]
+
 ### 19.5 Run bar
 
 Fixed below the sidebar (`RunBar`), margins and spacing 12:
@@ -1646,7 +1648,7 @@ State: list of states (tuples of all values) starting with the initial one, curr
 - `can_undo = index > 0 or (timer active and not pending_quiet)`; `can_redo = index < last and timer not active`.
 - `undo`: commit; if `index > 0`: `index -= 1`, restore. `redo`: commit; if `index < last`: `index += 1`, restore.
 - `restore`: with `restoring` set, set every widget in list order, call `after_restore` (`on_optimizer_changed`), then store the widgets' actual values as the current state (limits may clamp); emit `changed`.
-- `group()` (a scope) `[D14]`: on entry `commit()`; while inside, `on_change` only emits `changed` (no timer, no step); on exit, `settle(capture(), quiet=False)` and emit `changed`. Everything changed inside a group is one undo step however long it takes. Groups do not nest (an inner group is part of the outer one). Used wherever the application sets several widgets as one action: applying a run's settings (19.10) and applying a sweep's best values (19.13.1).
+- `group()` (a scope) `[D14]`: on entry `commit()`; while inside, `on_change` only emits `changed` (no timer, no step); on exit, `settle(capture(), quiet=False)` and emit `changed`. Everything changed inside a group is one undo step however long it takes. Groups do not nest (an inner group is part of the outer one). Used wherever the application sets several widgets as one action: applying a run's settings (19.10) and applying a sweep's best values (19.13.1) [Rust: and restoring the default settings (19.4)].
 - `checkpoint()`: commit, return a copy of `(states, index)`. `rollback(cp)`: stop the timer, clear pending, restore `(states, index)` (widgets untouched), emit `changed`.
 - Keyboard: an application event filter consumes the shortcut-override event of the Undo or Redo key sequence when the focus widget is one of the settings widgets or inside one, so the Edit actions receive the key instead of the field.
 

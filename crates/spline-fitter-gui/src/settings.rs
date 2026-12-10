@@ -837,6 +837,28 @@ impl Settings {
         self.optimizer_changed();
     }
 
+    /// Sets every setting to its default, the value the window starts with
+    /// on a first run ([`Settings::default`], the models' defaults, spec
+    /// 5.4 and 19.4): Auto checked and every sweep off (each keeps its last
+    /// range for the session). The limits the airfoil sets stay; the caller
+    /// runs the rules and derives the tolerance under Auto.
+    pub fn restore_defaults(&mut self) {
+        self.restore(&Settings::default().values());
+    }
+
+    /// Whether the fields hold the default settings: restoring them, with
+    /// the rules after, would change nothing. Under Auto the tolerance is
+    /// the airfoil's, not a setting.
+    pub fn holds_defaults(&self) -> bool {
+        let mut defaults = self.clone();
+        defaults.restore_defaults();
+        defaults.settle(self);
+        if defaults.auto_tolerance && self.auto_tolerance {
+            defaults.tolerance = self.tolerance;
+        }
+        defaults.values() == self.values()
+    }
+
     /// Turns every sweep off.
     pub fn stop_sweeps(&mut self) {
         self.sections.toggle(false);
@@ -1128,6 +1150,40 @@ mod tests {
         let before = s.clone();
         s.degree.value.set(7);
         assert!(s.settle_noting(&before).iter().all(|(k, _)| *k != "count"));
+    }
+
+    /// Restoring the defaults sets every field to its start value and turns
+    /// every sweep off; the fields then hold the defaults, whatever the
+    /// tolerance Auto derived, and any field changed no longer does.
+    #[test]
+    fn restoring_the_defaults() {
+        let mut s = Settings::default();
+        assert!(s.holds_defaults());
+        let before = s.clone();
+        s.tolerance_goal = true;
+        s.auto_tolerance = false;
+        s.tolerance = 3e-6;
+        s.degree.value.set(4);
+        s.continuity = 1;
+        s.corners = false;
+        s.smoothing.toggle(true);
+        s.settle(&before);
+        assert!(!s.holds_defaults());
+        let before = s.clone();
+        s.restore_defaults();
+        s.settle(&before);
+        let fresh = Settings::default();
+        assert_eq!((s.degree.value.value, s.continuity, s.corners, s.tolerance_goal, s.auto_tolerance), (5, 3, true, false, true));
+        assert_eq!((s.smoothing.value, s.tolerance), (fresh.smoothing.value, fresh.tolerance));
+        assert!(!s.sweeping() && s.holds_defaults());
+        // Auto's tolerance is the airfoil's, not a setting.
+        s.tolerance = 2e-7;
+        assert!(s.holds_defaults());
+        for change in [|s: &mut Settings| s.knot_gap = 0.1, |s: &mut Settings| s.degree.toggle(true), |s: &mut Settings| s.auto_tolerance = false] {
+            let mut t = Settings::default();
+            change(&mut t);
+            assert!(!t.holds_defaults(), "{:?}", t.values());
+        }
     }
 
     #[test]

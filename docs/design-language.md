@@ -516,10 +516,21 @@ the window, at 342 and at 420 with every kind of row showing, and
 
 **The column, from the top** (`sidebar.rs`):
 
-- **Top row** (30): "Fit settings" in Base Bold, Load settings (an icon,
-  named "Load settings") ending on the control edge, the hide chevron in
-  the slot. Load settings dims where the fields already hold the
-  selected run's settings.
+- **Top row** (30): "Fit settings" in Base Bold, Restore default
+  settings (`Glyph::Reset`, as Preferences' resets, named "Restore
+  default settings") and 4 to its right Load settings (an icon, named
+  "Load settings") ending on the control edge, the hide chevron in the
+  slot. Load settings dims where the fields already hold the selected
+  run's settings. Restore default settings sets every fit setting to the
+  value the window starts with on a first run (`Settings::default`: Auto
+  checked, every sweep off; not Live preview or the airfoil) as one undo
+  step, with the rules after, as a run's settings are loaded; it asks
+  nothing, since Undo takes it back ("Set every fit setting to its
+  default (Ctrl+Z takes it back)"), and says "Restored the default
+  settings." It dims where the fields already hold the defaults ("These
+  fields hold the default settings") and while a fit runs ("Cancel the
+  fit first (Esc)"). At the least width the name keeps its room left of
+  both icons.
 - **State line** (Micro pencil, at most two lines, as wide as the
   controls): "Same as run 9", "Differs from run 9 in degree and
   smoothing" (up to three fields, then "and 2 more"), "No run shown";
@@ -627,8 +638,8 @@ In the body:
 
 - **The settings column** at the left, 342 by default and at least, up
   to 420 (`SIDEBAR_MAX_WIDTH`), remembered; Ctrl+B folds it to a 28 rail.
-  Its head row (30) says "Fit settings" with Load settings and the hide
-  chevron at its right; the Fit area (plan line, Live preview, Fit
+  Its head row (30) says "Fit settings" with Restore default settings,
+  Load settings and the hide chevron at its right; the Fit area (plan line, Live preview, Fit
   spline) is pinned under the scrolling form. The form's scroll bar
   floats in the column's right inset, so the form keeps its width
   whether it scrolls or not and its controls end on the Fit area's
@@ -890,7 +901,9 @@ never from content. The least window is 880 x 420 (`MIN_WINDOW`).
   (Ctrl+Enter), Fit all {n} airfoils and Fit the {k} selected airfoils
   (not available with "No project yet: open an airfoil first (Ctrl+O)",
   "The project holds one airfoil", "Select runs or airfoils in the log
-  first", or while a fit runs), Cancel (Esc), Load settings (Enter), Live preview
+  first", or while a fit runs), Cancel (Esc), Load settings (Enter),
+  Restore default settings (D; not available with "These fields hold the
+  default settings", or while a fit runs), Live preview
   (Minimal, Moderate, Detailed); Runs: Filter runs (Ctrl+F), Clear all
   filters, Invert filter, Next and Previous run that needs attention
   (F8, Shift+F8; disabled with "No run needs attention"), Rows, Columns

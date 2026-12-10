@@ -6768,6 +6768,160 @@ fn load_settings_keeps_the_runs_junctions() {
     assert!(h.query_by_label(&format!("Same as run {number}")).is_some());
 }
 
+/// Saves the settings column's head row and state line when
+/// `SPLINE_FITTER_SHOTS` names a folder.
+fn head_shot(h: &mut Harness<'static, App>, name: &str) {
+    if let Some(dir) = std::env::var_os("SPLINE_FITTER_SHOTS") {
+        let image = h.render().expect("the window renders");
+        let ppp = h.ctx.pixels_per_point();
+        let side = h.state().sidebar_rect;
+        let height = crate::theme::size::BAR_HEIGHT + 64.0;
+        let px = |v: f32| (v * ppp).round() as u32;
+        let head = image::imageops::crop_imm(&image, px(side.left()), px(side.top()), px(side.width()), px(height)).to_image();
+        std::fs::create_dir_all(&dir).unwrap();
+        head.save(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+    }
+}
+
+/// Restore default settings, an icon just left of Load settings in the
+/// settings head and an item of the Fit menu, sets every fit setting to
+/// the value the window starts with (a sweep turned off, Auto checked
+/// again) as one undo step; it dims where the fields hold the defaults and
+/// while a fit runs, each with its reason. The head row keeps its order at
+/// the column's least width: the name, then the two icons ending on the
+/// control column's edge, the hide chevron in the slot.
+#[test]
+fn restore_default_settings_sets_every_field_back() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use spline_fitter::bspline_varpro::KnotPlacement;
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(3);
+    // What the fields show: a sweep turned off keeps its last range for
+    // the session (Logbook 7.1), which no field shows.
+    let shown = |s: &crate::settings::Settings| {
+        let mut s = s.clone();
+        s.stop_sweeps();
+        (s.degree.last_end, s.control_points.last_end, s.sections.last_end, s.smoothing.last_range) = (None, None, None, None);
+        let fresh = crate::settings::Settings::default();
+        (s.degree.end.value, s.control_points.end.value, s.sections.end.value) = (fresh.degree.end.value, fresh.control_points.end.value, fresh.sections.end.value);
+        (s.smoothing.end, s.smoothing.step) = (fresh.smoothing.end, fresh.smoothing.step);
+        s.values()
+    };
+    let defaults = shown(&h.state().settings);
+    let derived = h.state().settings.tolerance;
+    let disabled = |h: &Harness<'static, App>| h.get_by_label("Restore default settings").accesskit_node().is_disabled();
+    // At the defaults it dims and says why.
+    assert_eq!(h.state().restore_defaults_why_not(), Some(crate::app::AT_DEFAULTS));
+    assert!(disabled(&h));
+    h.get_by_label("Restore default settings").hover();
+    h.run_steps(40);
+    assert!(h.query_by_label(crate::app::AT_DEFAULTS).is_some(), "the reason in its tooltip");
+    head_shot(&mut h, "restore_defaults_disabled_tooltip");
+    h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(900.0, 500.0)));
+    h.run_steps(3);
+    head_shot(&mut h, "restore_defaults_disabled");
+
+    // The head row at the column's least width.
+    let least = crate::theme::SettingsGrid::of(&h.ctx).sidebar_min();
+    assert_eq!(h.state().sidebar_rect.width(), least);
+    let rect = |h: &Harness<'static, App>, label: &str| rects_of(h, label).into_iter().find(|r| h.state().sidebar_rect.contains(r.center())).unwrap_or_else(|| panic!("no {label:?}"));
+    let (restore, load, hide) = (rect(&h, "Restore default settings"), rect(&h, "Load settings"), rect(&h, "Hide the sidebar"));
+    let control = settings_control(&h, "Degree");
+    assert!((load.right() - control.right()).abs() < 0.5, "Load settings ends on the control column's edge: {load:?} {control:?}");
+    assert!(restore.right() < load.left() && (restore.size() - load.size()).length() < 0.5, "{restore:?} {load:?}");
+    assert!((restore.center().y - load.center().y).abs() < 0.5 && hide.left() > load.right());
+    let name = h.ctx.fonts_mut(|f| f.layout_no_wrap("Fit settings".into(), crate::fonts::bold_id(crate::theme::typeface::BASE), egui::Color32::WHITE).size().x);
+    let name_right = h.state().sidebar_rect.left() + crate::theme::size::INSET + name;
+    assert!(restore.left() > name_right + crate::theme::size::LABEL_GAP, "the name is not overlapped: {name_right} {restore:?}");
+
+    // Several fields changed: a tolerance search with a typed tolerance,
+    // a sweep, the curve and the solver.
+    {
+        let s = &mut h.state_mut().settings;
+        s.tolerance_goal = true;
+        s.auto_tolerance = false;
+        s.tolerance = 3e-6;
+        s.tolerance_metric = ToleranceMetric::RmsDeviation;
+    }
+    h.run_steps(2);
+    {
+        let s = &mut h.state_mut().settings;
+        s.degree.value.set(4);
+        s.sections.value.set(3);
+        s.continuity = 2;
+        s.corners = false;
+        s.knot_placement = KnotPlacement::Free;
+        s.optimize_junctions = true;
+        s.smoothing.value = 1e-9;
+        s.smoothing.toggle(true);
+    }
+    h.run_steps(2);
+    let changed = h.state().settings.values();
+    assert_ne!(shown(&h.state().settings), defaults);
+    assert!(h.state().settings.sweeping());
+    assert_eq!(h.state().restore_defaults_why_not(), None);
+    assert!(!disabled(&h));
+    h.get_by_label("Restore default settings").hover();
+    h.run_steps(40);
+    assert!(h.query_by_label(crate::app::RESTORE_DEFAULTS_TIP).is_some(), "what it does in its tooltip");
+    head_shot(&mut h, "restore_defaults_enabled_tooltip");
+    h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(900.0, 500.0)));
+    h.run_steps(3);
+    head_shot(&mut h, "restore_defaults_enabled");
+
+    // The icon restores every field, Auto's tolerance derived again.
+    h.get_by_label("Restore default settings").click();
+    h.run_steps(2);
+    assert_eq!(shown(&h.state().settings), defaults);
+    assert!(!h.state().settings.sweeping() && h.state().settings.auto_tolerance);
+    assert_eq!(h.state().settings.tolerance, derived);
+    assert_eq!(h.state().status, "Restored the default settings.");
+    assert!(disabled(&h), "it has nothing more to do");
+
+    // Ctrl+Z brings the changed values back in one step.
+    key(&mut h, egui::Key::Z, egui::Modifiers::COMMAND);
+    h.run_steps(2);
+    assert_eq!(h.state().settings.values(), changed);
+
+    // Fit > Restore default settings does the same.
+    key(&mut h, egui::Key::I, egui::Modifiers::ALT);
+    h.run_steps(2);
+    assert!(h.query_all_by_label("Restore default settings").any(|n| !n.accesskit_node().is_disabled()), "the Fit menu's item is available");
+    key(&mut h, egui::Key::D, egui::Modifiers::NONE);
+    h.run_steps(2);
+    assert_eq!(shown(&h.state().settings), defaults);
+    assert!(!h.state().settings.sweeping() && h.state().settings.tolerance == derived);
+    key(&mut h, egui::Key::Z, egui::Modifiers::COMMAND);
+    h.run_steps(2);
+    assert_eq!(h.state().settings.values(), changed);
+
+    // While a fit runs, neither is available, with the busy reason.
+    {
+        let s = &mut h.state_mut().settings;
+        s.stop_sweeps();
+        s.tolerance = 1e-12;
+    }
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    h.run_steps(3);
+    assert!(h.state().fitting());
+    assert_eq!(h.state().restore_defaults_why_not(), Some(crate::app::BUSY));
+    assert!(disabled(&h));
+    h.get_by_label("Restore default settings").hover();
+    h.run_steps(40);
+    assert!(h.query_by_label(crate::app::BUSY).is_some(), "the busy reason in its tooltip");
+    let fitted = h.state().settings.values();
+    h.state_mut().restore_default_settings();
+    assert_eq!(h.state().settings.values(), fitted, "nothing restored while fitting");
+    key(&mut h, egui::Key::I, egui::Modifiers::ALT);
+    h.run_steps(2);
+    assert!(h.state().fitting());
+    assert!(h.query_all_by_label("Restore default settings").all(|n| n.accesskit_node().is_disabled()));
+    h.state_mut().cancel_now();
+    finish(&mut h);
+}
+
 /// A junction popover closes when a fit starts: nothing in the settings
 /// column is edited while a fit runs.
 #[test]

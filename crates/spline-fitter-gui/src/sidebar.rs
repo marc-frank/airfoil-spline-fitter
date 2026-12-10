@@ -656,9 +656,9 @@ impl App {
         State { line: state_sentence(&name, &names), ticks: found.iter().map(|d| (d.key, format!("{named} used {}", d.used))).collect(), loaded }
     }
 
-    /// The column's top row: its name, Load settings ending on the control
-    /// column's edge and in the trailing slot the button that hides the
-    /// column; under it the state line.
+    /// The column's top row: its name, Restore default settings and Load
+    /// settings ending on the control column's edge and in the trailing
+    /// slot the button that hides the column; under it the state line.
     fn settings_head(&mut self, ui: &mut Ui, state: &State) {
         let p = self.palette.clone();
         let grid = SettingsGrid::of(ui.ctx());
@@ -681,6 +681,13 @@ impl App {
             _ => "Load the settings of the selected run into these fields: select one run".to_string(),
         };
         let enabled = selected.is_some() && !self.fitting() && !state.loaded;
+        // Restore default settings just left of it, the same kind of icon.
+        let restore = load.translate(Vec2::new(-(size::CONTROL_HEIGHT + size::CONTROL_GAP), 0.0));
+        let why_not = self.restore_defaults_why_not();
+        let restore_tip = why_not.unwrap_or(crate::app::RESTORE_DEFAULTS_TIP);
+        if place(ui, restore, "restore_defaults", |ui| widgets::named_icon_button(ui, &p, Glyph::Reset, why_not.is_none(), "Restore default settings", restore_tip)).clicked() {
+            self.restore_default_settings();
+        }
         if place(ui, load, "load_settings", |ui| widgets::named_icon_button(ui, &p, Glyph::LoadSettings, enabled, "Load settings", &tip)).clicked() {
             if let Some(row) = selected {
                 self.load_settings(row);
