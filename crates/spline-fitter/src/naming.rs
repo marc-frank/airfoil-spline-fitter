@@ -100,6 +100,42 @@ pub fn output_name(stem: &str, config: &SplineConfig, opt: &OptimizationConfig, 
     parts.join(".") + ".spline.dat"
 }
 
+/// The names of files saved together into one folder, each once: the
+/// second of a name gets ` (2)` before its `.spline.dat` (or its
+/// extension), the third ` (3)`, and so on, skipping a number another file
+/// takes already. Names are told apart as a folder of Windows or macOS
+/// tells them, whatever their case, so no file takes another's place there.
+pub fn numbered(names: &[String]) -> Vec<String> {
+    let key = |n: &str| n.to_lowercase();
+    let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut out: Vec<String> = Vec::with_capacity(names.len());
+    // The plain names first, so that a name made with a number never takes
+    // the place of a file that has that name of its own.
+    let plain: std::collections::HashSet<String> = names.iter().map(|n| key(n)).collect();
+    for name in names {
+        if taken.insert(key(name)) {
+            out.push(name.clone());
+            continue;
+        }
+        const SPLINE: &str = ".spline.dat";
+        let spline_at = name.len().checked_sub(SPLINE.len()).filter(|&at| name.get(at..).is_some_and(|e| e.eq_ignore_ascii_case(SPLINE)));
+        let (stem, ext) = match spline_at.or_else(|| name.rfind('.').filter(|&at| at > 0)) {
+            Some(at) => name.split_at(at),
+            None => (name.as_str(), ""),
+        };
+        let mut k = 2;
+        loop {
+            let candidate = format!("{stem} ({k}){ext}");
+            if !plain.contains(&key(&candidate)) && taken.insert(key(&candidate)) {
+                out.push(candidate);
+                break;
+            }
+            k += 1;
+        }
+    }
+    out
+}
+
 /// The airfoil files of a folder (not recursive), sorted by name: names
 /// ending in `.dat` that are not spline files.
 pub fn airfoil_files(folder: &Path) -> Result<Vec<String>> {
@@ -137,6 +173,27 @@ mod tests {
         for (v, text) in cases {
             assert_eq!(num(v), text);
         }
+    }
+
+    #[test]
+    fn names_taken_twice_are_numbered() {
+        let names: Vec<String> =
+            ["a.deg5.spline.dat", "b.deg5.spline.dat", "a.deg5.spline.dat", "A.deg5.spline.dat", "a.deg5 (2).spline.dat", "notes.txt", "notes.txt"]
+                .iter()
+                .map(|n| n.to_string())
+                .collect();
+        assert_eq!(
+            numbered(&names),
+            [
+                "a.deg5.spline.dat",
+                "b.deg5.spline.dat",
+                "a.deg5 (3).spline.dat",
+                "A.deg5 (4).spline.dat",
+                "a.deg5 (2).spline.dat",
+                "notes.txt",
+                "notes (2).txt"
+            ]
+        );
     }
 
     #[test]

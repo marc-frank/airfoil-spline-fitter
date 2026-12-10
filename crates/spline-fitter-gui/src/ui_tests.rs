@@ -2713,7 +2713,7 @@ fn questions_are_dialogs_of_the_app() {
         other_destructive: false,
         otherwise: None,
         save_first: false,
-        default_accept: false,
+        default: crate::dialogs::Choice::Cancel,
         cancelled: "Save cancelled".into(),
         then: Box::new(|app: &mut App| app.set_status("Replaced")),
     }));
@@ -2735,7 +2735,7 @@ fn questions_are_dialogs_of_the_app() {
         other_destructive: false,
         otherwise: Some(Box::new(|app: &mut App| app.set_status("Saved elsewhere"))),
         save_first: false,
-        default_accept: true,
+        default: crate::dialogs::Choice::Accept,
         cancelled: "Save cancelled".into(),
         then: Box::new(|app: &mut App| app.set_status("Converted")),
     }));
@@ -10757,7 +10757,7 @@ fn dialog_states(width: f32, height: f32, mode: crate::theme::ThemeMode, prefix:
                     other_destructive: false,
                     otherwise: None,
                     save_first: false,
-                    default_accept: false,
+                    default: crate::dialogs::Choice::Cancel,
                     cancelled: "Save cancelled".into(),
                     then: Box::new(|_| {}),
                 }))
@@ -12730,3 +12730,173 @@ fn with_a_fit_the_traces_zero_is_the_datas_nose() {
     shot(&mut h, "trace_zero_at_the_nose");
 }
 
+
+/// The control points of each section of a spline file, as written.
+fn spline_points(path: &std::path::Path) -> Vec<Vec<spline_fitter::Vec2>> {
+    spline_fitter::io::parse_spline_data(path).unwrap_or_else(|e| panic!("{}: {}", path.display(), e.0)).control_points
+}
+
+/// Whether two curves' control points agree to the twelve decimals a
+/// spline file is written with.
+fn same_points(a: &[Vec<spline_fitter::Vec2>], b: &[Vec<spline_fitter::Vec2>]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (p - q).norm() < 1e-10))
+}
+
+/// File > Save splines of the selected runs writes a spline file of each
+/// run the selected rows show into a folder, each run once, as Save spline
+/// writes the shown run: named by spec 16 after the airfoil's file and the
+/// run's settings, a name taken twice numbered " (2)". An airfoil's row
+/// writes its best run; a transformed run is written transformed, on its
+/// unit chord, which its name says. Without a selection the item says why
+/// it is not available.
+#[test]
+fn the_selected_runs_save_their_splines_to_a_folder() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = naca_airfoils(&["2412", "0012"]);
+    // A second NACA 0012, of other points: another airfoil of the same name.
+    h.state_mut().new_naca_airfoil("0012", 30, true);
+    h.run_steps(2);
+    let ids: Vec<_> = h.state().projects.airfoils().iter().map(|a| a.key).collect();
+    assert_eq!(ids.len(), 3);
+    h.state_mut().projects.selected.clear();
+    h.run_steps(2);
+    key(&mut h, egui::Key::F, egui::Modifiers::ALT);
+    h.run_steps(2);
+    let item = crate::app::SAVE_SPLINES;
+    assert!(h.get_by_label(item).accesskit_node().is_disabled(), "nothing selected");
+    h.get_by_label(item).hover();
+    h.run_steps(40);
+    assert!(h.query_by_label("Select runs in the log first").is_some(), "the reason in its tooltip");
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    h.run_steps(2);
+
+    h.state_mut().fit_airfoils(false);
+    finish(&mut h);
+    let runs: Vec<_> = h.state().projects.runs().iter().map(|r| (**r).clone()).collect();
+    assert_eq!(runs.len(), 3);
+    // Every run, and the folder of the first airfoil, whose run it shows.
+    h.state_mut().projects.selected = runs.iter().map(|r| Row::Run(r.number)).chain([Row::Airfoil(ids[0])]).collect();
+    h.run_steps(2);
+    key(&mut h, egui::Key::F, egui::Modifiers::ALT);
+    h.run_steps(2);
+    assert!(!h.get_by_label(item).accesskit_node().is_disabled());
+    shot(&mut h, "save_splines_menu");
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    h.run_steps(2);
+    let plan = h.state_mut().spline_plan();
+    let mut names: Vec<String> = plan.names().map(String::from).collect();
+    names.sort();
+    assert_eq!(names, ["naca0012.deg5.n10 (2).spline.dat", "naca0012.deg5.n10.spline.dat", "naca2412.deg5.n10.spline.dat"]);
+    h.state_mut().save_splines_to(plan, dir.path().to_path_buf());
+    h.run_steps(2);
+    assert!(h.state().dialog.is_none(), "nothing there to replace: no question");
+    assert_eq!(h.state().status, format!("Saved 3 splines to {}", dir.path().display()));
+    // Each file is its run's curve, as Save spline writes it.
+    let mut written: Vec<String> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    written.sort();
+    assert_eq!(written, names);
+    for run in &runs {
+        let of_run = written.iter().filter(|n| same_points(&spline_points(&dir.path().join(n)), &run.result.section_control_points)).count();
+        assert_eq!(of_run, 1, "run {}", run.number);
+    }
+    let text = std::fs::read_to_string(dir.path().join("naca2412.deg5.n10.spline.dat")).unwrap();
+    assert!(text.contains("NACA 2412"), "named after its airfoil: {text}");
+
+    // An airfoil's row writes its best run: of the second airfoil, now fitted
+    // with 20 control points too, the one closest to its points.
+    h.state_mut().switch_airfoil(ids[1]);
+    h.state_mut().settings.control_points.value.set(20);
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    let best = h.state().projects.best_run_of(ids[1]).unwrap().clone();
+    let last = h.state().projects.last_run_of(ids[1]).unwrap().number;
+    let first = runs.iter().find(|r| r.airfoil == ids[1]).unwrap().number;
+    assert!([first, last].contains(&best.number) && first != last);
+    h.state_mut().projects.selected = [Row::Airfoil(ids[1])].into_iter().collect();
+    let plan = h.state_mut().spline_plan();
+    assert_eq!(plan.files.len(), 1);
+    let name = format!("naca0012.deg5{}.spline.dat", if best.number == first { ".n10" } else { ".n20" });
+    assert_eq!(plan.names().collect::<Vec<_>>(), [name.as_str()]);
+    let best_dir = tempfile::tempdir().unwrap();
+    h.state_mut().save_splines_to(plan, best_dir.path().to_path_buf());
+    assert!(same_points(&spline_points(&best_dir.path().join(&name)), &best.result.section_control_points));
+
+    // A transformed run: written as it is shown, mapped onto its unit chord.
+    let number = runs.iter().find(|r| r.airfoil == ids[0]).unwrap().number;
+    let run = h.state().projects.run(number).unwrap().clone();
+    h.state_mut().show_run(&run);
+    h.state_mut().normalize_and_align();
+    h.run_steps(2);
+    let transformed = h.state().projects.run(number).unwrap().clone();
+    assert!(transformed.transform.is_some());
+    h.state_mut().projects.selected = [Row::Run(number)].into_iter().collect();
+    let plan = h.state_mut().spline_plan();
+    let name = "naca2412.deg5.n10.normalized.aligned.spline.dat";
+    assert_eq!(plan.names().collect::<Vec<_>>(), [name]);
+    let shown_dir = tempfile::tempdir().unwrap();
+    h.state_mut().save_splines_to(plan, shown_dir.path().to_path_buf());
+    let points = spline_points(&shown_dir.path().join(name));
+    assert!(same_points(&points, &transformed.shown_result().section_control_points));
+    assert!(!same_points(&points, &transformed.result.section_control_points), "not as fitted");
+    // Save spline writes the shown run the same.
+    assert!(same_points(&points, &h.state().fit.as_ref().unwrap().section_control_points));
+}
+
+/// Where spline files of the selected runs are in the folder already,
+/// Save splines of the selected runs asks once: Skip existing, the
+/// default, writes the others; Replace writes over them; Cancel writes
+/// nothing.
+#[test]
+fn saving_splines_asks_before_replacing_files() {
+    use crate::dialogs::Dialog;
+    use egui_kittest::kittest::Queryable;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = naca_airfoils(&["2412", "0012", "4415"]);
+    h.state_mut().fit_airfoils(false);
+    finish(&mut h);
+    h.state_mut().projects.selected = h.state().projects.runs().iter().map(|r| Row::Run(r.number)).collect();
+    let save = |h: &mut Harness<'static, App>| {
+        let plan = h.state_mut().spline_plan();
+        h.state_mut().save_splines_to(plan, dir.path().to_path_buf());
+        h.run_steps(3);
+    };
+    save(&mut h);
+    assert_eq!(h.state().status, format!("Saved 3 splines to {}", dir.path().display()));
+    let (old, gone) = (dir.path().join("naca2412.deg5.n10.spline.dat"), dir.path().join("naca4415.deg5.n10.spline.dat"));
+    std::fs::write(&old, "old").unwrap();
+    std::fs::remove_file(&gone).unwrap();
+
+    // Two of three there: Enter skips them.
+    save(&mut h);
+    {
+        let Some(Dialog::Confirm(c)) = &h.state().dialog else { panic!("asked") };
+        assert_eq!(c.title, "Save splines");
+        assert_eq!(c.message, format!("2 of the 3 spline files are already in {}. Replace them, or skip them and save the others?", dir.path().display()));
+    }
+    assert!(h.query_by_label("Replace 2 files").is_some() && h.query_by_label("Skip existing").is_some());
+    shot(&mut h, "save_splines_question");
+    key(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
+    h.run_steps(2);
+    assert!(h.state().dialog.is_none());
+    assert_eq!(h.state().status, format!("Saved 1 spline to {} | skipped 2 already there", dir.path().display()));
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), "old", "skipped");
+    assert!(gone.exists(), "written again");
+
+    // All three there: Cancel writes nothing.
+    save(&mut h);
+    assert!(h.state().dialog.is_some());
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    assert_eq!(h.state().status, "Save cancelled");
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), "old");
+
+    // Replace writes over them.
+    save(&mut h);
+    assert!(matches!(&h.state().dialog, Some(Dialog::Confirm(c)) if c.message == format!("All 3 spline files are already in {}. Replace them?", dir.path().display())));
+    h.get_by_label("Replace 3 files").click();
+    h.run_steps(2);
+    assert_eq!(h.state().status, format!("Saved 3 splines to {}", dir.path().display()));
+    assert_ne!(std::fs::read_to_string(&old).unwrap(), "old", "replaced");
+}

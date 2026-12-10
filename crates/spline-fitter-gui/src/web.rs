@@ -29,6 +29,14 @@ pub enum Incoming {
     Cancelled { project: bool },
     /// Something failed.
     Failed(String),
+    /// A folder was chosen to save the splines of the selected runs into
+    /// (Chrome, Edge): its id with web/fs.js, its name, and the names of
+    /// what is in it already.
+    SaveFolder { id: String, name: String, names: Vec<String> },
+    /// The splines of the selected runs were written into the folder
+    /// `folder` (its name): how many, how many were skipped as there
+    /// already, and the files that failed with why.
+    SplinesWritten { folder: String, saved: usize, skipped: usize, failed: Vec<(String, String)> },
     /// A save of the project that did not end had a file chosen in the
     /// picker, which the browser empties as soon as it is chosen: what to
     /// add to the status line about it.
@@ -234,6 +242,51 @@ pub fn pick_airfoil_folder() {
             Ok(_) => {}
             Err(e) => deliver(Incoming::Failed(format!("Opening the folder failed: {e}"))),
         }
+    });
+}
+
+/// Asks for a folder to save the splines of the selected runs into
+/// (Chrome, Edge); it arrives as `SaveFolder`, or `Cancelled`.
+pub fn pick_save_folder() {
+    wasm_bindgen_futures::spawn_local(async move {
+        deliver(match call("pickSaveFolder", vec![]).await {
+            Ok(v) if v.is_object() => {
+                let names = js_sys::Array::from(&field(&v, "names")).iter().filter_map(|n| n.as_string()).collect();
+                Incoming::SaveFolder { id: text_field(&v, "id"), name: text_field(&v, "name"), names }
+            }
+            Ok(_) => Incoming::Cancelled { project: false },
+            Err(e) => Incoming::Failed(format!("Choosing the folder failed: {e}")),
+        });
+    });
+}
+
+/// Writes `files` (name, text) into the folder `id` picked by
+/// [`pick_save_folder`], each over a file of its name; what was written
+/// arrives as `SplinesWritten`, with `skipped` and the failures `failed`
+/// already known added.
+pub fn write_files(id: &str, folder: &str, files: Vec<(String, String)>, skipped: usize, mut failed: Vec<(String, String)>) {
+    let list: js_sys::Array = files
+        .iter()
+        .map(|(name, text)| JsValue::from(js_sys::Array::of2(&JsValue::from_str(name), &JsValue::from_str(text))))
+        .collect();
+    let args = vec![JsValue::from_str(id), list.into()];
+    let (folder, count) = (folder.to_string(), files.len());
+    wasm_bindgen_futures::spawn_local(async move {
+        let saved = match call("writeFiles", args).await {
+            Ok(v) => {
+                let before = failed.len();
+                failed.extend(js_sys::Array::from(&v).iter().map(|pair| {
+                    let pair = js_sys::Array::from(&pair);
+                    (pair.get(0).as_string().unwrap_or_default(), pair.get(1).as_string().unwrap_or_default())
+                }));
+                count - (failed.len() - before)
+            }
+            Err(e) => {
+                failed.extend(files.into_iter().map(|(name, _)| (name, e.clone())));
+                0
+            }
+        };
+        deliver(Incoming::SplinesWritten { folder, saved, skipped, failed });
     });
 }
 

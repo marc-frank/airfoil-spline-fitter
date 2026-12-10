@@ -23,6 +23,8 @@ const WEB: bool = cfg!(target_arch = "wasm32");
 
 /// File > Export runs as Parquet, which the browser leaves out.
 const EXPORT_RUNS: &str = "Export runs as Parquet...";
+/// File > Save splines of the selected runs.
+pub(crate) const SAVE_SPLINES: &str = "Save splines of the selected runs...";
 
 /// A shortcut a browser keeps to itself (a new window): no page is told of
 /// the keys, so the browser version's menu does not name it.
@@ -180,6 +182,10 @@ pub struct App {
     pub parent: Option<crate::parent::ParentWindow>,
     /// A save of the project the browser has yet to finish.
     pub saved_later: Option<crate::actions::SavedLater>,
+    /// The splines of the selected runs, waiting for the browser's folder
+    /// picker to answer.
+    #[cfg(target_arch = "wasm32")]
+    pub splines_waiting: Option<crate::actions::SplinePlan>,
     /// The measuring of what the open project's runs lack.
     pub measuring: Option<crate::measuring::Measuring>,
     /// The check for a newer release, and the one it found.
@@ -298,6 +304,8 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             parent: crate::parent::ParentWindow::of(cc),
             saved_later: None,
+            #[cfg(target_arch = "wasm32")]
+            splines_waiting: None,
             measuring: None,
             #[cfg(not(target_arch = "wasm32"))]
             updates: Default::default(),
@@ -867,6 +875,13 @@ impl App {
                 self.saved_later = None;
                 self.fail(text);
             }
+            Incoming::SaveFolder { id, name, names } => {
+                let Some(plan) = self.splines_waiting.take() else { return };
+                let names: std::collections::HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
+                let there = plan.names().map(|n| names.contains(&n.to_lowercase())).collect();
+                self.ask_and_save_splines(plan, crate::actions::SplineFolder { shown: name, id }, there);
+            }
+            Incoming::SplinesWritten { folder, saved, skipped, failed } => self.splines_saved(&folder, saved, skipped, failed),
             Incoming::Emptied(note) => {
                 // Said after what the status line says of the save (it was
                 // cancelled, or why it failed), which stays.
@@ -1067,6 +1082,7 @@ impl App {
             ("Open &recent", ""),
             ("Save fitted airfoil (.dat)...", ""),
             ("Save spline (.spline.dat)...", ""),
+            (SAVE_SPLINES, ""),
             ("Export CAD (STEP, IGES, DXF)...", "Ctrl+E"),
             ("Ne&w project", browsers_own("Ctrl+Shift+N")),
             ("Open &project...", "Ctrl+Shift+O"),
@@ -1095,29 +1111,35 @@ impl App {
         if m.item_why(ui, p, entries[5], no_fit) {
             self.on_save_spline();
         }
-        if m.item_why(ui, p, entries[6], no_fit) {
+        // The runs the project holds: also while a fit runs, as Export runs
+        // as Parquet.
+        let selected = unless(!self.projects.selected.is_empty(), "Select runs in the log first");
+        if m.item_why(ui, p, entries[6], unless(keeps_files(), NO_FILES).or(selected)) {
+            self.on_save_selected_splines();
+        }
+        if m.item_why(ui, p, entries[7], no_fit) {
             self.on_export_cad();
         }
         menu_separator(ui);
-        if m.item_why(ui, p, entries[7], busy.or(unless(has_project, "The project is empty: there is nothing to start over from"))) {
+        if m.item_why(ui, p, entries[8], busy.or(unless(has_project, "The project is empty: there is nothing to start over from"))) {
             self.on_new_project();
         }
-        if m.item_why(ui, p, entries[8], busy) {
+        if m.item_why(ui, p, entries[9], busy) {
             self.on_open_project();
         }
         let no_project = unless(has_project, NO_PROJECT);
-        if m.item_why(ui, p, entries[9], no_project) {
+        if m.item_why(ui, p, entries[10], no_project) {
             self.on_save_project();
         }
-        if m.item_why(ui, p, entries[10], no_project) {
+        if m.item_why(ui, p, entries[11], no_project) {
             self.on_save_project_as();
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if m.item_why(ui, p, entries[11], unless(!self.projects.runs().is_empty(), "No runs yet: fit an airfoil first")) {
+        if m.item_why(ui, p, entries[12], unless(!self.projects.runs().is_empty(), "No runs yet: fit an airfoil first")) {
             self.on_export_runs();
         }
         menu_separator(ui);
-        if m.item_why(ui, p, entries[12], WEB.then_some("The browser closes the page")) {
+        if m.item_why(ui, p, entries[13], WEB.then_some("The browser closes the page")) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
@@ -1472,7 +1494,7 @@ pub(crate) const NO_PROJECT: &str = "No project yet: open an airfoil first (Ctrl
 /// Why an item on the shown fit is not.
 const NO_FIT: &str = "Fit a spline first (Ctrl+Enter)";
 /// Why an item on folders and files is not, in a browser that cannot.
-const NO_FILES: &str = "Needs Chrome or Edge, which can open folders and files directly";
+pub(crate) const NO_FILES: &str = "Needs Chrome or Edge, which can open folders and files directly";
 
 /// `why` unless `ok`: a menu item's reason for not being available.
 fn unless(ok: bool, why: &str) -> Option<&str> {

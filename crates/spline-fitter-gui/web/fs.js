@@ -171,6 +171,10 @@
   const saves = new Map();
   let lastToken = 0;
 
+  // The folders picked to save the splines of the selected runs into, by id.
+  const saveFolders = new Map();
+  let lastFolder = 0;
+
   function stop(save, e) {
     if (!save.state) save.state = e && e.name === "AbortError" ? "cancelled" : String((e && e.message) || e);
     return null;
@@ -344,6 +348,36 @@
       const h = await handle(id);
       if (!h || !(await permitted(h, "read"))) return null;
       return read(id, h).catch(() => null);
+    },
+
+    // A folder to save files into: { id, name, names: [name, ...] } (what
+    // is in it already) or null. Its handle is kept for this page alone,
+    // for writeFiles.
+    pickSaveFolder: () =>
+      window
+        .showDirectoryPicker({ id: "splines", mode: "readwrite" })
+        .then(async (h) => {
+          const names = [];
+          for await (const name of h.keys()) names.push(name);
+          saveFolders.set(String(++lastFolder), h);
+          return { id: String(lastFolder), name: h.name, names };
+        })
+        .catch(quiet),
+
+    // Writes files [[name, text], ...] into a folder of pickSaveFolder, each
+    // over a file of its name: the ones that failed, [[name, why], ...].
+    writeFiles: async (id, files) => {
+      const folder = saveFolders.get(id);
+      if (!folder || !(await permitted(folder, "readwrite"))) throw "the browser did not allow writing to the folder";
+      const failed = [];
+      for (const [name, text] of files) {
+        try {
+          await write(await folder.getFileHandle(name, { create: true }), text);
+        } catch (e) {
+          failed.push([name, String((e && e.message) || e)]);
+        }
+      }
+      return failed;
     },
 
     // Asks for a place and writes there: { id, name } or null.

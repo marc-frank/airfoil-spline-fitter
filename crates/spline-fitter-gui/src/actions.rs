@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use web_time::Instant;
@@ -15,12 +16,68 @@ use spline_fitter::geometry::{AirfoilData, Outline, Split};
 use spline_fitter::io::{airfoil_data_text, decode, parse_airfoil_text, spline_data_text, LoadFrame, ParsedAirfoil, SplineFile};
 use spline_fitter::models::FitResult;
 use spline_fitter::project::v3::{self, Opened, ProjectWriter};
-use spline_fitter::project::{AirfoilKey, LoadedProject, ProjectFile};
+use spline_fitter::naming::{numbered, output_name};
+use spline_fitter::project::{AirfoilKey, LoadedProject, ProjectAirfoil, ProjectFile, Run};
 use spline_fitter::{Result, Vec2};
 
 use crate::app::App;
 use crate::dialogs::{CadChoice, Dialog, ReadReport};
+use crate::explorer::Row;
 use crate::messages::lower_first;
+
+/// The text of a spline file of `fit`, as Save spline writes it: the
+/// airfoil's `name`, the degree, each section's control points and knots,
+/// and the continuity of each junction where it is known.
+fn spline_text(fit: &FitResult, name: String, continuity: Option<Vec<String>>) -> Result<String> {
+    let spline = SplineFile {
+        name,
+        degree: Some(fit.degree),
+        control_points: fit.section_control_points.clone(),
+        knots: Some(fit.all_knots()),
+        continuity,
+    };
+    spline_data_text(&spline, Some(12))
+}
+
+/// The spline files File > Save splines of the selected runs writes.
+pub struct SplinePlan {
+    pub(crate) files: Vec<PlannedSpline>,
+}
+
+impl SplinePlan {
+    /// The files' names, in order.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().map(|f| f.name.as_str())
+    }
+}
+
+/// A spline file to write: its name and the run it is of.
+pub(crate) struct PlannedSpline {
+    pub name: String,
+    run: Arc<Run>,
+    airfoil: Arc<ProjectAirfoil>,
+}
+
+impl PlannedSpline {
+    /// The file's text, as Save spline writes the run when it is shown:
+    /// its curve as shown, mapped by its transform where it has one.
+    fn text(&self) -> Result<String> {
+        let outline = &self.airfoil.outline;
+        let name = if outline.name.is_empty() { outline.file_base().to_string() } else { outline.name.clone() };
+        spline_text(&self.run.shown_result(), name, self.run.curve_continuity())
+    }
+}
+
+/// The folder the splines of the selected runs are saved into: as the
+/// status line names it, and the folder itself (on the desktop its path,
+/// in the browser its id with web/fs.js).
+pub(crate) struct SplineFolder {
+    pub shown: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub path: PathBuf,
+    #[cfg(target_arch = "wasm32")]
+    pub id: String,
+}
 
 /// Fewest pasted coordinates that make an airfoil.
 const MIN_PASTED_POINTS: usize = 5;
@@ -784,7 +841,7 @@ impl App {
             other_destructive: false,
             otherwise: None,
             save_first: false,
-            default_accept: true,
+            default: crate::dialogs::Choice::Accept,
             cancelled: String::new(),
             then: Box::new(|app: &mut App| app.remove_current_airfoil()),
         }));
@@ -939,20 +996,183 @@ impl App {
             },
         }
         .filter(|labels| labels.len() + 1 == fit.section_control_points.len());
-        let spline = SplineFile {
-            name: if airfoil.name.is_empty() { airfoil.file_base().to_string() } else { airfoil.name.clone() },
-            degree: Some(fit.degree),
-            control_points: fit.section_control_points.clone(),
-            knots: Some(fit.all_knots()),
-            continuity,
-        };
-        let make = |_: &Path| spline_data_text(&spline, Some(12));
+        let name = if airfoil.name.is_empty() { airfoil.file_base().to_string() } else { airfoil.name.clone() };
+        let make = |_: &Path| spline_text(&fit, name, continuity);
         match self.save_text_as("Save spline control points", &default, ("Spline data", &["spline.dat", "dat"]), make) {
             None => self.set_status("Save cancelled"),
             Some(Ok(Some(path))) => self.set_status(format!("{SAVED} {}", path.display())),
             Some(Ok(None)) => {}
             Some(Err(e)) => self.fail(format!("Could not save the file: {}", lower_first(&e.0))),
         }
+    }
+
+    /// File > Save splines of the selected runs: a spline file of each
+    /// run the selected rows show (a search's row the fit it ended on, an
+    /// airfoil's its best run), each once, into a folder chosen now. On the
+    /// desktop the native folder picker; in the browser (Chrome, Edge)
+    /// its picker, which answers later.
+    pub fn on_save_selected_splines(&mut self) {
+        let plan = self.spline_plan();
+        if plan.files.is_empty() {
+            return self.set_status("Select runs in the log first");
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let picked = self.file_dialog().set_title("Save splines of the selected runs").set_directory(crate::parent::home()).pick_folder();
+            match picked {
+                Some(folder) => self.save_splines_to(plan, folder),
+                None => self.set_status("Save cancelled"),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if !crate::web::files_supported() {
+                return self.set_status(crate::app::NO_FILES);
+            }
+            self.splines_waiting = Some(plan);
+            crate::web::pick_save_folder();
+        }
+    }
+
+    /// The spline files of the selected rows: the run each shows (a
+    /// search's row the fit it ended on, an airfoil's its best run), each
+    /// run once, in the log's order (rows its filters hide, or a closed
+    /// folder holds, after it), named by spec 16 after the airfoil's file
+    /// and the run's settings ([`spline_fitter::naming::output_name`]). A
+    /// transformed run is written on its unit chord, which its name says
+    /// as Normalize and Align say theirs. Names taken twice are numbered.
+    pub(crate) fn spline_plan(&mut self) -> SplinePlan {
+        let table = self.table();
+        let selected = &self.projects.selected;
+        let mut rows: Vec<Row> = table.order.iter().copied().filter(|r| selected.contains(r)).collect();
+        let listed: std::collections::HashSet<Row> = rows.iter().copied().collect();
+        rows.extend(selected.iter().copied().filter(|r| !listed.contains(r)));
+        let mut seen = std::collections::HashSet::new();
+        let (mut names, mut files) = (Vec::new(), Vec::new());
+        for row in rows {
+            let Some(run) = self.projects.run_of_row(row) else { continue };
+            let (Some(run), Some(airfoil)) = (self.projects.run_arc(run.number), self.projects.airfoil_arc(run.airfoil)) else { continue };
+            if !seen.insert(run.number) {
+                continue;
+            }
+            let stem = file_stem(airfoil.outline.file_base(), "airfoil");
+            let frame = if run.transform.is_some() { LoadFrame { normalize: true, align: true } } else { LoadFrame::default() };
+            names.push(output_name(&stem, &run.spline_config, &run.optimization_config, false, frame));
+            files.push(PlannedSpline { name: String::new(), run: run.clone(), airfoil: airfoil.clone() });
+        }
+        for (file, name) in files.iter_mut().zip(numbered(&names)) {
+            file.name = name;
+        }
+        SplinePlan { files }
+    }
+
+    /// Saves the planned splines into `folder` (the desktop), asking
+    /// first where files of their names are there already.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn save_splines_to(&mut self, plan: SplinePlan, folder: PathBuf) {
+        let there = plan.names().map(|n| folder.join(n).exists()).collect();
+        let folder = SplineFolder { shown: folder.display().to_string(), path: folder };
+        self.ask_and_save_splines(plan, folder, there);
+    }
+
+    /// Writes the planned splines into `folder`; where some are there
+    /// already (`there`, one per file) it asks once first: Replace them,
+    /// Skip existing (the default) or Cancel.
+    pub(crate) fn ask_and_save_splines(&mut self, plan: SplinePlan, folder: SplineFolder, there: Vec<bool>) {
+        let k = there.iter().filter(|&&t| t).count();
+        if k == 0 {
+            return self.write_splines(plan, folder, &there, true);
+        }
+        let n = plan.files.len();
+        let first = plan.files.iter().zip(&there).find(|(_, &t)| t).map(|(f, _)| f.name.clone()).unwrap_or_default();
+        let message = match (k, n) {
+            (1, 1) => format!("{first} is already in {}. Replace it?", folder.shown),
+            (1, _) => format!("{first} is already in {}. Replace it, or skip it and save the others?", folder.shown),
+            _ if k == n => format!("All {} spline files are already in {}. Replace them?", format_count_with(n, "", "").trim_end(), folder.shown),
+            _ => format!(
+                "{} of the {} spline files are already in {}. Replace them, or skip them and save the others?",
+                format_count_with(k, "", "").trim_end(),
+                format_count_with(n, "", "").trim_end(),
+                folder.shown
+            ),
+        };
+        let accept = match k {
+            1 => format!("Replace {}", crate::dialogs::button_object(&first, "file")),
+            _ => format!("Replace {}", format_count(k, "file")),
+        };
+        let skip = Rc::new(RefCell::new(Some((plan, folder, there))));
+        let replace = skip.clone();
+        self.dialog = Some(Dialog::Confirm(crate::dialogs::Confirm {
+            title: "Save splines".into(),
+            message,
+            accept,
+            destructive: true,
+            other: Some("Skip existing".into()),
+            other_destructive: false,
+            otherwise: Some(Box::new(move |app: &mut App| {
+                if let Some((plan, folder, there)) = skip.borrow_mut().take() {
+                    app.write_splines(plan, folder, &there, false);
+                }
+            })),
+            save_first: false,
+            default: crate::dialogs::Choice::Other,
+            cancelled: "Save cancelled".into(),
+            then: Box::new(move |app: &mut App| {
+                if let Some((plan, folder, there)) = replace.borrow_mut().take() {
+                    app.write_splines(plan, folder, &there, true);
+                }
+            }),
+        }));
+    }
+
+    /// Writes each planned spline, as Save spline writes the shown run,
+    /// over a file of its name where `replace`, else skipping those
+    /// `there` says are there already.
+    fn write_splines(&mut self, plan: SplinePlan, folder: SplineFolder, there: &[bool], replace: bool) {
+        let mut skipped = 0;
+        let mut failed: Vec<(String, String)> = Vec::new();
+        let mut texts: Vec<(String, String)> = Vec::new();
+        for (file, &is_there) in plan.files.iter().zip(there) {
+            if is_there && !replace {
+                skipped += 1;
+                continue;
+            }
+            match file.text() {
+                Ok(text) => texts.push((file.name.clone(), text)),
+                Err(e) => failed.push((file.name.clone(), e.0)),
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut saved = 0;
+            for (name, text) in texts {
+                match std::fs::write(folder.path.join(&name), text) {
+                    Ok(()) => saved += 1,
+                    Err(e) => failed.push((name, e.to_string())),
+                }
+            }
+            self.splines_saved(&folder.shown, saved, skipped, failed);
+        }
+        #[cfg(target_arch = "wasm32")]
+        crate::web::write_files(&folder.id, &folder.shown, texts, skipped, failed);
+    }
+
+    /// Says what was saved: "Saved 12 splines to C:\splines | skipped 3
+    /// already there | 1 failed: naca0012.deg5.spline.dat: access is
+    /// denied", each failure in the message log.
+    pub(crate) fn splines_saved(&mut self, folder: &str, saved: usize, skipped: usize, failed: Vec<(String, String)>) {
+        let mut status = format!("Saved {} to {folder}", format_count(saved, "spline"));
+        if skipped > 0 {
+            status += &format!(" | skipped {} already there", format_count_with(skipped, "", "").trim_end());
+        }
+        let Some((name, why)) = failed.first() else {
+            return self.set_status(status);
+        };
+        status += &format!(" | {} failed: {name}: {}", format_count_with(failed.len(), "", "").trim_end(), lower_first(why));
+        for (name, why) in &failed {
+            self.log_error(format!("Could not save {name}: {}", lower_first(why)));
+        }
+        self.fail_after_logged(status);
     }
 
     /// File > Export CAD.
@@ -1068,7 +1288,7 @@ impl App {
             other_destructive: true,
             otherwise: None,
             save_first: true,
-            default_accept: true,
+            default: crate::dialogs::Choice::Accept,
             cancelled: cancelled.into(),
             then: Box::new(move |app: &mut App| {
                 app.discard_confirmed = true;
@@ -1294,7 +1514,7 @@ impl App {
                 app.go_on_when_saved(elsewhere.borrow_mut().take());
             })),
             save_first: false,
-            default_accept: true,
+            default: crate::dialogs::Choice::Accept,
             cancelled: "Save cancelled".into(),
             then: Box::new(move |app: &mut App| {
                 app.begin_saving(path, false);
@@ -1362,7 +1582,7 @@ impl App {
                     other_destructive: false,
                     otherwise: None,
                     save_first: false,
-                    default_accept: false,
+                    default: crate::dialogs::Choice::Cancel,
                     cancelled: "Save cancelled".into(),
                     then: Box::new(move |app: &mut App| app.save_project_to(path)),
                 }));
@@ -1503,7 +1723,7 @@ impl App {
             other_destructive: false,
             otherwise: None,
             save_first: false,
-            default_accept: true,
+            default: crate::dialogs::Choice::Accept,
             cancelled: String::new(),
             then: Box::new(|app: &mut App| app.delete_selected_runs()),
         }));

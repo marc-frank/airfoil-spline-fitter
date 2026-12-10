@@ -871,7 +871,10 @@ never from content. The least window is 880 x 420 (`MIN_WINDOW`).
 - **Access keys**: each item keeps its place and key, except where two
   items of a menu shared one: View's Sidebar keeps S, and Scrolling and
   zooming... takes Z.
-- **Contents**: File as before, Save project as with Ctrl+Shift+S and,
+- **Contents**: File as before, Save splines of the selected runs...
+  after Save spline (not available with "Select runs in the log first",
+  or in a browser without folder access; available while a fit runs, as
+  it writes the runs the project holds), Save project as with Ctrl+Shift+S and,
   after it on the desktop, Export runs as Parquet... (not available
   without runs: "No runs yet: fit an airfoil first"; the browser's File
   menu leaves it out, as the page has no Parquet writer, rather than
@@ -1359,7 +1362,9 @@ The design's section 7.7. Every dialog is built from one kit:
   12 between the groups.
 - **Buttons** 26 tall, at least 72 wide, 8 apart, right-aligned in
   Windows order: the action asked for (the default) first, then the
-  alternatives, then Cancel or Close. No fill and a rule border, the
+  alternatives, then Cancel or Close. A question before files are
+  replaced keeps Replace first but makes the safe answer the default:
+  Cancel (Save project as), or Skip existing (Save splines). No fill and a rule border, the
   hover fill under the pointer (raised on the frame); the default has a
   1.5 border, ink, or alert on a destructive one. Destructive ones
   (delete, remove, replace, convert, Don't save) are alert, the alert
@@ -1401,6 +1406,7 @@ The design's section 7.7. Every dialog is built from one kit:
 | Save fitted airfoil | 380 | Points per side with its total, then the file dialog (Choose file...) |
 | Preferences | 440 | Appearance (Mode, Temperature, the reset icon Neutral), Motion (Scrolling, Zooming, the reset icon Default), Runs (Profiles); applied as they change; Close only. The temperature slider steps 5 with Left and Right, 25 with Page Up and Page Down, goes to its ends with Home and End and to neutral with 0 |
 | Questions | 380 | the sentence and destructive buttons that name their object |
+| Save splines | 380 | asked once where spline files of the selected runs are in the folder already: "2 of the 12 spline files are already in C:\splines. Replace them, or skip them and save the others?"; Replace 2 files (destructive), Skip existing (the default, which Enter presses), Cancel |
 | Cancel fitting, Cancel sweep, Cancel search | 380 | Cancel (the busy button, Esc, Fit > Cancel) of a job of several fits: how far it is and what cancelling keeps ("12 of 1,600 airfoils are fitted. Cancelling stops the others; the runs fitted so far are kept.", with a sweep on its runs: "40 of 36,000 runs ..."), its count following the job; the title's action (not destructive: what was fitted stays), then Keep fitting, the default, which Enter and Esc press, so a second Esc does not end the job. The job goes on behind it; its end closes it. A single fit is not asked about |
 | Open airfoil, Paste airfoil (the load window) | 640 | every airfoil read alone (opened, dropped, pasted) waits here, several read together in Open airfoils below: what was read ("e387.dat holds 61 points, written with 5 decimals."), the preview of the points where they load (as tall as the window leaves, 104 to 280; x/c and y/c only at unit chord and level), Points with the checkboxes "Normalize to unit chord" and "Align the chord with the x axis" (the user's last choice, off at first) and a note on the chord that loads ("The chord is 250 long and level."); Load, Cancel. Normalize takes the keys first; Enter on a checkbox loads |
 | Open airfoils (the load window for several files) | 876 | several files opened together (Open airfoil, Open folder of airfoils, a drop): at the left the list of them, 224 wide (`size::LOAD_LIST`) and as tall as the tallest column shown beside it, its head on the frame in Base Bold ink ("File", "Points", "Mistakes", as the mistakes table's), a row of 22 per file with its name (cut in the middle), its points and the count of its mistakes in alert where it has any (alert there only), "Not read" in pencil for a file that could not be read, banded in threes, the selected row in the selection fill, a rule round it; the list takes the keys first (Up, Down, Page Up, Page Down, Home, End). Beside it the file selected as the load window shows one (what was read, or its mistakes table with its own checks, the preview), or why it was not read ("No coordinates in c.dat: ... It is not loaded; the other files are."); Points with the two checkboxes, which place every file; Load {n} airfoils (default; not available where none was read: "None of the files could be read"), Cancel. Enter loads, also on a checkbox |

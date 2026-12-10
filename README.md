@@ -151,8 +151,9 @@ Source is set to GitHub Actions). In the browser:
   counts either as one notch, so a notch zooms a plot, steps a number and
   scrolls a list as far as in the desktop app.
 - In Chrome and Edge, files are opened and saved through the File System
-  Access API: Save writes over the opened project, recent files reopen, a
-  and a folder of airfoils opens. Other
+  Access API: Save writes over the opened project, recent files reopen,
+  a folder of airfoils opens, and the splines of the selected runs are
+  saved into a folder. Other
   browsers open with the file picker (several files at once) or by
   dropping files or a folder on the page and save as downloads.
 - Save project as asks where to save before it writes, while the click
@@ -791,7 +792,16 @@ Python results), and differs on purpose where the behaviour was a defect:
   runs, and the status says `[3/12] Fitting e387...`, then `Fitted 12
   airfoils in 41 s (1 failed)` with the failures in the message log; at
   the end the airfoil that was on screen shows again with its new run.
-  Save spline writes the spline file of the fit on screen.
+  Save spline writes the spline file of the fit on screen, and File >
+  Save splines of the selected runs writes one of each run the log's
+  selected rows show (a search's row the fit it ended on, an airfoil's
+  row its best run) into a folder, named as Batch convert named its
+  files (spec 16) from the airfoil's file and the run's settings
+  (`naca0012.deg5.n30.tol1e-4.spline.dat`; a run normalized and aligned
+  to its curve is written so and says `.normalized.aligned`), a name
+  taken twice numbered ` (2)`. Where files are there already it asks
+  once: Replace, Skip existing (the default) or Cancel. In the browser
+  it needs Chrome or Edge, which can write into a folder.
 - The window is laid out as the Logbook design has it: the settings
   column at the left, the sheet (the airfoil's title row with the Export
   icon, the profile and the strip of plot toggles) with the report column

@@ -65,11 +65,22 @@ pub struct Confirm {
     /// saving: Save as..., before a file of an older format is converted.
     pub otherwise: Option<Box<dyn FnOnce(&mut App)>>,
     pub save_first: bool,
-    /// Enter answers with the accept button; else with Cancel (replacing
-    /// a file, as Qt's question defaulted to No).
-    pub default_accept: bool,
+    /// The button Enter answers with: mostly the accept button; Cancel
+    /// before replacing a file (as Qt's question defaulted to No); Skip
+    /// existing (the other) before saving splines where files are already.
+    pub default: Choice,
     pub cancelled: String,
     pub then: Box<dyn FnOnce(&mut App)>,
+}
+
+/// A button of a [`Confirm`] question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Accept,
+    Other,
+    /// Asked before a file is replaced on the desktop only.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Cancel,
 }
 
 /// A name for a button: the name itself while it is short, else its noun
@@ -1336,7 +1347,11 @@ impl App {
                         row.push(Button::new(o).destructive(c.other_destructive));
                     }
                     row.push(Button::new("Cancel"));
-                    let default = if c.default_accept { 0 } else { row.len() - 1 };
+                    let default = match c.default {
+                        Choice::Accept => 0,
+                        Choice::Other if c.other.is_some() => 1,
+                        Choice::Other | Choice::Cancel => row.len() - 1,
+                    };
                     match buttons(ui, &p, &row, Some(default), Some(&c.title)) {
                         Some(0) => Answer::Accept,
                         Some(k) if k + 1 == row.len() => Answer::Reject,
