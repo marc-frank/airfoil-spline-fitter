@@ -171,9 +171,22 @@ pub fn labelled_row<R>(ui: &mut Ui, p: &Palette, label: &str, label_width: f32, 
 /// hover, ink pressed), raised with its label in the disabled grey where
 /// it is not available, and takes the pointer and the keys on its own; a
 /// 1-point line in the labels' colour, 4 short of each edge, divides them.
-/// The action's response, then the chevron's.
+/// `menu` shows the chevron's menu, placed as `place` says, before the
+/// chevron is drawn, so it points by where that menu stands this frame
+/// ([`Glyph::drop_down`]). The action's response, then the chevron's.
 #[allow(clippy::too_many_arguments)]
-pub fn split_primary_button(ui: &mut Ui, p: &Palette, text: &str, key: &str, width: f32, enabled: bool, more: &str, more_enabled: bool) -> (Response, Response) {
+pub fn split_primary_button(
+    ui: &mut Ui,
+    p: &Palette,
+    text: &str,
+    key: &str,
+    width: f32,
+    enabled: bool,
+    more: &str,
+    more_enabled: bool,
+    place: MenuPlace,
+    menu: impl FnOnce(&mut Ui, &Response),
+) -> (Response, Response) {
     let (enabled, more_enabled) = (enabled && ui.is_enabled(), more_enabled && ui.is_enabled());
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, size::CONTROL_HEIGHT), Sense::hover());
     let chevron = egui::Rect::from_min_max(egui::pos2(rect.right() - size::CONTROL_HEIGHT, rect.top()), rect.max);
@@ -203,9 +216,8 @@ pub fn split_primary_button(ui: &mut Ui, p: &Palette, text: &str, key: &str, wid
         if !key.is_empty() {
             painter.text(egui::pos2(main.right() - size::BUTTON_PADDING, middle), egui::Align2::RIGHT_CENTER, key, FontId::proportional(typeface::BASE), hint);
         }
-        let (fill, glyph, _) = fills(&more_response, more_enabled);
+        let (fill, _, _) = fills(&more_response, more_enabled);
         painter.rect_filled(chevron, CornerRadius { nw: 0, sw: 0, ne: r.ne, se: r.se }, fill);
-        Glyph::ChevronDown.paint(painter, chevron.center(), size::GLYPH, glyph);
         // The divide, in the colour of the labels it stands between.
         let line = if enabled || more_enabled { p.sheet } else { p.disabled };
         let x = chevron.left() - 0.5;
@@ -217,6 +229,13 @@ pub fn split_primary_button(ui: &mut Ui, p: &Palette, text: &str, key: &str, wid
             }
         }
     });
+    // The menu, then the chevron that points by it.
+    menu(ui, &more_response);
+    let popup_id = egui::Popup::default_response_id(&more_response);
+    let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let above = menu_above(popup_id, open, &more_response, place);
+    let (_, glyph, _) = fills(&more_response, more_enabled);
+    unfaded(ui, |ui| Glyph::drop_down(above, open).paint(ui.painter(), chevron.center(), size::GLYPH, glyph));
     // Painted, not widgets of egui's: named for a screen reader here.
     main_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
     more_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, more_enabled, more));
@@ -390,11 +409,12 @@ pub fn legend_toggle(
     response.on_hover_text(tip)
 }
 
-/// The arrow of a split toggle in the legend strip: a chevron that opens
-/// the toggle's popover, pointing the way the popover opens
-/// (`opens_upward`, asked with the arrow's response: up over the profile,
-/// down where the window leaves no room above); raised with the toggle
-/// while it is on, outlined in ink while its popover is open.
+/// The arrow of a split toggle in the legend strip: a drop-down's chevron
+/// that opens the toggle's popover ([`Glyph::drop_down`]): closed, it
+/// points the way the popover opens (`opens_upward`, asked with the
+/// arrow's response: up over the profile, down where the window leaves no
+/// room above), open, back toward the arrow; raised with the toggle while
+/// it is on, outlined in ink while its popover is open.
 pub fn legend_arrow(
     ui: &mut Ui,
     p: &Palette,
@@ -422,7 +442,7 @@ pub fn legend_arrow(
     } else if response.has_focus() {
         ui.painter().add(focus_border(p, rect, corners));
     }
-    let glyph = if opens_upward(&response) { Glyph::ChevronUp } else { Glyph::ChevronDown };
+    let glyph = Glyph::drop_down(opens_upward(&response), open);
     glyph.paint(ui.painter(), rect.center(), size::GLYPH, if open || on { p.ink } else { p.pencil });
     // Without a text: named for assistive tools by what it opens.
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
@@ -1721,10 +1741,87 @@ pub(crate) fn alt_down_opens(ui: &Ui, response: &egui::Response) {
     }
 }
 
+/// How a drop-down's menu is placed against its control, as its egui
+/// popup is told: the side it takes where it fits the window
+/// (`RectAlign`), the sides egui tries in turn where it does not (`None`:
+/// egui's own list, the side's mirror images and then its menu sides),
+/// and about how tall the menu is, for before it was first shown.
+#[derive(Debug, Clone, Copy)]
+pub struct MenuPlace {
+    pub align: egui::RectAlign,
+    pub alternatives: Option<&'static [egui::RectAlign]>,
+    pub estimate: f32,
+}
+
+impl MenuPlace {
+    /// Egui's place for a menu or a combo box's list: below the control,
+    /// its left edge on the control's, else the first other side that fits.
+    pub fn below(estimate: f32) -> MenuPlace {
+        MenuPlace { align: egui::RectAlign::BOTTOM_START, alternatives: None, estimate }
+    }
+
+    /// About how tall a menu of `rows` items (Logbook 8.8, each 26) is.
+    pub const fn menu_rows(rows: usize) -> f32 {
+        rows as f32 * size::CONTROL_HEIGHT + 2.0 * size::MENU_MARGIN as f32 + 2.0
+    }
+}
+
+/// Whether the menu `popup_id` of a drop-down whose control is `control`
+/// stands above it, for the drop-down's chevron ([`Glyph::drop_down`]).
+/// Open (and laid out this frame or the last), where it is; otherwise
+/// where egui will place it when it opens: the first side of `place` that
+/// fits the window for the size the menu had when last shown (before it
+/// ever was, `place`'s estimate), then moved into the window as every
+/// area is. A menu beside the control, centred on it, counts as on the
+/// side `place` sets.
+pub fn menu_above(popup_id: egui::Id, open: bool, control: &Response, place: MenuPlace) -> bool {
+    let ctx = &control.ctx;
+    // Where egui anchors a popup on the control.
+    let anchor = egui::PopupAnchor::from(control).rect(popup_id, ctx).unwrap_or(control.interact_rect);
+    let window = ctx.content_rect();
+    let shown = if open { ctx.read_response(popup_id).map(|r| r.rect).filter(|r| r.is_positive()) } else { None };
+    let placed = shown.unwrap_or_else(|| {
+        let size = egui::AreaState::load(ctx, popup_id).and_then(|s| s.size).unwrap_or(Vec2::new(anchor.width(), place.estimate));
+        let others: Vec<egui::RectAlign> = match place.alternatives {
+            Some(sides) => sides.to_vec(),
+            None => place.align.symmetries().into_iter().chain(egui::RectAlign::MENU_ALIGNS).collect(),
+        };
+        let align = egui::RectAlign::find_best_align(std::iter::once(place.align).chain(others), window, anchor, 0.0, size).unwrap_or(place.align);
+        let placed = align.align_rect(&anchor, size, 0.0);
+        // An area is kept inside the window, unless it is taller.
+        let spare = (placed.height() - window.height()).max(0.0);
+        let top = placed.top().min(window.bottom() + spare - placed.height()).max(window.top() - spare);
+        placed.translate(Vec2::new(0.0, top - placed.top()))
+    });
+    let (middle, centre) = (placed.center().y, anchor.center().y);
+    if (middle - centre).abs() <= 0.5 {
+        place.align.child.y() == egui::Align::Max
+    } else {
+        middle < centre
+    }
+}
+
+/// About how tall a combo box's list of `rows` rows is: each 26, `gap`
+/// apart, scrolled past `cap`, in the popup frame's margins.
+fn combo_estimate(rows: usize, gap: f32, cap: f32) -> f32 {
+    let rows = rows.max(1) as f32;
+    (rows * size::CONTROL_HEIGHT + (rows - 1.0) * gap).min(cap) + 2.0 * size::CONTROL_GAP + 2.0
+}
+
+/// The chevron of the combo box `response`, once its list is shown this
+/// frame: its list is egui's popup below it, above where there is no room.
+fn combo_glyph(ui: &Ui, response: &Response, estimate: f32) -> Glyph {
+    let popup_id = egui::Popup::default_response_id(response);
+    let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    Glyph::drop_down(menu_above(popup_id, open, response, MenuPlace::below(estimate)), open)
+}
+
 /// A dropdown with a name for assistive tools: that of the label drawn
 /// beside it. One without a tooltip has no other name. It looks like a
 /// field: the field fill, a rule border with an edge at the bottom, its
-/// value in Base ink and an 8-point chevron at the right.
+/// value in Base ink and an 8-point chevron at the right, which points by
+/// where egui places the list, below or above where there is no room
+/// ([`Glyph::drop_down`]).
 #[allow(clippy::too_many_arguments)]
 pub fn named_combo(
     ui: &mut Ui,
@@ -1761,10 +1858,9 @@ pub fn named_combo(
         state.weak_bg_fill = p.field;
     }
     states.inactive.bg_stroke.color = p.rule;
-    let combo = egui::ComboBox::from_id_salt(id_salt)
-        .width(width)
-        .selected_text(text)
-        .icon(move |ui, rect, _visuals, _open| Glyph::ChevronDown.paint(ui.painter(), rect.center(), size::GLYPH, chevron));
+    // The chevron is drawn once the list is placed, below.
+    let combo = egui::ComboBox::from_id_salt(id_salt).width(width).selected_text(text).icon(|_, _, _, _| {});
+    let list = combo_estimate(items.len(), ui.spacing().item_spacing.y, ui.spacing().combo_height);
     let show = |ui: &mut Ui, selected: &mut usize| {
         combo
             .show_ui(ui, |ui| {
@@ -1790,10 +1886,13 @@ pub fn named_combo(
         alt_down_opens(ui, &response);
     }
     let rect = response.rect;
+    let glyph = combo_glyph(ui, &response, list);
+    let at = egui::pos2(rect.right() - pad - icon / 2.0, rect.center().y);
     if enabled {
         if !(response.hovered() || response.has_focus()) {
             ui.painter().hline(rect.left() + 1.0..=rect.right() - 1.0, rect.bottom() - 0.5, egui::Stroke::new(1.0, p.edge));
         }
+        glyph.paint(ui.painter(), at, size::GLYPH, chevron);
     } else {
         unfaded(ui, |ui| {
             // Not available: a rule border and the value dim; locked: the
@@ -1801,10 +1900,9 @@ pub fn named_combo(
             if state == State::Off {
                 ui.painter().rect_stroke(rect, control_radius(), egui::Stroke::new(1.0, p.rule), egui::StrokeKind::Inside);
             }
-            let at = egui::pos2(rect.left() + size::CELL_PADDING, rect.center().y);
-            ui.painter().text(at, egui::Align2::LEFT_CENTER, text, FontId::proportional(typeface::BASE), value_color(p, state));
-            let at = egui::pos2(rect.right() - pad - icon / 2.0, rect.center().y);
-            Glyph::ChevronDown.paint(ui.painter(), at, size::GLYPH, p.disabled);
+            let value = egui::pos2(rect.left() + size::CELL_PADDING, rect.center().y);
+            ui.painter().text(value, egui::Align2::LEFT_CENTER, text, FontId::proportional(typeface::BASE), value_color(p, state));
+            glyph.paint(ui.painter(), at, size::GLYPH, p.disabled);
         });
     }
     if !tooltip.is_empty() {
@@ -2052,14 +2150,17 @@ pub fn searchable_combo(
         state.weak_bg_fill = p.field;
     }
     states.inactive.bg_stroke.color = p.rule;
-    let ink = p.ink;
     let search_id = ui.make_persistent_id((id_salt, "search"));
+    const HEIGHT: f32 = 360.0;
+    // The chevron is drawn once the list is placed, below.
     let combo = egui::ComboBox::from_id_salt(id_salt)
         .width(width)
-        .height(360.0)
+        .height(HEIGHT)
         .selected_text(text)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .icon(move |ui, rect, _visuals, _open| Glyph::ChevronDown.paint(ui.painter(), rect.center(), size::GLYPH, ink));
+        .icon(|_, _, _, _| {});
+    // The search field, the groups' captions and the items.
+    let list = combo_estimate(1 + groups.len() + groups.iter().map(|(_, m)| m.len()).sum::<usize>(), 0.0, HEIGHT) + size::CONTROL_GAP;
     let response = combo
         .show_ui(ui, |ui| {
             *ui.spacing_mut() = spacing.clone();
@@ -2111,6 +2212,8 @@ pub fn searchable_combo(
     *ui.spacing_mut() = spacing;
     *ui.visuals_mut() = visuals;
     alt_down_opens(ui, &response);
+    let at = egui::pos2(response.rect.right() - pad - size::GLYPH / 2.0, response.rect.center().y);
+    combo_glyph(ui, &response, list).paint(ui.painter(), at, size::GLYPH, p.ink);
     // A list closed is searched afresh when it opens again.
     if !egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response)) {
         ui.data_mut(|d| {

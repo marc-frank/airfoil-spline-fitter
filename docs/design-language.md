@@ -313,7 +313,8 @@ narrower than its gutters (a narrow page in the browser) is not drawn.
   derivatives along the arc run counterclockwise, the same whichever end
   the points are listed from; the data's own curvature and the readout
   likewise. With a curve the
-  title is a dropdown (a chevron after it) of the four quantities:
+  title is a dropdown (a drop-down's chevron after it, down closed and
+  up open while its menu opens below) of the four quantities:
   choosing one there changes the comb's too, and the comb's popover
   changes the trace's. Before a fit the channel shows the data's own
   curvature, the one quantity there is, and says "Curvature (κ)" whatever
@@ -606,7 +607,9 @@ the window, at 342 and at 420 with every kind of row showing, and
   Fit spline is a split button: its chevron part, a control's height wide
   at its right, opens a menu of Fit all {n} airfoils and Fit the {k}
   selected airfoils (as the Fit menu's items, each saying why it is not
-  available); the two parts are as wide as the column's controls.
+  available) above it, over the settings (below only where the window
+  leaves no room above), so its chevron points up closed and down open;
+  the two parts are as wide as the column's controls.
   While a fit runs, Fit spline's place holds the
   busy button (`widgets::busy_button`): Cancel on a raised track with how
   far the job is at its right ("12 evaluations", "searching, fit 4",
@@ -648,7 +651,8 @@ In the body:
   profile, its left edge on its arrow's (its right edge where the window
   ends first; downward only where the window leaves no room above, as at
   the smallest window with the log dragged tall). The arrow's chevron
-  points the way its popover opens, up or down, open or closed: where egui
+  is a drop-down's: closed, it points the way its popover opens; open,
+  back toward the arrow. The side is where egui
   places it this frame for the size it had when last shown (a popover
   never shown yet is laid out once, unseen, so the arrow knows). At its
   right end, while View > Trace has a channel on, the chevron that folds
@@ -1270,10 +1274,21 @@ the dash of a checkbox on its 14 box), stroked 1.5 in the current colour
 by `Glyph::paint`, so a theme change recolours them all; the sort arrows
 are filled.
 
-- **Chevrons mean disclosure**: right is closed, down is open. Sideways
-  chevrons fold a side panel toward the edge it folds into. A dropdown's
-  chevron points down; a legend strip arrow's points the way its popover
-  opens (up over the profile, down where there is no room above).
+- **Chevrons**: a disclosure chevron (a folder or search row, a section
+  of the report or a dialog) points right closed and down open. Sideways
+  chevrons fold a side panel toward the edge it folds into; a number
+  field's step chevrons, a submenu's and the log's sort and filter glyphs
+  are their own. A **drop-down's chevron** (a control that opens a menu
+  or list of its own: Fit spline's chevron part, a dropdown, the
+  curvature channel's title, a legend strip arrow) points by where its
+  menu stands (`Glyph::drop_down`): closed, the way the menu will open,
+  down for a menu below the control and up for one above; open, back
+  toward the control, the way the menu folds away (up for a menu below,
+  down for one above). Not available, it shows where it would open. The
+  side is where egui really places the menu (`widgets::menu_above`):
+  open, where it stands; closed, the side the popup's place picks for the
+  size the menu had when last shown, or about its size before it ever
+  was, so the closed chevron never disagrees with the menu that opens.
 - **The funnel filters**: hollow (`Filter`) where a filter can be set,
   filled (`FilterFilled`) where one is; with a slash (`InvertFilter`) it
   inverts, with a cross (`ClearFilter`) it clears.
@@ -1311,7 +1326,7 @@ that takes the `Palette`; none sets colours of its own.
 | Overview ruler | `widgets::overview_ruler`: a 12-wide scroll bar that maps its rows with ticks, worked out once by `widgets::ruler_marks` (the log, section "The log") |
 | Segmented choice (2 to 4 options) | `widgets::segmented`: equal cells in an edge outline, the chosen one ink with a sheet label. Locked or not available: a rule outline, labels in `disabled`, the chosen cell in `edge` with a sheet label, at full strength |
 | Field | `widgets::number_field`, `int_field`, `scientific_field`, `text_field`, `clearable_field`: field fill, rule sides, an edge bottom, step chevrons only under the pointer or with focus. With the keys, the edge all round and the caret, no focus ring, so nothing beside a field is covered (a note under it, as the example under the column popup's Condition) |
-| Dropdown | `widgets::named_combo`: drawn as a field with a chevron, named by its label; with the keys, Space, Enter or Alt+Down opens it (`widgets::alt_down_opens`, also for the searchable one and the curvature channel's title) |
+| Dropdown | `widgets::named_combo`: drawn as a field with a drop-down's chevron (down closed, up open; up closed, down open where egui places the list above for want of room below), named by its label; with the keys, Space, Enter or Alt+Down opens it (`widgets::alt_down_opens`, also for the searchable one and the curvature channel's title) |
 | Checkbox | `widgets::checkbox`: a 14 box with an edge border; checked it is ink with a check in the sheet colour; with the keys, the box's own border shows it: ink round an empty box (as under the pointer), the edge grey round a checked one. Named, with its state, for a screen reader |
 | Focus | Shown as a field shows it, and nothing else: with the keys a control's own border, whole, 1 point (`Line::Thin`), in the edge grey, on the control's edge and inside it, so it covers nothing in the control or beside it; never a ring. `widgets::focus_border` draws it for a control without a border of its own (the primary and busy buttons, over their ink too; icon buttons, the legend strip's toggles and split arrow, tokens and their ×, a number field's chevron and a clearable field's ×, section heads, the report's group heads, the log's heads, the log's focus row and column, rows of the Points table, of the recent files and of the read report, links and disclosures, the message log's button; the report's and the sheet's caption tabs, each a control's height round its word with room either side; a log row's disclosure chevron; the ribbon's misses ("1 missed") and the trace's curvature title, their words with room). The trace's side names and Whole outline, words of its axis under the tick labels, have no room for a border round them: with the keys a 1-point line in the edge grey runs under the word, the border's foot. A control with a border of its own draws that one so: a secondary button, a key button, a chip, a dropdown (as a field: the field fill and the edge all round), the plots' autoscale button, the log's round button. Where the border is the edge grey already it turns ink (a check box's empty box, a segmented choice's and the continuity matrix's outline); where it is ink already the control is raised instead (a chip set apart). A dialog's focused button is its default and shows it by the default's 1.5 border. The temperature slider's handle takes the edge grey for its border. The profile and the trace show none (their keys are their own); the edge of the settings column (egui's grab) shows them by its edge line in the edge grey. What the keys cannot work is not a Tab stop: the scroll bars and the ruler, the rules between regions, the size grip, the log's click areas under its rows and columns. A control Tab reaches in a scrolled column (the settings, the report, a junction popover) is scrolled into view by as little as shows it (`widgets::keys_into_view`); menu items are raised, as under the pointer; egui's own buttons left in the menu bar and the context menus show the keys as pressed |
 | Not available | the control keeps its place: no fill, a rule outline, its value, labels and glyphs in `disabled`; a checked box in `disabled` |

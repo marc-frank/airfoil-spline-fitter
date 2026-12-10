@@ -1659,7 +1659,6 @@ fn quantity_menu(ui: &mut Ui, p: &Palette, id: egui::Id, title: Rect, text: Rect
     // control's edge stays clear of them.
     let hit = Rect::from_min_max(Pos2::new(text.left() - size::CONTROL_GAP, title.top()), Pos2::new(chevron.right() + size::CONTROL_GAP, title.bottom()));
     let response = ui.interact(hit, id.with("quantity"), Sense::click());
-    Glyph::ChevronDown.paint(ui.painter(), chevron.center(), size::GLYPH, if response.hovered() { p.ink } else { p.pencil });
     if response.has_focus() {
         ui.painter().add(crate::widgets::focus_border(p, hit, crate::widgets::control_radius()));
     }
@@ -1676,6 +1675,13 @@ fn quantity_menu(ui: &mut Ui, p: &Palette, id: egui::Id, title: Rect, text: Rect
             }
         }
     });
+    // The chevron once the menu is placed: egui's menu place, below, above
+    // where there is no room.
+    let popup_id = egui::Popup::default_response_id(&response);
+    let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let place = crate::widgets::MenuPlace::below(crate::widgets::MenuPlace::menu_rows(crate::overlays::QUANTITIES.len()));
+    let glyph = Glyph::drop_down(crate::widgets::menu_above(popup_id, open, &response, place), open);
+    glyph.paint(ui.painter(), chevron.center(), size::GLYPH, if response.hovered() { p.ink } else { p.pencil });
     chosen
 }
 

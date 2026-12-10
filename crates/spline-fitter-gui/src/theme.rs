@@ -950,7 +950,11 @@ impl Line {
 /// no emoji.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Glyph {
-    /// Disclosure and dropdown chevrons: down is open, right is closed.
+    /// Chevrons. A disclosure chevron (a folder or search row, a section
+    /// of the report or a dialog) points right closed and down open. A
+    /// drop-down's chevron (a control that opens a menu or list of its
+    /// own) points up or down by where its menu stands, see
+    /// [`Glyph::drop_down`]. Left and right also show and hide panels.
     ChevronDown,
     ChevronUp,
     ChevronRight,
@@ -1011,6 +1015,19 @@ const FUNNEL: &[(f32, f32)] = &[(2.0, 3.0), (14.0, 3.0), (9.5, 8.5), (9.5, 13.0)
 const FUNNEL_PARTS: [&[(f32, f32)]; 2] = [&[(2.0, 3.0), (14.0, 3.0), (9.5, 8.5), (6.5, 8.5)], &[(6.5, 8.5), (9.5, 8.5), (9.5, 13.0), (6.5, 14.5)]];
 
 impl Glyph {
+    /// The chevron of a drop-down whose menu opens upward (above the
+    /// control) or downward, closed or `open`: closed, it points the way
+    /// the menu will open; open, back toward the control, the way the menu
+    /// folds away. So a menu below: down closed, up open; a menu above: up
+    /// closed, down open. A drop-down not available shows it closed.
+    pub fn drop_down(opens_upward: bool, open: bool) -> Glyph {
+        if opens_upward != open {
+            Glyph::ChevronUp
+        } else {
+            Glyph::ChevronDown
+        }
+    }
+
     /// The grid the paths are drawn on.
     fn grid(self) -> f32 {
         if matches!(self, Glyph::Check | Glyph::Dash) {
@@ -1119,6 +1136,16 @@ mod tests {
 
     fn hex_of(c: Color32) -> String {
         format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
+    }
+
+    /// A drop-down's chevron: closed, the way its menu opens; open, back
+    /// toward the control.
+    #[test]
+    fn a_drop_downs_chevron_points_by_its_menu() {
+        assert_eq!(Glyph::drop_down(false, false), Glyph::ChevronDown, "below, closed");
+        assert_eq!(Glyph::drop_down(false, true), Glyph::ChevronUp, "below, open");
+        assert_eq!(Glyph::drop_down(true, false), Glyph::ChevronUp, "above, closed");
+        assert_eq!(Glyph::drop_down(true, true), Glyph::ChevronDown, "above, open");
     }
 
     /// The greys of the design's table, light and dark, at temperature 0.

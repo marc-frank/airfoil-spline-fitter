@@ -1268,6 +1268,11 @@ Python results), and differs on purpose where the behaviour was a defect:
   tick label that would overlap another is left out.
 - Ctrl+Enter fits (also from a field you are typing in: the typed value
   counts), Esc cancels a running fit; Python had no keys for either.
+- A drop-down's chevron (a combo box, Fit spline's chevron part, the
+  legend strip's arrows, the curvature channel's title) points by where
+  its menu stands: closed, the way the menu opens (down below the
+  control, up above it); open, back toward the control. Python's combo
+  boxes always showed `chevron_down`.
 - The sidebar hides to a rail (the chevron in its head, View > Sidebar or
   Ctrl+B), the explorer's log to the status line (the chevron at the right
   end of its top row, or Ctrl+Shift+E); the

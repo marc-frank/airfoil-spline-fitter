@@ -6900,7 +6900,7 @@ fn every_control_shows_the_keys_as_a_field_does() {
                 let mut tab = 0;
                 w::caption_tabs(ui, &p, &mut tab, &["Report", "Points"]);
             });
-            w::split_primary_button(ui, &p, "Fit spline", "Ctrl+Enter", 200.0, true, "More", true);
+            w::split_primary_button(ui, &p, "Fit spline", "Ctrl+Enter", 200.0, true, "More", true, w::MenuPlace::below(0.0), |_, _| {});
             w::busy_button(ui, &p, 200.0, "2 of 4", Some(0.5), false);
             w::push_button(ui, &p, true, "Reset");
             w::key_button(ui, &p, "Open airfoil", "Ctrl+O", 200.0);
@@ -8242,9 +8242,14 @@ fn the_trace_draws_a_fit() {
     shot(&mut h, "t_fitted_data_curvature");
     // The curvature channel's title chooses the quantity, the comb's.
     let (_, title, _) = h.state().trace.drawn.channels[1];
+    // Its chevron a drop-down's (`Glyph::drop_down`): the menu opens
+    // below, down closed, up open.
+    assert_eq!(chevron_points_up(&h, title), Some(false), "closed: down, the way the menu opens");
     click_at(&mut h, title.left() + 44.0 + 30.0, title.center().y);
     h.run_steps(2);
     let item = rects_of(&h, crate::overlays::QUANTITIES[1]).into_iter().next().expect("the quantities' menu");
+    assert!(item.top() >= title.bottom() - 0.5, "the menu {item:?} under the title {title:?}");
+    assert_eq!(chevron_points_up(&h, title), Some(true), "open: up, back toward the title");
     assert!(h.state().probe.pinned().is_none(), "the click opens the menu, it pins nothing");
     shot(&mut h, "t_quantity_menu");
     click_at(&mut h, item.center().x, item.center().y);
@@ -12442,12 +12447,14 @@ fn chevron_points_up(h: &Harness<'static, App>, arrow: egui::Rect) -> Option<boo
 }
 
 /// The owner's request of 2026-12-09: the legend strip's arrows point the
-/// way their popovers open. Up, as the popovers open over the profile; at
-/// the smallest window with the log dragged as tall as it goes the strip
-/// stands near the top, the Curvature comb's popover has no room above and
-/// opens downward, and its arrow points down, before it was ever opened,
-/// while it is open and after; the others still open upward and point up.
-/// With the log back at its share, the comb's arrow points up again.
+/// way their popovers open, and of 2026-12-10: open, back toward the
+/// arrow (a drop-down's chevron, `Glyph::drop_down`). Up closed, down
+/// open, as the popovers open over the profile; at the smallest window
+/// with the log dragged as tall as it goes the strip stands near the top,
+/// the Curvature comb's popover has no room above and opens downward, and
+/// its arrow points down before it was ever opened and after, up while it
+/// is open; the others still open upward. With the log back at its share,
+/// the comb's arrow points up again.
 #[test]
 fn the_legend_arrows_point_the_way_their_popovers_open() {
     let arrows = [
@@ -12479,7 +12486,7 @@ fn the_legend_arrows_point_the_way_their_popovers_open() {
             } else {
                 assert!(popover.bottom() <= arrow.top() + 0.5, "{label}: {popover:?} over {arrow:?}");
             }
-            assert_eq!(chevron_points_up(h, arrow), Some(!down), "{label} open, down {down}");
+            assert_eq!(chevron_points_up(h, arrow), Some(down), "{label} open, down {down}");
             shot(h, &format!("legend_arrow_{id}_{}", if downward.is_empty() { "share" } else { "tall_log" }));
             click_at(h, arrow.center().x, arrow.center().y);
             h.run_steps(3);
@@ -12939,4 +12946,67 @@ fn saving_splines_asks_before_replacing_files() {
     h.run_steps(2);
     assert_eq!(h.state().status, format!("Saved 3 splines to {}", dir.path().display()));
     assert_ne!(std::fs::read_to_string(&old).unwrap(), "old", "replaced");
+}
+
+/// The owner's request of 2026-12-10: every drop-down's chevron points by
+/// where its menu really stands (`Glyph::drop_down`): closed, the way the
+/// menu will open; open, back toward the control, the way it folds away.
+/// Fit spline's chevron opens its menu above it: up closed, down open.
+/// The log's Log view dropdown with the log dragged tall stands near the
+/// top and its list opens below: down closed, up open; with the log at
+/// its least in a short window it stands near the bottom, egui places the
+/// list above for want of room, and the chevron is up closed, down open,
+/// also before the list was ever shown.
+#[test]
+fn drop_down_chevrons_point_by_their_menus() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    // Whether the menu stands above the control, and the chevron's way
+    // (up or not) in the control's chevron part `arrow`.
+    fn check(h: &mut Harness<'static, App>, what: &str, control: egui::Rect, arrow: egui::Rect, menu: &dyn Fn(&Harness<'static, App>) -> Option<egui::Rect>, above: bool, name: &str) {
+        assert!(menu(h).is_none(), "{what}: closed");
+        assert_eq!(chevron_points_up(h, arrow), Some(above), "{what} closed: the way it opens, above {above}");
+        shot(h, &format!("{name}_closed"));
+        click_at(h, arrow.center().x, arrow.center().y);
+        h.run_steps(4);
+        let placed = menu(h).unwrap_or_else(|| panic!("{what}: open"));
+        if above {
+            assert!(placed.bottom() <= control.top() + 0.5, "{what}: {placed:?} over {control:?}");
+        } else {
+            assert!(placed.top() >= control.bottom() - 0.5, "{what}: {placed:?} under {control:?}");
+        }
+        assert_eq!(chevron_points_up(h, arrow), Some(!above), "{what} open: back toward the control, above {above}");
+        shot(h, &format!("{name}_open"));
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        assert!(menu(h).is_none(), "{what}: closed again");
+        assert_eq!(chevron_points_up(h, arrow), Some(above), "{what} closed again");
+    }
+    // Fit spline's chevron: its menu above it.
+    let mut h = harness();
+    for code in ["2412", "0012"] {
+        h.state_mut().new_naca_airfoil(code, 41, true);
+        h.run_steps(2);
+    }
+    h.run_steps(2);
+    let (fit, arrow) = (h.get_by_role_and_label(Role::Button, "Fit spline").rect(), h.get_by_label(crate::sidebar::FIT_MORE).rect());
+    let menu = |h: &Harness<'static, App>| h.query_by_label("Fit all 2 airfoils").map(|n| n.rect());
+    check(&mut h, "Fit spline's chevron", fit.union(arrow), arrow, &menu, true, "dropdown_fit_spline");
+    // Log view: its list below with the log tall, above with the log at
+    // its least in a short window.
+    for (tall, above) in [(true, false), (false, true)] {
+        let mut h = harness_of(880.0, 420.0);
+        h.state_mut().log_height = Some(if tall { 10_000.0 } else { 0.0 });
+        h.state_mut().new_naca_airfoil("2412", 41, true);
+        h.run_steps(4);
+        let combo = h.get_by_role_and_label(Role::ComboBox, "Log view").rect();
+        let arrow = egui::Rect::from_min_max(egui::pos2(combo.right() - crate::theme::size::CONTROL_HEIGHT, combo.top()), combo.max);
+        // The list: its items other than the one shown in the control.
+        let list = move |h: &Harness<'static, App>| {
+            let items: Vec<egui::Rect> = ["Columns", "Chart"].iter().flat_map(|l| rects_of(h, l)).filter(|r| !r.intersects(combo)).collect();
+            items.into_iter().reduce(|a, b| a.union(b))
+        };
+        let name = if tall { "dropdown_log_view_below" } else { "dropdown_log_view_above" };
+        check(&mut h, &format!("Log view, log tall {tall}"), combo, arrow, &list, above, name);
+    }
 }

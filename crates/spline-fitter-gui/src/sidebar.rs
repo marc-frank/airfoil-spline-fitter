@@ -1161,22 +1161,23 @@ Off: every junction has the Continuity set.";
             // with why it is not available; with no project there are none.
             let more_ready = !self.projects.airfoils().is_empty();
             let more_tip = if more_ready { FIT_MORE } else { "Fit all or the selected airfoils: open an airfoil first (Ctrl+O)" };
-            let (fit, more) = widgets::split_primary_button(ui, &p, "Fit spline", "Ctrl+Enter", reach, ready, FIT_MORE, more_ready);
+            let (all, selected) = (self.fit_all_label(), self.fit_selected_label());
+            let entries = [(all.as_str(), ""), (selected.as_str(), "")];
+            let (fit, more) = widgets::split_primary_button(ui, &p, "Fit spline", "Ctrl+Enter", reach, ready, FIT_MORE, more_ready, FIT_MORE_PLACE, |ui, more| {
+                widgets::alt_down_opens(ui, more);
+                egui::Popup::menu(more)
+                    .style(crate::app::menu_items_style(&p))
+                    .align(FIT_MORE_PLACE.align)
+                    .align_alternatives(FIT_MORE_PLACE.alternatives.unwrap_or_default())
+                    .show(|ui| {
+                        let m = crate::app::MenuLayout::of(ui, &entries);
+                        self.fit_airfoils_items(ui, &p, &m, (entries[0], entries[1]));
+                    });
+            });
             if fit.on_hover_text(tip).clicked() {
                 self.on_fit();
             }
-            let more = more.on_hover_text(more_tip);
-            widgets::alt_down_opens(ui, &more);
-            let (all, selected) = (self.fit_all_label(), self.fit_selected_label());
-            let entries = [(all.as_str(), ""), (selected.as_str(), "")];
-            egui::Popup::menu(&more)
-                .style(crate::app::menu_items_style(&p))
-                .align(egui::RectAlign::TOP_END)
-                .align_alternatives(&[egui::RectAlign::BOTTOM_END])
-                .show(|ui| {
-                    let m = crate::app::MenuLayout::of(ui, &entries);
-                    self.fit_airfoils_items(ui, &p, &m, (entries[0], entries[1]));
-                });
+            more.on_hover_text(more_tip);
         }
         rows.extend(form.rows);
     }
@@ -1263,6 +1264,15 @@ impl crate::fitting::Running {
         }
     }
 }
+
+/// Where Fit spline's chevron opens its menu: above it, over the
+/// settings, its right edge on the button's; below where the window
+/// leaves no room above.
+const FIT_MORE_PLACE: widgets::MenuPlace = widgets::MenuPlace {
+    align: egui::RectAlign::TOP_END,
+    alternatives: Some(&[egui::RectAlign::BOTTOM_END]),
+    estimate: widgets::MenuPlace::menu_rows(2),
+};
 
 /// The tooltip of Fit spline's chevron, and its name for assistive tools.
 pub(crate) const FIT_MORE: &str = "Fit all the airfoils or the selected ones";

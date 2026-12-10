@@ -2572,24 +2572,13 @@ pub fn settings_open(ctx: &egui::Context, id: &str) -> bool {
 /// above with its right edge on the arrow's, then below, then beside.
 const POPOVER_ALIGN: egui::RectAlign = egui::RectAlign::TOP_START;
 
-/// Whether the popover `popup_id` of the arrow `arrow` opens upward this
-/// frame, so its chevron points the way it opens: the place egui gives it
-/// (the side it picks for the size the popover had when last shown, moved
-/// into the window as every area is) has its middle above the arrow's.
-/// Before it was first shown its size is unknown and egui places it as a
-/// point, as here.
-fn popover_opens_upward(popup_id: egui::Id, arrow: &egui::Response) -> bool {
-    let popup = egui::Popup::new(popup_id, arrow.ctx.clone(), arrow, arrow.layer_id).align(POPOVER_ALIGN);
-    let Some(anchor) = popup.get_anchor_rect() else {
-        return true;
-    };
-    let placed = popup.get_popup_rect().unwrap_or_else(|| popup.get_best_align().align_rect(&anchor, egui::Vec2::ZERO, 0.0));
-    // An area is kept inside the window, unless it is taller.
-    let window = arrow.ctx.content_rect();
-    let spare = (placed.height() - window.height()).max(0.0);
-    let top = placed.top().min(window.bottom() + spare - placed.height()).max(window.top() - spare);
-    // Beside the arrow and centred on it, it opens neither way: up, as set.
-    top + placed.height() / 2.0 <= anchor.center().y + 0.5
+/// Whether the popover `popup_id` of the arrow `arrow` stands above it
+/// (`open`, where it is) or opens upward, so its chevron points by it
+/// ([`widgets::menu_above`]). Before it was first shown its size is
+/// unknown and egui places it as a point, as here.
+fn popover_above(popup_id: egui::Id, open: bool, arrow: &egui::Response) -> bool {
+    let place = widgets::MenuPlace { align: POPOVER_ALIGN, alternatives: None, estimate: 0.0 };
+    widgets::menu_above(popup_id, open, arrow, place)
 }
 
 /// A toggle of the legend strip with a popover of settings above it;
@@ -2620,7 +2609,7 @@ fn split_toggle(
         // which would take that place and close it.
         let popup_id = egui::Id::unique(id);
         let mut open = settings_open(ui.ctx(), id);
-        let arrow = widgets::legend_arrow(ui, p, *on && live, open, arrow_tip, right, |arrow| popover_opens_upward(popup_id, arrow));
+        let arrow = widgets::legend_arrow(ui, p, *on && live, open, arrow_tip, right, |arrow| popover_above(popup_id, open, arrow));
         if arrow.clicked() {
             open = !open;
         }
