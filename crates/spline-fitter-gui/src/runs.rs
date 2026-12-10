@@ -336,7 +336,7 @@ impl Matcher<'_> {
     }
 
     /// Whether a row that has nothing but a name shows (an airfoil not
-    /// fitted, in Group by airfoil): the words of the filter text and the
+    /// fitted, a row of its own): the words of the filter text and the
     /// filter of column `name` decide, inverted as the rest; the
     /// comparisons and the other columns' filters are of values it has
     /// none of, and leave it shown.

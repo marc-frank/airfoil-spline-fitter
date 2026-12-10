@@ -630,9 +630,12 @@ impl App {
             Some(i) => file.searches[i] = Arc::new(search),
             None => file.searches.push(Arc::new(search)),
         }
-        // The fit of the airfoil on screen is the one shown.
+        // The fit of the airfoil on screen is the one shown, and its
+        // airfoil's folder opens to list the search (closed, standing for
+        // that fit).
         if self.projects.of_current(airfoil) {
             self.projects.shown_run = ended_on;
+            self.toggle_airfoil(airfoil, true);
         }
         self.projects.modified = true;
         self.projects.touch();

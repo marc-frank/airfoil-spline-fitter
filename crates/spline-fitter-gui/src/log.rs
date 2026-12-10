@@ -29,7 +29,7 @@ use crate::widgets::{self, RulerMark, RulerTick};
 pub const NO_PROJECT_HINT: &str = "Every fit is kept here as a run, to compare, reload and save as a project.";
 /// What it says where the filters hide every run.
 pub const NO_MATCH_HINT: &str = "No run matches these filters.";
-/// The same, grouped by airfoil.
+/// The same, where the airfoils are rows (the Rows and the Columns views).
 pub const NO_AIRFOIL_MATCH_HINT: &str = "No airfoil matches these filters.";
 /// What the empty chart says.
 pub const CHART_EMPTY_HINT: &str = "Each run is a point here. Fit the airfoil to plot the first.";
@@ -99,8 +99,8 @@ pub(crate) enum RowKind {
     Search { open: bool },
     /// A run of an open search.
     InSearch,
-    /// An airfoil (Group by airfoil), its runs and searches shown below it
-    /// when open; `runs`: it has runs to open to.
+    /// An airfoil, its runs and searches shown below it (in the Columns
+    /// view, after it) when open; `runs`: it has runs to open to.
     Airfoil { open: bool, runs: bool },
 }
 
@@ -123,7 +123,7 @@ pub(crate) struct Table {
     /// fit of an open search or a run of an open airfoil, 2 for a fit of
     /// an open search of an open airfoil.
     depths: Vec<u8>,
-    /// The rows are grouped by airfoil.
+    /// The rows are grouped by airfoil (the Rows and the Columns views).
     pub grouped: bool,
     /// Grouped: the airfoils shown, and those of the project.
     pub airfoils_shown: usize,
@@ -275,7 +275,7 @@ fn airfoil_run_cell(runs: usize) -> (Cell, String) {
     (Cell::Keyed(runs as f64, text.clone()), text)
 }
 
-/// The cells of an airfoil's row (Group by airfoil): its run count, its
+/// The cells of an airfoil's row: its run count, its
 /// name, and its best run's Max deviation and Control points (`best`, that
 /// run's cells); every other cell blank, as it sums its runs up.
 fn airfoil_cells(runs: usize, name: &str, best: Option<&[(Cell, String)]>) -> Vec<(Cell, String)> {
@@ -314,7 +314,7 @@ pub(crate) enum Source {
     Run(std::sync::Weak<Run>, Option<std::sync::Weak<ProjectAirfoil>>),
     /// A search, the fit it shows and its airfoil.
     Search(std::sync::Weak<Search>, Option<std::sync::Weak<Run>>, Option<std::sync::Weak<ProjectAirfoil>>),
-    /// An airfoil (Group by airfoil), how many runs it has and its best.
+    /// An airfoil, how many runs it has and its best.
     Airfoil(std::sync::Weak<ProjectAirfoil>, usize, Option<std::sync::Weak<Run>>),
 }
 
@@ -687,8 +687,9 @@ impl App {
     /// count and the tokens say. The runs of their own and the tolerance
     /// searches that pass the filters, sorted; below an open search, its
     /// runs that pass the filters, sorted the same way. A search shows when
-    /// it or one of its runs passes the filters. Grouped by airfoil
-    /// ([`crate::explorer::ExplorerState::grouped`]), a row an airfoil,
+    /// it or one of its runs passes the filters. Grouped by airfoil (the
+    /// Rows and the Columns views,
+    /// [`crate::explorer::ExplorerState::grouped`]), a row an airfoil,
     /// sorted by its own cells, and below an open one those rows of its
     /// airfoil; an airfoil shows when one of its rows does, or, without
     /// runs, when its name passes the filters.
@@ -928,16 +929,20 @@ impl App {
         let places = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
         // Per column, in one pass along the rows (each row's cells are
         // together): whether every cell holding something holds a number,
-        // and whether the rows say different things.
+        // and whether the runs say different things (an airfoil's row,
+        // blank but for what sums its runs up, is not compared).
         let mut numeric = vec![!built.rows.is_empty(); COLUMNS.len()];
         let mut differs = vec![false; COLUMNS.len()];
         let mut before: Option<&Cells> = None;
-        for (_, cells) in &built.rows {
+        for (row, cells) in &built.rows {
+            let compared = !matches!(row, Row::Airfoil(_));
             for (c, (cell, text)) in cells.iter().enumerate() {
                 numeric[c] &= cell.is_none() || cell.is_number();
-                differs[c] |= before.is_some_and(|b| b[c].1 != *text);
+                differs[c] |= compared && before.is_some_and(|b| b[c].1 != *text);
             }
-            before = Some(cells);
+            if compared {
+                before = Some(cells);
+            }
         }
         // An airfoil's row wears its best run's lamp, but F8 goes to the
         // run itself.
@@ -1079,8 +1084,8 @@ impl App {
     }
 
     /// The row of the shown run: its own, or the nearest row listed that
-    /// it stands inside: the closed search it is a fit of, or grouped, its
-    /// airfoil's. Grouped, with no run shown, the shown airfoil's row.
+    /// it stands inside: the closed search it is a fit of, or its closed
+    /// airfoil's. With no run shown, the shown airfoil's row.
     pub(crate) fn shown_place(&self, table: &Table) -> Option<usize> {
         let at = |row: Row| table.places.get(&row).copied();
         let Some(number) = self.projects.shown_run else {
@@ -1289,12 +1294,14 @@ impl App {
         }
     }
 
-    /// What the log says in place of rows, if anything: no runs, with the
-    /// airfoil to fit; or filters that hide every run.
+    /// What the log says where its rows end, if anything: no runs, with
+    /// the airfoil to fit (under the airfoils' rows, not fitted); or filters
+    /// that hide every run.
     fn empty_log(&self, table: &Table) -> Option<String> {
-        // Grouped by airfoil, the airfoils not fitted are rows of their own.
-        if table.grouped && !self.explorer.chart && self.projects.airfoils().len() > 0 {
-            return table.rows.is_empty().then(|| NO_AIRFOIL_MATCH_HINT.to_string());
+        // The airfoils not fitted are rows of their own (not in the Chart).
+        let airfoil_rows = table.grouped && self.projects.airfoils().len() > 0;
+        if airfoil_rows && table.rows.is_empty() {
+            return Some(NO_AIRFOIL_MATCH_HINT.to_string());
         }
         if self.projects.runs().is_empty() {
             return Some(match &self.airfoil {
@@ -1302,7 +1309,7 @@ impl App {
                 None => NO_PROJECT_HINT.to_string(),
             });
         }
-        table.rows.is_empty().then(|| NO_MATCH_HINT.to_string())
+        (!airfoil_rows && table.rows.is_empty()).then(|| NO_MATCH_HINT.to_string())
     }
 
     /// The empty log's sentence in `rect`, and where filters hide every
@@ -1388,7 +1395,7 @@ impl App {
         };
         let filters = &self.explorer.filters;
         let runs = match (table.grouped, filters.is_set()) {
-            // Grouped: the airfoils shown, then the runs.
+            // The airfoils shown, then the runs.
             (true, set) => format!(
                 "{}{}, {}",
                 if set { format!("{} of ", grouped(table.airfoils_shown)) } else { String::new() },
@@ -1698,8 +1705,8 @@ impl App {
         self.ungroup_rows(was);
     }
 
-    /// Rows that were grouped by airfoil and are not any more (Group by
-    /// airfoil off, or the Columns or the Chart view): an airfoil's row in the
+    /// Rows that were grouped by airfoil and are not any more (the Chart
+    /// view, which shows runs): an airfoil's row in the
     /// selection, or as the current or the anchor row, becomes the row of
     /// the run it showed, its best (its search's where the log lists the
     /// search and not the fit), or goes where the airfoil has no run. So
@@ -1747,20 +1754,6 @@ impl App {
     pub fn set_only_differences(&mut self, on: bool) {
         self.explorer.only_differences = on;
         self.store.set_bool("explorer/only_differences", on);
-    }
-
-    /// Groups the rows by airfoil (Runs > Group by airfoil), or not; kept
-    /// between sessions.
-    pub fn set_group_by_airfoil(&mut self, on: bool) {
-        let was = self.explorer.grouped();
-        self.explorer.group = on;
-        self.ungroup_rows(was);
-        self.store.set_bool("explorer/group", on);
-        // The shown run's airfoil opens, so its row stays in view.
-        if let Some(n) = self.projects.shown_run {
-            self.open_to(Row::Run(n));
-        }
-        self.explorer.reveal = true;
     }
 
     /// Draws the airfoils' profiles in the log, or not; kept between
@@ -2115,9 +2108,11 @@ impl App {
         let last = order.len() - 1;
         let current = self.explorer.current.and_then(|c| order.iter().position(|x| *x == c));
         // Right opens the current search or airfoil, Left closes it (or,
-        // on a row inside one, goes up to it).
-        let (right, left) = ui.input(|i| (i.key_pressed(Key::ArrowRight), i.key_pressed(Key::ArrowLeft)));
-        if let (false, Some(c), true) = (columns_view, current, right || left) {
+        // on a row inside one, goes up to it); in the Columns view, whose
+        // runs go across, Down and Up.
+        let (opens, closes) = if columns_view { (Key::ArrowDown, Key::ArrowUp) } else { (Key::ArrowRight, Key::ArrowLeft) };
+        let (right, left) = ui.input(|i| (i.key_pressed(opens), i.key_pressed(closes)));
+        if let (Some(c), true) = (current, right || left) {
             let open = match order[c] {
                 Row::Search(search) => Some(self.explorer.expanded.contains(&search)),
                 Row::Airfoil(key) if self.projects.runs().iter().any(|r| r.airfoil == key) => Some(self.explorer.open_airfoils.contains(&key)),
@@ -2133,8 +2128,8 @@ impl App {
                 return None;
             }
             if left {
-                // Up: a fit to its search; grouped, a run or search of its
-                // own to its airfoil.
+                // Up: a fit to its search, a run or search of its own to
+                // its airfoil.
                 let up = match order[c] {
                     Row::Run(number) => self.projects.run(number).map(|r| r.search.map_or(Row::Airfoil(r.airfoil), Row::Search)),
                     Row::Search(s) => self.projects.search(s).map(|s| Row::Airfoil(s.airfoil)),
@@ -2316,7 +2311,8 @@ impl App {
 
     /// The rows view: the gutter, the pinned Run and Airfoil columns and
     /// the other columns, under their heads, the overview ruler at the
-    /// right. Only the rows in view are drawn. Where its rows are drawn.
+    /// right. Only the rows in view are drawn. Where the rows leave room
+    /// below them (all of it without rows), for the empty log's sentence.
     fn rows_view(&mut self, ui: &mut Ui, area: Rect, table: &Rc<Table>) -> Rect {
         let p = self.palette.clone();
         let (pinned, rest) = self.explorer.shown_columns();
@@ -2606,14 +2602,16 @@ impl App {
                 self.load_settings(order[i]);
             }
         }
-        Rect::from_min_max(egui::pos2(area.left(), body.top()), area.max)
+        let below = (body.top() + rows as f32 * ROW - drawn.y).clamp(body.top(), area.bottom());
+        Rect::from_min_max(egui::pos2(area.left(), below), area.max)
     }
 
     /// The Columns view: a column per run and a row per column of the log, the
     /// runs' numbers in a head row and the rows' names at the left, both
     /// in view while the rest scrolls. Rows that agree in every run shown
     /// are in pencil, rows that differ in ink; "Only differences" hides
-    /// the first. Where its cells are drawn.
+    /// the first. Where the columns leave room right of them (all of the
+    /// cells' box without columns), for the empty log's sentence.
     fn columns_view(&mut self, ui: &mut Ui, area: Rect, table: &Rc<Table>) -> Rect {
         let p = self.palette.clone();
         let (pinned, rest) = self.explorer.shown_columns();
@@ -2638,8 +2636,10 @@ impl App {
         let corner = widgets::checkbox_width(ui, "Only differences") + 2.0 * size::CELL_PADDING;
         let names = settings.iter().map(|&c| widths.names[c] + HEAD_EXTRA).fold(corner, f32::max).ceil();
         // A run's column: its widest cell (the profile in the Airfoil row),
-        // its number in bold with its lamp, and 12 between columns. The
-        // cells are measured once; which rows show only picks among them.
+        // its number in bold with its lamp (a folder's, an airfoil's or a
+        // search's, with its chevron before it), and 12 between columns.
+        // The cells are measured once; which rows show only picks among
+        // them.
         let key = (ui.ctx().pixels_per_point().to_bits(), settings.clone(), profiles);
         let kept = table.lefts.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, l)| l.clone());
         let lefts = kept.unwrap_or_else(|| {
@@ -2648,8 +2648,9 @@ impl App {
             let mut lefts = Vec::with_capacity(table.rows.len() + 1);
             let mut at = 0.0;
             lefts.push(at);
-            for widths in cells.chunks_exact(n) {
-                let head = widths[RUN_COLUMN] + 2.0 * (size::LAMP + size::CONTROL_GAP);
+            for (i, widths) in cells.chunks_exact(n).enumerate() {
+                let chevron = if table.kinds[i].opens() { size::ROW_CHEVRON + size::CONTROL_GAP } else { 0.0 };
+                let head = widths[RUN_COLUMN] + chevron + 2.0 * (size::LAMP + size::CONTROL_GAP);
                 let widest = settings.iter().map(|&c| if c == AIRFOIL_COLUMN && profiles { widths[c].max(size::PROFILE[0]) } else { widths[c] }).fold(head, f32::max);
                 at += (widest + size::RUN_COLUMN_GAP).ceil();
                 lefts.push(at);
@@ -2758,7 +2759,8 @@ impl App {
                             let [pw, ph] = size::PROFILE;
                             let left = rect.center().x - crate::profiles::width(&outline) / 2.0;
                             let profile = Rect::from_min_size(egui::pos2(left, rect.top() + size::CONTROL_GAP), egui::vec2(pw, ph));
-                            crate::profiles::paint(ui.painter(), profile, &outline, if shown == Some(i) { p.ink } else { p.pencil });
+                            let own = shown == Some(i) && !matches!(id, Row::Airfoil(_));
+                            crate::profiles::paint(ui.painter(), profile, &outline, if own { p.ink } else { p.pencil });
                         }
                         ui.painter().text(egui::pos2(rect.center().x, rect.bottom() - ROW / 2.0), egui::Align2::CENTER_CENTER, text, font.clone(), color);
                     } else {
@@ -2792,10 +2794,13 @@ impl App {
         // A right-click on a run's column: the row menu.
         self.row_context_menu(&response, &|q: egui::Pos2| run_at(q.x, drawn.x).map(|i| table.order[i]), table);
         // The head row: the runs' numbers, the shown run's in bold under an
-        // ink bar, each with its lamp.
+        // ink bar, each with its lamp; a folder (an airfoil, its run count
+        // in pencil, or a search) with its chevron before its name, which
+        // opens it to its runs, as columns after it.
         let painter = ui.painter().with_clip_rect(heads.intersect(ui.clip_rect()));
         let first = lefts.partition_point(|&x| x <= drawn.x).saturating_sub(1).min(runs);
         let end = lefts.partition_point(|&x| x < drawn.x + viewport.width()).min(runs);
+        let mut toggle: Option<(Row, bool)> = None;
         for i in first..end {
             let (id, cells) = &table.rows[i];
             let rect = Rect::from_min_max(egui::pos2(viewport.left() + lefts[i] - drawn.x, head.top()), egui::pos2(viewport.left() + lefts[i + 1] - drawn.x, head.bottom()));
@@ -2807,8 +2812,41 @@ impl App {
             if shown == Some(i) {
                 painter.rect_filled(Rect::from_min_size(rect.min, egui::vec2(rect.width(), size::SHOWN_BAR)), 0.0, p.ink);
             }
-            let f = if shown == Some(i) { bold.clone() } else { font.clone() };
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER, &cells[RUN_COLUMN].1, f, p.ink);
+            // The shown run's own column in bold; a folder it stands inside
+            // wears the bar only.
+            let airfoil_row = matches!(id, Row::Airfoil(_));
+            let f = if shown == Some(i) && !airfoil_row { bold.clone() } else { font.clone() };
+            let color = if airfoil_row { p.pencil } else { p.ink };
+            let opens = match table.kinds[i] {
+                RowKind::Search { open } => Some((open, "search")),
+                RowKind::Airfoil { open, runs: true } => Some((open, "airfoil")),
+                _ => None,
+            };
+            match opens {
+                Some((open, what)) => {
+                    let galley = painter.layout_no_wrap(cells[RUN_COLUMN].1.clone(), f, color);
+                    let group = size::ROW_CHEVRON + size::CONTROL_GAP + galley.size().x;
+                    let left = (rect.center().x - group / 2.0).round();
+                    let centre = egui::pos2(left + size::ROW_CHEVRON / 2.0, rect.center().y);
+                    let hit = Rect::from_center_size(centre, egui::vec2(size::ROW_CHEVRON + size::CONTROL_GAP, HEAD)).intersect(heads);
+                    let chevron = ui.interact(hit, grid.with(("open_column", id)), Sense::click());
+                    let glyph = if open { Glyph::ChevronDown } else { Glyph::ChevronRight };
+                    glyph.paint(&painter, centre, size::ROW_CHEVRON, if chevron.hovered() { p.ink } else { p.pencil });
+                    if chevron.has_focus() {
+                        let around = Rect::from_center_size(centre, egui::vec2(size::ROW_CHEVRON, HEAD - 2.0 * size::CONTROL_GAP)).intersect(hit);
+                        painter.add(widgets::focus_border(&p, around, widgets::control_radius()));
+                    }
+                    let x = left + size::ROW_CHEVRON + size::CONTROL_GAP;
+                    painter.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, color);
+                    let tip = if open { format!("Hide the runs of this {what} (Up)") } else { format!("Show the runs of this {what} (Down)") };
+                    if chevron.on_hover_text(tip).clicked() {
+                        toggle = Some((*id, !open));
+                    }
+                }
+                None => {
+                    painter.text(rect.center(), egui::Align2::CENTER_CENTER, &cells[RUN_COLUMN].1, f, color);
+                }
+            }
             if let Some(lamp) = table.lamps[i] {
                 let color = if lamp.alert() { p.alert } else { p.pencil };
                 lamp.glyph().paint(&painter, egui::pos2(rect.left() + size::RUN_COLUMN_GAP / 2.0 + size::LAMP / 2.0, rect.center().y), size::LAMP, color);
@@ -2868,14 +2906,24 @@ impl App {
         let away = newest.filter(|&i| self.explorer.follow.state == Following::Away && !in_view(i));
         let glyph = away.map(|i| if lefts[i] < offset.x { Glyph::ArrowLeft } else { Glyph::ArrowRight });
         self.new_runs_button(ui, &p, grid.with("follow"), viewport, true, glyph, (content.x - viewport.width()).max(0.0));
-        table_focus_target(ui, clicked.is_some());
-        if let Some((i, modifiers)) = clicked {
-            self.click_run(order[i], order, modifiers);
+        table_focus_target(ui, clicked.is_some() || toggle.is_some());
+        if let Some((row, open)) = toggle {
+            match row {
+                Row::Search(search) => self.toggle_search(search, open),
+                Row::Airfoil(key) => self.toggle_airfoil(key, open),
+                Row::Run(_) => {}
+            }
+            self.explorer.current = Some(row);
+        } else {
+            if let Some((i, modifiers)) = clicked {
+                self.click_run(order[i], order, modifiers);
+            }
+            if let Some(i) = double {
+                self.load_settings(order[i]);
+            }
         }
-        if let Some(i) = double {
-            self.load_settings(order[i]);
-        }
-        viewport
+        let after = (viewport.left() + content.x - drawn.x).clamp(viewport.left(), viewport.right());
+        Rect::from_min_max(egui::pos2(after, viewport.top()), viewport.max)
     }
 
     /// A column's head (in the Columns view, a row's name): its name on up to two
@@ -3077,7 +3125,7 @@ impl App {
         for (cells, airfoil) in runs.into_iter().chain(searches) {
             offer(&cells, airfoil, others.matches(&cells));
         }
-        // Grouped by airfoil, an airfoil not fitted is a row of its name,
+        // An airfoil not fitted is a row of its name (not in the Chart),
         // which the Airfoil column filters (and nothing else does).
         if column == AIRFOIL_COLUMN && self.explorer.grouped() {
             let fitted: HashSet<AirfoilKey> = self.projects.runs().iter().map(|r| r.airfoil).collect();

@@ -84,8 +84,8 @@ impl Deleted {
 }
 
 /// A row of the run table: a run (a run of its own or a fit of a search),
-/// or a tolerance search, by its number; grouped by airfoil (Runs > Group
-/// by airfoil), an airfoil, by its key.
+/// or a tolerance search, by its number; or an airfoil, by its key, the
+/// folder of its runs and searches in the Rows and the Columns views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Row {
     Run(u32),
@@ -183,8 +183,8 @@ impl Projects {
 
     /// The best run of an airfoil ([`best_run`]): the one that keeps
     /// closest to its points, of the smallest max deviation. The fits of
-    /// its searches count, as fits of the airfoil. What its row in Group by
-    /// airfoil shows, and a click on that row shows.
+    /// its searches count, as fits of the airfoil. What its row in the log
+    /// shows, and a click on that row shows.
     pub fn best_run_of(&self, airfoil: AirfoilKey) -> Option<&Run> {
         best_run(self.runs().iter().map(|r| &**r).filter(|r| r.airfoil == airfoil))
     }
@@ -510,10 +510,7 @@ pub struct ExplorerState {
     pub(crate) menu_row: Option<Row>,
     /// The tolerance searches shown open, their runs below them.
     pub expanded: BTreeSet<u32>,
-    /// Runs > Group by airfoil: the Rows view has a row an airfoil, its
-    /// runs and searches under it while open (kept, "explorer/group").
-    pub group: bool,
-    /// The airfoils shown open in Group by airfoil.
+    /// The airfoils shown open, their runs and searches after them.
     pub open_airfoils: BTreeSet<AirfoilKey>,
     /// Each row's cells, made once (`log::RowCells`).
     pub(crate) row_cells: std::cell::RefCell<crate::log::RowCells>,
@@ -571,7 +568,6 @@ impl Default for ExplorerState {
             hovered_on_plot: None,
             menu_row: None,
             expanded: BTreeSet::new(),
-            group: false,
             open_airfoils: BTreeSet::new(),
             table: None,
             row_cells: Default::default(),
@@ -613,10 +609,11 @@ impl ExplorerState {
         self.open_airfoils.clear();
     }
 
-    /// Whether the rows are grouped by airfoil: Group by airfoil is on and
-    /// the log shows its Rows view (the Columns and the Chart views show runs).
+    /// Whether the rows are grouped by airfoil, each airfoil a folder of
+    /// its runs and searches: in the Rows and the Columns views (the Chart
+    /// shows runs).
     pub fn grouped(&self) -> bool {
-        self.group && !self.columns_view && !self.chart
+        !self.chart
     }
 
     /// The explorer with its columns in the order `names` (the stored
@@ -823,6 +820,13 @@ impl App {
         self.build_rows().rows.into_iter().map(|(row, cells)| (row, cells.to_vec())).collect()
     }
 
+    /// The same, the rows of runs and searches alone: the airfoils' rows,
+    /// the folders they stand in, left out.
+    #[cfg(test)]
+    pub(crate) fn run_rows(&self) -> Vec<(Row, Vec<(Cell, String)>)> {
+        self.visible_rows().into_iter().filter(|(row, _)| !matches!(row, Row::Airfoil(_))).collect()
+    }
+
     /// Every run that passes the filters, the runs of searches open or not
     /// (what the runs plot shows), by number.
     fn filtered_runs(&self) -> Vec<(u32, crate::log::Cells)> {
@@ -844,7 +848,7 @@ impl App {
         }
     }
 
-    /// Opens or closes an airfoil's row (Group by airfoil).
+    /// Opens or closes an airfoil's row.
     pub fn toggle_airfoil(&mut self, airfoil: AirfoilKey, open: bool) {
         if open {
             self.explorer.open_airfoils.insert(airfoil);
@@ -854,7 +858,7 @@ impl App {
     }
 
     /// Opens the rows `row` stands inside, so the log lists it: a fit's
-    /// search and, grouped by airfoil, its airfoil.
+    /// search, and the airfoil of a run or search.
     pub fn open_to(&mut self, row: Row) {
         let (search, airfoil) = match row {
             Row::Run(n) => self.projects.run(n).map_or((None, None), |r| (r.search, Some(r.airfoil))),
@@ -864,7 +868,7 @@ impl App {
         if let Some(search) = search {
             self.toggle_search(search, true);
         }
-        if let Some(airfoil) = airfoil.filter(|_| self.explorer.grouped()) {
+        if let Some(airfoil) = airfoil {
             self.toggle_airfoil(airfoil, true);
         }
     }
@@ -938,9 +942,11 @@ impl App {
         let number = existing.map_or_else(|| file.runs.last().map_or(0, |r| r.number), |i| file.runs[i].number);
         // A batch's log follows it.
         self.explorer.follow.added(number);
-        // The fit of the airfoil on screen is the one shown.
+        // The fit of the airfoil on screen is the one shown, and its
+        // airfoil's folder opens to list it.
         if self.projects.of_current(airfoil) {
             self.projects.shown_run = Some(number);
+            self.toggle_airfoil(airfoil, true);
         }
         self.projects.modified = true;
         self.projects.touch();
@@ -1066,7 +1072,7 @@ impl App {
         let Some(file) = self.projects.file.as_mut() else { return };
         let selected = std::mem::take(&mut self.projects.selected);
         let searches: BTreeSet<u32> = selected.iter().filter_map(|row| row.search()).collect();
-        // An airfoil's row (Group by airfoil) takes the airfoil with it.
+        // An airfoil's row takes the airfoil with it.
         let airfoils: BTreeSet<AirfoilKey> = selected.iter().filter_map(|row| row.airfoil()).collect();
         let mut removed = Deleted::default();
         (removed.airfoils, file.airfoils) = std::mem::take(&mut file.airfoils).into_iter().partition(|a| airfoils.contains(&a.key));
@@ -1387,7 +1393,8 @@ impl App {
             match row {
                 Row::Run(number) => marked.extend(places.runs.get(number)),
                 Row::Search(search) => marked.extend(places.searches.get(search).into_iter().flatten()),
-                // The chart shows runs: an airfoil's row is grouped rows only.
+                // The chart shows runs: an airfoil's row is the Rows' and
+                // the Columns view's only.
                 Row::Airfoil(_) => {}
             }
         }
@@ -1415,13 +1422,11 @@ impl App {
             // stays usable, but the fit holds the sheet.
             let run = self.projects.run_of_row(row).cloned();
             match (run, row) {
-                // An airfoil's row stands for the airfoil, as Group by
-                // airfoil says.
+                // An airfoil's row stands for the airfoil.
                 (Some(_), Row::Airfoil(_)) if self.fitting() => self.set_status("Cancel the fit (Esc) to show another airfoil"),
                 (Some(_), _) if self.fitting() => self.set_status("Cancel the fit (Esc) to show another run"),
                 (Some(run), _) => self.show_run(&run),
-                // An airfoil without runs (Group by airfoil): its points,
-                // not fitted yet.
+                // An airfoil without runs: its points, not fitted yet.
                 (None, Row::Airfoil(key)) if !self.projects.of_current(key) || self.projects.shown_run.is_some() => {
                     if self.fitting() {
                         self.set_status("Cancel the fit (Esc) to show another airfoil");
@@ -1586,12 +1591,12 @@ impl App {
         self.click_run(row, &[row], egui::Modifiers::NONE);
     }
 
-    /// The first row of the run table and the run it shows (a search's
-    /// row: the fit it ended on); none for a table without rows.
+    /// The first row of the run table that shows a run, and that run (a
+    /// search's row: the fit it ended on; an airfoil's, its best run): an
+    /// airfoil not fitted is passed over. None for a table without runs.
     pub(crate) fn first_row(&mut self) -> Option<(Row, Run)> {
-        let row = *self.table().order.first()?;
-        let run = self.projects.run_of_row(row)?.clone();
-        Some((row, run))
+        let table = self.table();
+        table.order.iter().find_map(|&row| Some((row, self.projects.run_of_row(row)?.clone())))
     }
 
     pub(crate) fn click_run(&mut self, row: Row, order: &[Row], modifiers: egui::Modifiers) {

@@ -387,6 +387,8 @@ impl App {
             self.store.add_recent(Path::new(path));
         }
         self.show_airfoil(key);
+        // Its folder in the log opens, so its first fit shows there.
+        self.toggle_airfoil(key, true);
         if let Some(run) = self.projects.last_run_of(key).cloned() {
             self.show_run(&run);
         }
@@ -994,6 +996,11 @@ impl App {
         self.refresh_comparison();
         if let Some((row, _)) = first {
             self.select_run(row);
+            // Its folders start closed, but those that hold the run shown
+            // open (its airfoil's, a search's).
+            if let Some(n) = self.projects.shown_run {
+                self.open_to(crate::explorer::Row::Run(n));
+            }
             // In view, wherever the table of the project before was
             // scrolled to.
             self.explorer.reveal = true;
@@ -1223,7 +1230,7 @@ impl App {
     }
 
     /// Delete runs: confirm, then remove the selected runs. Airfoils'
-    /// rows (Group by airfoil) remove their airfoils with their runs.
+    /// rows remove their airfoils with their runs.
     pub fn confirm_delete_runs(&mut self) {
         let k = self.projects.selected.len();
         if k == 0 || self.fitting() {

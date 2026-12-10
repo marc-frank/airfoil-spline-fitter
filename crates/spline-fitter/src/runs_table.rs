@@ -17,7 +17,7 @@ use crate::Vec2;
 pub enum Cell {
     /// A setting the run did not use: an en dash, "Not used".
     Empty,
-    /// Nothing to say: an airfoil's row (Group by airfoil) sums its runs
+    /// Nothing to say: an airfoil's row (the log's folder) sums its runs
     /// up in a few columns and leaves the others blank, and a run's measure
     /// not measured yet (an older project's, while it is measured,
     /// crate::measuring) is blank.

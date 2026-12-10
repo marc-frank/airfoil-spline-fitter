@@ -875,8 +875,8 @@ never from content. The least window is 880 x 420 (`MIN_WINDOW`).
   filters, Invert filter, Next and Previous run that needs attention
   (F8, Shift+F8; disabled with "No run needs attention"), Rows, Columns
   and Chart (R, P, C; P pivots between Rows and Columns), Only
-  differences (the Columns view's), Group by airfoil (the Rows view's),
-  Shown columns (the column heads' menu has it too); View: Fit report, Sidebar,
+  differences (the Columns view's), Shown columns (the column heads' menu
+  has it too); View: Fit report, Sidebar,
   Project explorer, Trace, Report column, Theme... and Scrolling and
   zooming... (both open Preferences at their section); Help: Keyboard
   shortcuts (F1), Check for updates, Check when the app starts (the
@@ -944,7 +944,8 @@ cost 0.3 to 0.7 s (`perf_tests`, the frame times of the real window).
   Enter keeps it and returns (the Enter is the field's alone), Esc
   empties the field and then returns, and Backspace at its start takes
   the last token back. Arrows, Page Up and Down, Ctrl+Home and Ctrl+End,
-  Shift and Ctrl, Ctrl+Space, Right and Left on searches, Delete and
+  Shift and Ctrl, Ctrl+Space, Right and Left on folders (searches and
+  airfoils; Down and Up in the Columns view), Delete and
   Ctrl+C as before; Enter loads the shown run's settings (a closed
   search's row for its fit; without a shown run, the one selected);
   Ctrl+A selects every row. With the log hidden (Ctrl+Shift+E) its keys
@@ -1014,13 +1015,22 @@ cost 0.3 to 0.7 s (`perf_tests`, the frame times of the real window).
   row (in Columns, the focus column) has the focus border: a 1-point
   outline in the edge grey inside it. Search rows read "Search 3"
   after a 12 chevron (`ROW_CHEVRON`); their runs stand 12 in
-  (`SEARCH_INDENT`). Runs > Group by airfoil ("explorer/group", Rows
-  only) makes a row an airfoil: a chevron, then "4 runs", "1 run" or
-  "not fitted" in pencil (sorted as the count), its outline and name, and
-  its best run's Max deviation and Control points (the smallest max
-  deviation, the latest of ties); every other cell blank and the lamp its
-  best run's. Open (the chevron, Right and Left), its runs and searches
-  stand 12 in and a search's fits 12 more. A filter shows an airfoil when
+  (`SEARCH_INDENT`). An airfoil is a folder too, always (the project
+  holds airfoil > runs and searches, search > fits, and these are its
+  only containers; no setting turns it off): a row an airfoil, in the
+  Rows and the Columns views (the Chart shows runs), a chevron, then
+  "4 runs", "1 run" or "not fitted" in pencil (sorted as the count), its
+  outline and name, and its best run's Max deviation and Control points
+  (the smallest max deviation, the latest of ties); every other cell
+  blank and the lamp its best run's. Open (the chevron, Right and Left),
+  its runs and searches stand 12 in and a search's fits 12 more.
+  Open or closed: a project opened from a file starts with its folders
+  closed, but those that hold the run its opening shows open
+  (`App::open_to`); an airfoil added in the session (opened, pasted,
+  created) opens, so its first fit shows; a fit of the airfoil on screen
+  opens its airfoil (a search's row stays closed, standing for its fit);
+  a run shown from the chart or by F8 opens the folders that hold it.
+  Selecting a closed folder's row does not open it. A filter shows an airfoil when
   one of its runs passes, one not fitted when its name does ("No airfoil
   matches these filters."); the count reads "37 of 12,400 airfoils,
   12,407 runs, 12 missed". Selecting an airfoil's row shows its best run,
@@ -1032,9 +1042,9 @@ cost 0.3 to 0.7 s (`perf_tests`, the frame times of the real window).
   fitted is filtered by its name alone (`Matcher::shows_name`: the words
   of the text and the Airfoil column's filter, whose list holds it; a
   filter on a column it has no value in leaves it shown). Its row's Load
-  settings is not offered. Rows grouped no more (Group by airfoil off,
-  the Columns view, the Chart) turn an airfoil's row in the selection into its
-  best run's. The open airfoils and searches are the project's: another
+  settings is not offered. The Chart, which shows runs, turns an
+  airfoil's row in the selection into its best run's. The open airfoils
+  and searches are the project's: another
   project starts with them closed. Copying says the rows copied ("Copied
   2 airfoils", `rows_words`); while a fit runs a click on an airfoil's
   row says "Cancel the fit (Esc) to show another airfoil". The shown
@@ -1086,6 +1096,12 @@ cost 0.3 to 0.7 s (`perf_tests`, the frame times of the real window).
   shown are pencil, rows that differ ink; Only differences, in the
   corner, hides the first (kept). The shown run's column has the ink bar
   along its top and its number in bold; lamps sit in the run's head.
+  Folders are columns: an airfoil's ("2 runs" in pencil) and a search's
+  have the 12 chevron before their name in the head ("Show the runs of
+  this airfoil (Down)"; Down and Up open and close, as Right and Left do
+  in Rows, the runs going across here), their runs and searches as
+  columns after them while open; a closed folder whose run is shown
+  wears the bar, not bold.
 - **Chart**: "Plot [y] against [x]" in pencil around two searchable,
   grouped dropdowns (`widgets::searchable_combo`: Results, Fairness,
   Junctions, Curve, Method, Identity, and Sorted for x). Up to 500 runs,

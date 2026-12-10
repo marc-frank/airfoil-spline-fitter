@@ -276,16 +276,18 @@ fn light_theme_and_dialogs() {
         assert!(runs.iter().all(|r| !r.loss_history.is_empty()));
         let own: usize = runs.iter().map(|r| r.loss_history.len()).sum();
         assert_eq!(own, search.outcome.evaluations);
-        // In the table the search is one row, closed.
-        let rows = app.visible_rows();
+        // In the table the search is one row, closed, in its airfoil's
+        // folder.
+        let rows = app.run_rows();
         assert_eq!(rows.len(), 1);
+        assert_eq!(app.visible_rows().len(), 2);
         assert_eq!(rows[0].1[0].1, "Search 1");
     }
     // Open, its runs follow it.
     let search = h.state().projects.searches()[0].number;
     h.state_mut().toggle_search(search, true);
     h.run_steps(2);
-    assert_eq!(h.state().visible_rows().len(), 1 + h.state().projects.runs().len());
+    assert_eq!(h.state().run_rows().len(), 1 + h.state().projects.runs().len());
     h.state_mut().main_plot.deviation_on = true;
     h.state_mut().main_plot.show_knots = true;
     h.state_mut().main_plot.refresh_knots();
@@ -2045,7 +2047,7 @@ fn sweeps_show_the_whole_project_range() {
     let cell = run_cell(&h, "1").expect("run 1 in the Run column");
     click_at(&mut h, cell.center().x, cell.center().y);
     // In the order shown.
-    let ids: Vec<Row> = h.state().visible_rows().into_iter().map(|(id, _)| id).collect();
+    let ids: Vec<Row> = h.state().run_rows().into_iter().map(|(id, _)| id).collect();
     let selected = |h: &Harness<'static, App>| h.state().projects.selected.iter().cloned().collect::<Vec<_>>();
     assert_eq!(selected(&h), [ids[0].clone()]);
     key(&mut h, egui::Key::ArrowDown, egui::Modifiers::NONE);
@@ -2065,8 +2067,11 @@ fn sweeps_show_the_whole_project_range() {
     h.run_steps(2);
     key(&mut h, egui::Key::ArrowLeft, egui::Modifiers::NONE);
     assert_eq!(selected(&h), [ids[1].clone()]);
-    key(&mut h, egui::Key::Home, egui::Modifiers::NONE);
+    key(&mut h, egui::Key::ArrowLeft, egui::Modifiers::NONE);
     assert_eq!(selected(&h), [ids[0].clone()]);
+    // Home: the first column, the airfoil's folder.
+    key(&mut h, egui::Key::Home, egui::Modifiers::NONE);
+    assert_eq!(selected(&h), [Row::Airfoil(h.state().projects.airfoils()[0].key)]);
 }
 
 /// Zoomed into a few millionths, the plot draws as quickly as zoomed out:
@@ -2366,7 +2371,8 @@ fn curvature_looks_the_same_whichever_way_the_points_run() {
     let at = |names: &[(f32, String)], name: &str| names.iter().find(|n| n.1 == name).map(|n| n.0).unwrap();
     assert!(at(&a, "Upper side") < at(&a, "Lower side") && at(&b, "Upper side") > at(&b, "Lower side"), "{a:?} {b:?}");
     let worst = crate::runs::column_named("Worst point").unwrap();
-    let cells: Vec<crate::runs::Cell> = windows.iter_mut().map(|h| h.state_mut().table().rows[0].1[worst].0.clone()).collect();
+    // The run's row, under its airfoil's.
+    let cells: Vec<crate::runs::Cell> = windows.iter_mut().map(|h| h.state_mut().table().rows[1].1[worst].0.clone()).collect();
     assert!(matches!(&cells[0], crate::runs::Cell::Keyed(_, text) if text.ends_with(", lower") || text.ends_with(", upper")), "{cells:?}");
     assert_eq!(cells[0], cells[1]);
 }
@@ -2437,7 +2443,7 @@ fn the_target_can_be_the_rms_deviation() {
     assert!(search.outcome.met, "{}", search.outcome.message);
     let report = app.fit.as_ref().unwrap().report.clone().unwrap();
     assert!(report.tolerance_metric == ToleranceMetric::RmsDeviation && report.rms_deviation <= 2e-5);
-    let rows = app.visible_rows();
+    let rows = app.run_rows();
     let target = crate::runs::COLUMNS.iter().position(|c| c.name == "Target").unwrap();
     assert_eq!(rows[0].1[target].1, "RMS deviation");
     // Kept with the other sidebar settings.
@@ -3297,9 +3303,11 @@ fn a_junction_on_a_corner_is_joined_with_g0() {
     );
     let cells = |h: &Harness<'static, App>, name: &str| -> Vec<String> {
         let column = crate::runs::COLUMNS.iter().position(|c| c.name == name).unwrap();
-        h.state().visible_rows().iter().map(|(_, cells)| cells[column].1.clone()).collect()
+        h.state().run_rows().iter().map(|(_, cells)| cells[column].1.clone()).collect()
     };
-    assert_eq!(cells(&h, "Per junction"), ["G0", "G3", "G0"]);
+    // The flapped airfoil's run first: its folder, of fewer runs, sorts
+    // first by the Run column.
+    assert_eq!(cells(&h, "Per junction"), ["G0", "G0", "G3"]);
     // Its Continuity column, what was set.
     assert_eq!(cells(&h, "Continuity"), ["G3", "G3", "G3"]);
     // Loading such a run's settings sets the sidebar to what was set: G3,
@@ -3381,7 +3389,7 @@ fn control_points_that_differ_read_per_section() {
         app.refresh_comparison();
     }
     h.run_steps(3);
-    let cells: Vec<String> = h.state().visible_rows().iter().map(|(_, cells)| cells[CONTROL_POINTS_COLUMN].1.clone()).collect();
+    let cells: Vec<String> = h.state().run_rows().iter().map(|(_, cells)| cells[CONTROL_POINTS_COLUMN].1.clone()).collect();
     assert_eq!(cells, ["8", "12", "13, 12"]);
     shot(&mut h, "counts_per_section_table");
     // The runs plot: at the most of any section, labelled with each's.
@@ -3407,7 +3415,7 @@ fn control_points_that_differ_read_per_section() {
         app.refresh_comparison();
     }
     h.run_steps(3);
-    let cells: Vec<String> = h.state().visible_rows().iter().map(|(_, cells)| cells[CONTROL_POINTS_COLUMN].1.clone()).collect();
+    let cells: Vec<String> = h.state().run_rows().iter().map(|(_, cells)| cells[CONTROL_POINTS_COLUMN].1.clone()).collect();
     assert_eq!(cells, ["8", "12"]);
 }
 
@@ -3493,14 +3501,14 @@ fn a_project_holds_several_airfoils() {
         let of: Vec<(u32, &str)> = app.projects.runs().iter().map(|r| (r.number, app.projects.airfoil_name(r.airfoil))).collect();
         assert_eq!(of, vec![(1, "naca2412"), (2, "naca0012"), (3, "naca0012")]);
         let airfoil = COLUMNS.iter().position(|c| c.name == "Airfoil").unwrap();
-        let cells: Vec<String> = app.visible_rows().iter().map(|(_, cells)| cells[airfoil].1.clone()).collect();
+        let cells: Vec<String> = app.run_rows().iter().map(|(_, cells)| cells[airfoil].1.clone()).collect();
         assert_eq!(cells, vec!["naca2412", "naca0012", "naca0012"]);
     }
     shot(&mut h, "s_two_airfoils");
     // The Data section names the airfoil on screen; another is picked in
     // the table, by one of its runs.
     assert_eq!(h.state().airfoil.as_ref().unwrap().display_name(), "naca0012");
-    assert_eq!(h.query_all_by_label("naca0012").count(), 4, "its two runs in the table, the Data section and the info box");
+    assert_eq!(h.query_all_by_label("naca0012").count(), 5, "its folder and two runs in the table, the Data section and the info box");
     // Selecting a run of the other airfoil shows that airfoil and the fit.
     let first = h.state().projects.runs()[0].number;
     h.state_mut().select_run(Row::Run(first));
@@ -3540,13 +3548,17 @@ fn a_project_holds_several_airfoils() {
         assert_eq!(app.status, "Opened two.asfproj with 2 airfoils and 4 runs");
         assert_eq!(app.projects.label(), "two.asfproj\n2 airfoils, 4 optimization runs");
         assert_eq!(app.projects.file.as_ref().unwrap().runs_of(ids[1]).count(), 2);
-        // The table's first run is selected, as by a click on it: it shows
-        // in the plots, on its airfoil, and in the info box.
+        // The table's first row is selected, as by a click on it: 2412's
+        // folder (two runs each, in the order of the project), its best
+        // run shown in the plots, on its airfoil, and in the info box; the
+        // folder opens to it, 0012's stays closed.
         let runs = app.projects.runs();
-        assert_eq!(app.projects.selected.iter().collect::<Vec<_>>(), [&Row::Run(runs[0].number)]);
-        assert_eq!(app.projects.shown_run, Some(runs[0].number));
+        let best = app.projects.best_run_of(ids[0]).unwrap().clone();
+        assert_eq!(app.projects.selected.iter().collect::<Vec<_>>(), [&Row::Airfoil(ids[0])]);
+        assert_eq!(app.projects.shown_run, Some(best.number));
+        assert_eq!(app.explorer.open_airfoils.iter().copied().collect::<Vec<_>>(), [ids[0]]);
         assert_eq!(app.airfoil.as_ref().unwrap().name, "NACA 2412");
-        assert_eq!(app.fit.as_ref().unwrap().section_counts(), runs[0].result.section_counts());
+        assert_eq!(app.fit.as_ref().unwrap().section_counts(), best.result.section_counts());
         let info = app.info();
         assert_eq!((info.airfoil.unwrap().0.as_str(), info.note, info.pairs[0].1.as_str()), ("naca2412", None, "VarPro LM"));
         // The sidebar has the settings of the last run, as the work was left.
@@ -3554,14 +3566,14 @@ fn a_project_holds_several_airfoils() {
         assert_ne!(runs[0].spline_config.num_control_points, runs[3].spline_config.num_control_points);
     }
     // No list of the airfoils in the Data section: its name, as a label.
-    assert_eq!(again.query_all_by_label("naca2412").count(), 4, "two runs in the table, the Data section and the sheet's title");
+    assert_eq!(again.query_all_by_label("naca2412").count(), 5, "its folder and two runs in the table, the Data section and the sheet's title");
 
     // Removing an airfoil takes its runs along; restoring brings both back.
     h.state_mut().switch_airfoil(ids[1]);
     h.run_steps(3);
     // (The info box stays with the selected run, one of the other airfoil.)
     assert_eq!(h.state().info().airfoil.unwrap().0, "naca2412");
-    assert_eq!(h.query_all_by_label("naca0012").count(), 4, "its two runs in the table, the Data section and the sheet's title");
+    assert_eq!(h.query_all_by_label("naca0012").count(), 5, "its folder and two runs in the table, the Data section and the sheet's title");
     h.state_mut().confirm_remove_airfoil();
     h.run_steps(3);
     assert!(matches!(h.state().dialog, Some(crate::dialogs::Dialog::Confirm(_))), "it has runs: asked first");
@@ -3578,7 +3590,7 @@ fn a_project_holds_several_airfoils() {
     assert!(h.query_all_by_label("naca0012").next().is_none());
     h.state_mut().restore_deleted_runs();
     h.run_steps(3);
-    assert_eq!(h.query_all_by_label("naca0012").count(), 4, "its two runs in the table, the Data section and the info box");
+    assert_eq!(h.query_all_by_label("naca0012").count(), 5, "its folder and two runs in the table, the Data section and the info box");
     {
         let app = h.state();
         assert_eq!(app.status, "Restored naca0012 and its 2 runs");
@@ -3807,15 +3819,15 @@ fn a_jump_at_a_sharp_nose_is_judged_by_its_size() {
 }
 
 /// A project of three airfoils, two fitted (2412 twice, 0012 once) and
-/// 4415 not, grouped by airfoil.
-fn three_airfoils_grouped() -> (Harness<'static, App>, Vec<spline_fitter::project::AirfoilKey>) {
+/// 4415 not, every airfoil's folder closed.
+fn three_airfoils() -> (Harness<'static, App>, Vec<spline_fitter::project::AirfoilKey>) {
     let mut h = harness();
-    let ids = three_airfoils_grouped_in(&mut h);
+    let ids = three_airfoils_in(&mut h);
     (h, ids)
 }
 
-/// [`three_airfoils_grouped`] in the window of `h`.
-fn three_airfoils_grouped_in(h: &mut Harness<'static, App>) -> Vec<spline_fitter::project::AirfoilKey> {
+/// [`three_airfoils`] in the window of `h`.
+fn three_airfoils_in(h: &mut Harness<'static, App>) -> Vec<spline_fitter::project::AirfoilKey> {
     h.state_mut().new_naca_airfoil("2412", 41, true);
     h.run_steps(2);
     for cp in [8, 12] {
@@ -3829,19 +3841,21 @@ fn three_airfoils_grouped_in(h: &mut Harness<'static, App>) -> Vec<spline_fitter
     finish(h);
     h.state_mut().new_naca_airfoil("4415", 41, true);
     h.run_steps(2);
-    let ids = h.state().projects.airfoils().iter().map(|a| a.key).collect();
-    h.state_mut().set_group_by_airfoil(true);
+    let ids: Vec<spline_fitter::project::AirfoilKey> = h.state().projects.airfoils().iter().map(|a| a.key).collect();
+    // Each airfoil created in the session opened, so its fits showed.
+    assert!(ids.iter().all(|k| h.state().explorer.open_airfoils.contains(k)));
+    h.state_mut().explorer.open_airfoils.clear();
     h.run_steps(3);
     ids
 }
 
-/// The library grouped by airfoil, every airfoil closed: the overview
-/// ruler ticks the airfoils with a run inside that needs attention.
+/// The library, every airfoil closed: the overview ruler ticks the
+/// airfoils with a run inside that needs attention.
 /// `SPLINE_FITTER_LIBRARY=<copy of airfoil_library.asfproj>
-/// SPLINE_FITTER_SHOTS=<folder> cargo test -- --ignored the_library_grouped`.
+/// SPLINE_FITTER_SHOTS=<folder> cargo test -- --ignored the_library_closed`.
 #[test]
 #[ignore]
-fn the_library_grouped() {
+fn the_library_closed() {
     let (mut h, _dir) = library_harness();
     // Every library run converged: one in a thousand is marked otherwise
     // here (in the window only), so that some need attention.
@@ -3854,7 +3868,6 @@ fn the_library_grouped() {
         }
         app.projects.touch();
     }
-    h.state_mut().set_group_by_airfoil(true);
     h.state_mut().explorer.open_airfoils.clear();
     h.run_steps(6);
     let table = h.state_mut().table();
@@ -3864,7 +3877,7 @@ fn the_library_grouped() {
 }
 
 /// Phase 10's screenshots, at 1500 x 950 in light and dark, 1366 x 768 and
-/// 911 x 512: Group by airfoil (an airfoil not fitted, a row open to its
+/// 911 x 512: the airfoils' rows (an airfoil not fitted, a row open to its
 /// runs, the shown run's bar, a closed row whose run inside needs
 /// attention), a run cut at a junction inserted at the nose (the tick, the
 /// trace's line and the report's place), and a junction whose curvature
@@ -3883,9 +3896,9 @@ fn phase_10_shots() {
             h.run_steps(2);
             h
         };
-        // Group by airfoil, 2412 open to its runs, its best run shown.
+        // The airfoils' rows, 2412 open to its runs, its best run shown.
         let mut h = start();
-        let ids = three_airfoils_grouped_in(&mut h);
+        let ids = three_airfoils_in(&mut h);
         h.state_mut().toggle_airfoil(ids[0], true);
         h.state_mut().select_run(Row::Airfoil(ids[0]));
         h.run_steps(4);
@@ -3954,16 +3967,17 @@ fn phase_10_shots() {
     }
 }
 
-/// Runs > Group by airfoil: a row an airfoil with its run count, name and
+/// Airfoils are folders: a row an airfoil with its run count, name and
 /// best run's Max deviation and Control points; an airfoil not fitted
 /// reads so and shows its points when selected; a row opens to its runs
-/// (Right, Left, the chevron); the choice is kept and works in Rows only.
+/// (Right, Left, the chevron), in the Rows and the Columns views (there a
+/// column, Down and Up); the Chart shows runs. No setting turns it off.
 #[test]
-fn group_by_airfoil_lists_each_airfoil_with_its_runs() {
+fn airfoils_are_folders_of_their_runs() {
     use crate::runs::{AIRFOIL_COLUMN, CONTROL_POINTS_COLUMN, MAX_DEVIATION_COLUMN, RUN_COLUMN};
     use egui_kittest::kittest::Queryable;
-    let (mut h, ids) = three_airfoils_grouped();
-    assert!(h.state().store.bool("explorer/group", false), "kept between sessions");
+    let (mut h, ids) = three_airfoils();
+    assert!(h.state().store.value("explorer/group").is_none(), "no setting");
     let table = h.state_mut().table();
     assert!(table.grouped);
     // Sorted by the Run column, as their run counts: 4415 none, 0012 one,
@@ -4037,15 +4051,37 @@ fn group_by_airfoil_lists_each_airfoil_with_its_runs() {
     assert!(h.query_by_label(crate::log::NO_AIRFOIL_MATCH_HINT).is_some());
     h.state_mut().clear_filters();
     h.run_steps(2);
-    // Rows only: the Columns view lists the runs.
+    // The Columns view: a column an airfoil, 2412's runs after it while
+    // open; its chevron in the head closes it, Down opens it again.
     h.state_mut().set_log_view(1);
     h.run_steps(2);
-    assert!(!h.state_mut().table().grouped);
-    assert_eq!(h.state_mut().table().order.len(), 3, "the three runs");
-    h.state_mut().set_log_view(0);
-    h.state_mut().set_group_by_airfoil(false);
+    let table = h.state_mut().table();
+    assert!(table.grouped);
+    assert_eq!(table.order.len(), 5, "three airfoils, 2412 open to its two runs");
+    shot(&mut h, "airfoil_folders_columns");
+    let chevron = rects_of(&h, "Hide the runs of this airfoil (Up)");
+    assert_eq!(chevron.len(), 1, "2412's, open");
+    click_at(&mut h, chevron[0].center().x, chevron[0].center().y);
+    assert_eq!(h.state_mut().table().order.len(), 3, "closed");
+    assert_eq!(h.state().explorer.current, Some(Row::Airfoil(ids[0])));
+    h.ctx.memory_mut(|m| m.request_focus(crate::log::table_focus()));
+    h.run_steps(1);
+    key(&mut h, egui::Key::ArrowDown, egui::Modifiers::NONE);
     h.run_steps(2);
+    assert_eq!(h.state_mut().table().order.len(), 5, "Down opens it");
+    // The Chart shows runs.
+    h.state_mut().set_log_view(2);
+    h.run_steps(2);
+    assert!(!h.state_mut().table().grouped);
     assert!(h.state_mut().table().order.iter().all(|r| matches!(r, Row::Run(_))));
+    // Runs has no item that would turn the folders off.
+    h.state_mut().set_log_view(0);
+    key(&mut h, egui::Key::R, egui::Modifiers::ALT);
+    h.run_steps(2);
+    assert!(h.query_by_label("Only differences").is_some(), "the Runs menu is open");
+    assert!(h.query_by_label("Group by airfoil").is_none());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
 }
 
 /// Delete on an airfoil's row removes the airfoil and its runs, asked
@@ -4053,7 +4089,7 @@ fn group_by_airfoil_lists_each_airfoil_with_its_runs() {
 #[test]
 fn deleting_an_airfoil_row_removes_the_airfoil() {
     use egui_kittest::kittest::Queryable;
-    let (mut h, ids) = three_airfoils_grouped();
+    let (mut h, ids) = three_airfoils();
     h.state_mut().select_run(Row::Airfoil(ids[1]));
     h.run_steps(2);
     h.state_mut().confirm_delete_runs();
@@ -4077,7 +4113,7 @@ fn deleting_an_airfoil_row_removes_the_airfoil() {
 #[test]
 fn removing_airfoils_says_what_else_goes() {
     use egui_kittest::kittest::Queryable;
-    let (mut h, ids) = three_airfoils_grouped();
+    let (mut h, ids) = three_airfoils();
     let of_2412: Vec<u32> = h.state().projects.runs().iter().filter(|r| r.airfoil == ids[0]).map(|r| r.number).collect();
     h.state_mut().projects.selected = [Row::Airfoil(ids[1]), Row::Run(of_2412[0])].into_iter().collect();
     h.state_mut().confirm_delete_runs();
@@ -4105,33 +4141,31 @@ fn removing_airfoils_says_what_else_goes() {
     assert_eq!(crate::dialogs::button_object("2032c-il-aft-long-name", "airfoil"), "airfoil");
 }
 
-/// Phase 10 review: rows grouped no more (Group by airfoil off, Columns)
-/// leave no airfoil's row selected: it becomes its best run's, so Delete
-/// asks about runs, not about an airfoil out of sight.
+/// Phase 10 review: the Chart, which shows runs, leaves no airfoil's row
+/// selected: it becomes its best run's, so Delete asks about runs, not
+/// about an airfoil out of sight. The Columns view keeps it.
 #[test]
-fn ungrouping_selects_the_run_an_airfoil_showed() {
-    let (mut h, ids) = three_airfoils_grouped();
+fn the_chart_selects_the_run_an_airfoil_showed() {
+    let (mut h, ids) = three_airfoils();
     let best = h.state().projects.best_run_of(ids[0]).unwrap().number;
-    for ungroup in [|app: &mut App| app.set_group_by_airfoil(false), |app: &mut App| app.set_log_view(1)] {
-        h.state_mut().set_log_view(0);
-        h.state_mut().set_group_by_airfoil(true);
-        h.state_mut().select_run(Row::Airfoil(ids[0]));
-        h.run_steps(2);
-        ungroup(h.state_mut());
-        h.run_steps(2);
-        let app = h.state();
-        assert_eq!(app.projects.selected.iter().copied().collect::<Vec<_>>(), [Row::Run(best)]);
-        assert!(!matches!(app.explorer.current, Some(Row::Airfoil(_))) && !matches!(app.explorer.anchor, Some(Row::Airfoil(_))));
-        h.state_mut().confirm_delete_runs();
-        let Some(crate::dialogs::Dialog::Confirm(c)) = &h.state().dialog else { panic!("asked") };
-        assert_eq!(c.title, "Delete run");
-        h.state_mut().dialog = None;
-    }
+    h.state_mut().select_run(Row::Airfoil(ids[0]));
+    h.run_steps(2);
+    h.state_mut().set_log_view(1);
+    h.run_steps(2);
+    assert_eq!(h.state().projects.selected.iter().copied().collect::<Vec<_>>(), [Row::Airfoil(ids[0])], "the Columns view lists it");
+    h.state_mut().set_log_view(2);
+    h.run_steps(2);
+    let app = h.state();
+    assert_eq!(app.projects.selected.iter().copied().collect::<Vec<_>>(), [Row::Run(best)]);
+    assert!(!matches!(app.explorer.current, Some(Row::Airfoil(_))) && !matches!(app.explorer.anchor, Some(Row::Airfoil(_))));
+    h.state_mut().confirm_delete_runs();
+    let Some(crate::dialogs::Dialog::Confirm(c)) = &h.state().dialog else { panic!("asked") };
+    assert_eq!(c.title, "Delete run");
+    h.state_mut().dialog = None;
     // An airfoil not fitted has no run: its row leaves the selection.
     h.state_mut().set_log_view(0);
-    h.state_mut().set_group_by_airfoil(true);
     h.state_mut().select_run(Row::Airfoil(ids[2]));
-    h.state_mut().set_group_by_airfoil(false);
+    h.state_mut().set_log_view(2);
     assert!(h.state().projects.selected.is_empty());
 }
 
@@ -4140,7 +4174,7 @@ fn ungrouping_selects_the_run_an_airfoil_showed() {
 /// open one is ticked by its rows.
 #[test]
 fn a_closed_airfoil_is_ticked_for_the_runs_inside() {
-    let (mut h, ids) = three_airfoils_grouped();
+    let (mut h, ids) = three_airfoils();
     // 2412's run that is not its best did not converge.
     let best = h.state().projects.best_run_of(ids[0]).unwrap().number;
     {
@@ -4171,7 +4205,7 @@ fn a_closed_airfoil_is_ticked_for_the_runs_inside() {
 #[test]
 fn airfoil_rows_are_said_as_airfoils() {
     use egui_kittest::kittest::Queryable;
-    let (mut h, ids) = three_airfoils_grouped();
+    let (mut h, ids) = three_airfoils();
     h.state_mut().projects.selected = [Row::Airfoil(ids[0]), Row::Airfoil(ids[1])].into_iter().collect();
     let table = h.state_mut().table();
     let ctx = h.ctx.clone();
@@ -4205,7 +4239,7 @@ fn airfoil_rows_are_said_as_airfoils() {
 #[test]
 fn an_airfoil_not_fitted_is_filtered_by_its_name() {
     use crate::runs::{AIRFOIL_COLUMN, MAX_DEVIATION_COLUMN};
-    let (mut h, ids) = three_airfoils_grouped();
+    let (mut h, ids) = three_airfoils();
     let listed = |h: &mut Harness<'static, App>| h.state_mut().table().order.contains(&Row::Airfoil(ids[2]));
     {
         let f = &mut h.state_mut().explorer.filters;
@@ -4229,14 +4263,14 @@ fn an_airfoil_not_fitted_is_filtered_by_its_name() {
 /// project, or a new one, starts with them closed.
 #[test]
 fn another_project_starts_with_its_rows_closed() {
-    let (mut h, ids) = three_airfoils_grouped();
+    let (mut h, ids) = three_airfoils();
     h.state_mut().toggle_airfoil(ids[0], true);
     h.state_mut().toggle_search(7, true);
     h.state_mut().reset_project();
     assert!(h.state().explorer.open_airfoils.is_empty() && h.state().explorer.expanded.is_empty());
 }
 
-/// Phase 10 review: new runs inside a closed row (an airfoil's, grouped)
+/// Phase 10 review: new runs inside a closed row (an airfoil's)
 /// are counted by the round button at that row, and said so (in the
 /// Columns view, to the right).
 #[test]
@@ -4250,9 +4284,8 @@ fn new_runs_inside_closed_airfoils_are_counted() {
     assert_eq!(crate::log::new_runs_text(&unseen, false), "12 new runs below, in 1 airfoil. Ctrl+End shows them");
     let unseen: BTreeMap<Row, usize> = [(Row::Airfoil(key), 12), (Row::Run(9), 1), (Row::Search(3), 2)].into_iter().collect();
     assert_eq!(crate::log::new_runs_text(&unseen, false), "15 new runs below, 14 of them in 1 airfoil and 1 search. Ctrl+End shows them");
-    // In the window: grouped, every airfoil closed, a batch's runs.
+    // In the window: every airfoil closed, a batch's runs.
     let mut h = small_project(1500.0, 950.0);
-    h.state_mut().set_group_by_airfoil(true);
     h.state_mut().explorer.open_airfoils.clear();
     h.run_steps(3);
     let rows = h.state_mut().table().order.clone();
@@ -4755,8 +4788,9 @@ fn an_older_project_s_measures_are_taken_in_the_background() {
     let named = ["Curvature extrema", "Inflections", "Max curvature", "Roughness", "Junction gap", "Junction Δκ", "Junction caution", "Worst point"]
         .map(|name| crate::runs::column_named(name).unwrap_or_else(|| panic!("{name}")));
     let cells = |h: &mut Harness<'static, App>| -> Vec<Vec<Cell>> {
+        // The runs' rows (the airfoil's folder has no measures of its own).
         let table = h.state_mut().table();
-        table.rows.iter().map(|(_, cells)| named.iter().map(|&c| cells[c].0.clone()).collect()).collect()
+        table.rows.iter().filter(|(row, _)| !matches!(row, Row::Airfoil(_))).map(|(_, cells)| named.iter().map(|&c| cells[c].0.clone()).collect()).collect()
     };
     // The runs lack measures; the measuring begins after the first frames.
     assert!(h.state().measuring.as_ref().is_some_and(|m| !m.begun()), "the runs lack measures");
@@ -5082,11 +5116,11 @@ fn the_columns_view_scrolls_through_its_runs() {
         h.run_steps(40);
         h.state().explorer.scrolled
     };
-    // A click on the first column: the first run.
+    // A click on the first column: the airfoil's folder, its runs after it.
     let names = h.state().explorer.names.x;
     click_at(&mut h, table.left() + names + 10.0, table.center().y);
-    let which = |h: &Harness<'static, App>| h.state().projects.selected.iter().map(|id| ids.iter().position(|x| x == id).unwrap()).collect::<Vec<_>>();
-    assert_eq!(which(&h), [0]);
+    let folder = Row::Airfoil(h.state().projects.airfoils()[0].key);
+    assert_eq!(h.state().projects.selected.iter().collect::<Vec<_>>(), [&folder]);
     // A notch of the wheel: 40 points sideways, where there is nothing to
     // scroll down to. The wheel tilted sideways does the same.
     let one = wheel(&mut h, egui::vec2(0.0, -1.0));
@@ -5264,7 +5298,7 @@ fn sorting_leaves_the_columns_in_place() {
     assert_eq!(again, header, "the header that was clicked is still under the pointer");
     // A sort that puts the runs in another order (the header clicked may
     // hold one value for all of them): the last run first.
-    let order = |h: &Harness<'static, App>| h.state().visible_rows().iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+    let order = |h: &Harness<'static, App>| h.state().run_rows().iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
     let was = order(&h);
     {
         let app = h.state_mut();
@@ -7498,7 +7532,8 @@ fn a_millimetre_turned_airfoil_says_its_lengths_and_places_in_chords() {
     near(said_x(&verdict, "at x "), &unit, points[worst], &verdict);
     assert!(verdict.ends_with(&format!("; the points are rounded to {}.", number(rounding, ".2e"))), "{verdict}");
     let column = crate::runs::column_named("Worst point").unwrap();
-    let cell = h.state_mut().table().rows[0].1[column].0.clone();
+    // The run's row, under its airfoil's.
+    let cell = h.state_mut().table().rows[1].1[column].0.clone();
     let crate::runs::Cell::Keyed(x, text) = &cell else { panic!("{cell:?}") };
     assert!((x - x_of(&unit, points[worst])).abs() < 1e-4 && text.starts_with(&format!("{}, ", number(*x, ".3f"))), "{cell:?}");
     let side = if verdict.contains("upper side") { "upper" } else { "lower" };
@@ -8774,7 +8809,7 @@ fn the_log_in_its_views_and_states() {
     }
     // The rows: results first, the gutter's lamps, the search closed.
     let table = h.state_mut().table();
-    assert_eq!(table.order.len(), 6 + 3 + 1, "the runs of their own, the search's one row");
+    assert_eq!(table.order.len(), 2 + 6 + 3 + 1, "the airfoils' folders, open, the runs of their own, the search's one row");
     let heads: Vec<usize> = h.state().explorer.sections.iter().map(|(c, _)| *c).take(4).collect();
     let names: Vec<&str> = heads.iter().map(|&c| crate::runs::COLUMNS[c].name).collect();
     assert_eq!(names, ["Run", "Airfoil", "Max deviation", "RMS deviation"]);
@@ -8785,7 +8820,7 @@ fn the_log_in_its_views_and_states() {
     h.run_steps(3);
     shot(&mut h, "log_search_open");
     let fits = h.state().projects.runs().iter().filter(|r| r.search == Some(search)).count();
-    assert_eq!(h.state_mut().table().order.len(), 10 + fits);
+    assert_eq!(h.state_mut().table().order.len(), 12 + fits);
     // Filtered: a column's filter and a comparison as tokens, and Not.
     {
         let app = h.state_mut();
@@ -8819,7 +8854,7 @@ fn the_log_in_its_views_and_states() {
     h.state_mut().explorer.filters.text = "nothing-matches-this".into();
     h.run_steps(3);
     shot(&mut h, "log_empty_filtered");
-    assert!(h.query_by_label(crate::log::NO_MATCH_HINT).is_some());
+    assert!(h.query_by_label(crate::log::NO_AIRFOIL_MATCH_HINT).is_some());
     h.get_by_label("Clear all filters").click();
     h.run_steps(3);
     assert!(!h.state().explorer.filters.is_set() && !h.state().explorer.filters.invert);
@@ -8894,7 +8929,8 @@ fn the_log_has_its_keys_tokens_and_columns() {
     assert_eq!(h.state().settings.control_points.value.value, 30, "the settings stay: {}", h.state().status);
     assert!(h.query_by_label("RMS deviation > 1e-06").is_some());
     let table = h.state_mut().table();
-    assert!(table.passed < table.total && h.query_by_label(&format!("{} of 25 runs", table.passed)).is_some());
+    let count = format!("{} of 2 airfoils, 25 runs", table.airfoils_shown);
+    assert!(table.passed < table.total && h.query_by_label(&count).is_some(), "{count}");
     // / comes back to the field (and types no /); Esc empties it, then
     // returns; at its start Backspace removes the token.
     key(&mut h, egui::Key::Slash, egui::Modifiers::NONE);
@@ -8990,7 +9026,7 @@ fn a_column_condition_is_the_filter() {
     h.state_mut().explorer.filters.text.clear();
     h.run_steps(3);
     assert_eq!(h.state_mut().table().passed, 0);
-    assert!(h.query_by_label(crate::log::NO_MATCH_HINT).is_some());
+    assert!(h.query_by_label(crate::log::NO_AIRFOIL_MATCH_HINT).is_some(), "no airfoil's folder holds a run that passes");
     // And so is a run added later.
     append_runs(&mut h, 1);
     h.run_steps(3);
@@ -9269,10 +9305,11 @@ fn the_log_follows_a_batch_where_the_sort_puts_its_runs() {
     assert_eq!((h.state().explorer.follow.state, h.state().explorer.scrolled), (Following::On, 0.0));
     h.state_mut().explorer.follow.end();
     h.run_steps(2);
-    // Sorted by max deviation: each new run lands beside the one it
-    // repeats, and its row is brought into view there.
+    // Sorted by max deviation, down: each new run lands beside the one it
+    // repeats, in its airfoil's folder before the runs closer to the
+    // points, and its row is brought into view there.
     let column = crate::runs::column_named("Max deviation").unwrap();
-    h.state_mut().explorer.sort = (column, true);
+    h.state_mut().explorer.sort = (column, false);
     h.run_steps(2);
     scroll_runs(&mut h, 0.0);
     h.state_mut().explorer.follow.start();
@@ -9448,7 +9485,8 @@ fn the_columns_view_measures_each_run_once() {
 }
 
 /// A run added makes and measures its own row alone: every other row keeps
-/// the cells and widths it had. A run changed (put anew in its place, as
+/// the cells and widths it had, but its airfoil's, whose run count and best
+/// run it sums up. A run changed (put anew in its place, as
 /// `Arc::make_mut` does while the log holds it) has its cells made again.
 #[test]
 fn a_run_added_makes_its_own_row_alone() {
@@ -9464,10 +9502,11 @@ fn a_run_added_makes_its_own_row_alone() {
     h.run_steps(3);
     let after = cells_of(&mut h);
     assert_eq!(after.len(), before.len() + 1);
+    let folder = Row::Airfoil(h.state().projects.runs().last().unwrap().airfoil);
     for (row, cells) in &before {
-        assert!(std::rc::Rc::ptr_eq(cells, &after[row]), "{row:?} made again");
+        assert_eq!(std::rc::Rc::ptr_eq(cells, &after[row]), *row != folder, "{row:?}");
     }
-    assert_eq!(h.state().explorer.measured.len(), measured + 1, "the new row alone is measured");
+    assert_eq!(h.state().explorer.measured.len(), measured + 1, "the new row alone is measured, and its airfoil's again");
     // A run changed in place of its own: its row says what it is now.
     let (row, column) = (Row::Run(h.state().projects.runs()[0].number), crate::runs::MAX_DEVIATION_COLUMN);
     let old = after[&row][column].1.clone();
@@ -10908,8 +10947,6 @@ fn the_report_of_several_rows_selected_names_them_over_the_shown_run() {
     h.state_mut().toggle_search(search, false);
     h.run_steps(2);
     // Airfoils' rows stand for their airfoils: none is compared.
-    h.state_mut().set_group_by_airfoil(true);
-    h.run_steps(3);
     let rows = order(&mut h);
     let airfoils: Vec<Row> = rows.iter().copied().filter(|r| matches!(r, Row::Airfoil(_))).collect();
     assert_eq!(airfoils.len(), 2);
@@ -10918,7 +10955,6 @@ fn the_report_of_several_rows_selected_names_them_over_the_shown_run() {
     h.state_mut().click_run(airfoils[1], &rows, egui::Modifiers::COMMAND);
     let shown = h.state().projects.shown_run.unwrap();
     assert_eq!(head(&mut h), (Some(format!("2 airfoils selected; the plots show run {shown} alone")), format!("Run {shown}")));
-    h.state_mut().set_group_by_airfoil(false);
     h.run_steps(3);
     // While a fit runs: the fit, compared with the selected runs of its
     // airfoil.
@@ -11548,8 +11584,8 @@ fn phase_9_with_a_library() {
 }
 
 /// Phase 10 on the library project, opened from a copy in a temporary
-/// folder, at 1500 x 950: Group by airfoil closed and with the shown run's
-/// airfoil open, and the time the grouped rows take to build.
+/// folder, at 1500 x 950: the airfoils' rows with the shown run's airfoil
+/// open and closed, and the time the rows take to build.
 /// `SPLINE_FITTER_LIBRARY=<project> SPLINE_FITTER_SHOTS=<folder> cargo test
 /// --release -- --ignored phase_10_with_a_library --nocapture`.
 #[test]
@@ -11558,16 +11594,13 @@ fn phase_10_with_a_library() {
     let (mut h, _dir) = library_harness();
     h.state_mut().set_motion(0, 0);
     let t = std::time::Instant::now();
-    h.state_mut().set_group_by_airfoil(false);
-    h.state_mut().explorer.group = true;
     let built = h.state().build_rows();
-    println!("Grouped rows of {} airfoils built in {:.1} ms", built.rows.len(), t.elapsed().as_secs_f64() * 1000.0);
+    println!("Rows of {} airfoils built in {:.1} ms", built.rows.len(), t.elapsed().as_secs_f64() * 1000.0);
     // Again, as a filter typed builds them: the cells are made.
     let t = std::time::Instant::now();
     let built = h.state().build_rows();
     println!("Built again in {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
     drop(built);
-    h.state_mut().set_group_by_airfoil(true);
     h.run_steps(6);
     shot(&mut h, "p10_library_group_open_1500");
     let shown = h.state().projects.shown_run.and_then(|n| h.state().projects.run(n)).map(|r| r.airfoil);
@@ -11930,7 +11963,8 @@ fn a_held_key_steps_without_measuring_every_run_s_shape() {
         h.state_mut().on_fit();
         finish(&mut h);
     }
-    let first = h.state_mut().table().order[0];
+    // The first run, under its airfoil's row.
+    let first = h.state_mut().table().order[1];
     h.state_mut().select_run(first);
     h.ctx.memory_mut(|m| m.request_focus(crate::log::table_focus()));
     h.run_steps(3);
@@ -11977,7 +12011,7 @@ fn a_display_choice_is_written_once() {
 
 /// The audits' fixes on the library project, opened from a copy in a
 /// temporary folder, light and dark: the main window showing a run, the
-/// Rows grouped by airfoil, the Chart, the report column with every group
+/// Rows with every airfoil closed, the Chart, the report column with every group
 /// open, Preferences, and the 911 x 512 window.
 /// `SPLINE_FITTER_LIBRARY=<project> SPLINE_FITTER_SHOTS=<folder> cargo test
 /// --release -- --ignored final_shots_with_a_library --nocapture`.
@@ -11990,13 +12024,11 @@ fn final_shots_with_a_library() {
         h.set_size(egui::vec2(1500.0, 950.0));
         h.state_mut().set_theme(Some(mode), Some(0));
         h.state_mut().set_log_view(0);
-        h.state_mut().set_group_by_airfoil(false);
         h.run_steps(6);
         shot(&mut h, &format!("final_main_{name}"));
-        h.state_mut().set_group_by_airfoil(true);
+        h.state_mut().explorer.open_airfoils.clear();
         h.run_steps(6);
-        shot(&mut h, &format!("final_rows_grouped_{name}"));
-        h.state_mut().set_group_by_airfoil(false);
+        shot(&mut h, &format!("final_rows_closed_{name}"));
         h.state_mut().set_log_view(2);
         h.run_steps(6);
         shot(&mut h, &format!("final_chart_{name}"));

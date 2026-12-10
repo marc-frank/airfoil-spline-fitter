@@ -57,7 +57,7 @@ pub const GROUPS: [Group; 12] = [
             ("Select from the anchor to the run moved to", "Shift with a move"),
             ("Move without selecting", "Ctrl with a move"),
             ("Select or deselect the run moved to", "Ctrl+Space"),
-            ("Open or close a search or an airfoil", "Right, Left"),
+            ("Open or close a search or an airfoil (in Columns, Down and Up)", "Right, Left"),
             ("Load the run's settings", "Enter"),
             ("Select every run the filter leaves", "Ctrl+A"),
             ("Copy the selected runs", "Ctrl+C"),

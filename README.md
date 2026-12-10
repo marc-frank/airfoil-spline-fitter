@@ -721,25 +721,33 @@ Python results), and differs on purpose where the behaviour was a defect:
   back). Every run and search is of one airfoil: the run table has an
   Airfoil column, and selecting a run shows its airfoil (the Airfoil block
   names the airfoil on screen; there is no list of them beside the
-  table). Opening a project selects the first run of the table, so the
+  table). Opening a project selects the first row of the table that
+  shows a run (an airfoil's folder stands for its best run), so the
   table, the plots and the report are of one run, with the sidebar set
   to the last run's settings. A fit replaces the run of the
   same settings of its own airfoil only, and a sweep compares the runs of
-  the airfoil on screen. The table and the runs plot show the runs of every
-  airfoil; the Airfoil column's filter narrows them to one. Runs > Group by
-  airfoil lists the airfoils instead, a row each (its run count, its
-  best run's Max deviation and Control points), opening to its runs; an
-  airfoil not fitted is a row of its own, "not fitted", and selecting it
-  shows its points. It is filtered by its name alone (the words of the
-  filter text and the Airfoil column's filter, whose list holds it): a
-  filter on a column it has no value in leaves it shown. Delete on
-  airfoil rows asks "Remove naca0012 and its 2 runs, and 3 other runs,
-  from the project?" (runs of other airfoils selected counted apart),
-  with "Remove airfoil" over one and "Remove 2 airfoils" on the button for
-  several. Turned off (or in the Columns and the Chart views), an airfoil's row
-  in the selection becomes its best run's. The airfoils and searches open
-  are of the project: another project, or a new one, starts with them
-  closed, and they are not kept between sessions. A project file holds
+  the airfoil on screen. The runs plot shows the runs of every airfoil;
+  the Airfoil column's filter narrows them to one. In the run table
+  (the Rows and the Columns views) an airfoil is a folder, always, as a
+  tolerance search is, since the project nests airfoil > runs and
+  searches (always, no setting turns it off; there is no other container):
+  a row each (its run count, its best run's Max deviation and Control
+  points), opening to its runs and searches (in the Columns view a
+  column, its chevron in the head, Down and Up). An airfoil not fitted
+  is a row of its own, "not fitted", and selecting it shows its points.
+  It is filtered by its name alone (the words of the filter text and the
+  Airfoil column's filter, whose list holds it): a filter on a column it
+  has no value in leaves it shown. Delete on airfoil rows asks "Remove
+  naca0012 and its 2 runs, and 3 other runs, from the project?" (runs of
+  other airfoils selected counted apart), with "Remove airfoil" over one
+  and "Remove 2 airfoils" on the button for several. In the Chart, which
+  shows runs, an airfoil's row in the selection becomes its best run's.
+  A project opened from a file starts with its folders closed but for
+  those that hold the run it shows; an airfoil opened, pasted or created
+  in the session opens, and a fit opens its airfoil, so each new run
+  shows in the table. The airfoils and searches open are of the project:
+  another project, or a new one, starts with them closed, and they are
+  not kept between sessions. A project file holds
   one outline an airfoil, so the Airfoil block offers no choice of
   outlines.
 - An airfoil is called by its file, not by the first line of the file: a
