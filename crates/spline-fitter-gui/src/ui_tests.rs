@@ -8150,6 +8150,84 @@ fn the_traces_side_names_stand_at_mid_chord_and_the_nose() {
     }
 }
 
+/// A file listed clockwise has its side names at x/c 0.5 of their own
+/// sides too ("Lower side" then on the left), "Nose" on the 0 tick; and
+/// zooming in and out about the axis, at each step every name drawn stays
+/// inside the axis, apart from the others and left of Whole outline.
+#[test]
+fn a_clockwise_outlines_side_names_stand_at_mid_chord_and_stay_in_view_as_it_zooms() {
+    use spline_fitter::bspline_varpro::airfoil::Naca4;
+    use spline_fitter::Vec2;
+    let points: Vec<Vec2> = Naca4::new("4424", true).unwrap().points(81).into_iter().rev().map(|p| p.map(|v| (v * 1e6).round_ties_even() / 1e6)).collect();
+    let mut h = harness_of(1500.0, 950.0);
+    assert!(h.state_mut().set_airfoil(points.clone(), "naca4424_cw", "NACA 4424", 6, "", "Created"));
+    h.run_steps(3);
+    // The data points either side of x/c 0.5 on each side, nearest the
+    // nose: the lower side's (y < 0) first, then the upper side's.
+    let data = h.state().airfoil.as_ref().unwrap().coordinates.clone();
+    assert_eq!(data, points, "kept in the file's order");
+    let frame = spline_fitter::geometry::ChordFrame::of(&data);
+    let xc: Vec<f64> = data.iter().map(|q| frame.along(*q)).collect();
+    let Ok(spline_fitter::geometry::Place::Point(le)) = spline_fitter::geometry::leading_edge(&data) else { panic!("a nose point") };
+    let straddle = |j: usize| (xc[j] - 0.5) * (xc[j + 1] - 0.5) <= 0.0;
+    let first = (0..le).rev().find(|&j| straddle(j)).unwrap();
+    let second = (le..points.len() - 1).find(|&j| straddle(j)).unwrap();
+    let at = |h: &mut Harness<'static, App>, j: usize| {
+        let mut x = |i: usize| {
+            h.state_mut().probe.pin = Some((i, None));
+            h.run_steps(3);
+            h.state().trace.drawn.hairline.expect("the pinned hairline")
+        };
+        let t = ((xc[j] - 0.5) / (xc[j] - xc[j + 1])) as f32;
+        let (a, b) = (x(j), x(j + 1));
+        a + t * (b - a)
+    };
+    let (first_x, second_x) = (at(&mut h, first), at(&mut h, second));
+    h.state_mut().probe.pin = None;
+    h.run_steps(3);
+    assert!(points[first].y < 0.0 && points[second].y > 0.0, "listed clockwise: the lower side first");
+    let d = h.state().trace.drawn.clone();
+    let centre = |name: &str| d.names.iter().find(|n| n.1 == name).map(|n| n.0.center().x).unwrap_or_else(|| panic!("{name} drawn"));
+    let zero = d.labels.iter().find(|(_, t)| t == "0").map(|l| l.0).expect("a 0 tick");
+    assert!((centre("Lower side") - first_x).abs() < 1.0, "Lower side at {}, x/c 0.5 at {first_x}", centre("Lower side"));
+    assert!((centre("Upper side") - second_x).abs() < 1.0, "Upper side at {}, x/c 0.5 at {second_x}", centre("Upper side"));
+    assert!((centre("Nose") - zero).abs() < 1.0, "Nose at {}, 0 at {zero}", centre("Nose"));
+    shot(&mut h, "side_names_4424_cw");
+    // Zoomed in and out about several places of the axis.
+    h.state_mut().set_motion(0, 0);
+    let (_, _, area) = h.state().trace.drawn.channels[0];
+    let mut zoomed_names = 0;
+    for share in [0.02, 0.3, 0.5, 0.55, 0.8, 0.98] {
+        let at = egui::pos2(area.left() + share * area.width(), area.center().y);
+        for delta in [2.0, 2.0, 2.0, 2.0, 2.0, -3.0, -3.0, -3.0, -3.0] {
+            h.input_mut().events.push(egui::Event::PointerMoved(at));
+            h.run_steps(1);
+            h.input_mut().events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, delta),
+                modifiers: Default::default(),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            });
+            h.run_steps(2);
+            let d = &h.state().trace.drawn;
+            let mut texts: Vec<egui::Rect> = d.names.iter().map(|n| n.0).collect();
+            texts.sort_by(|a, b| a.left().total_cmp(&b.left()));
+            for t in &texts {
+                assert!(t.left() >= area.left() - 0.5 && t.right() <= area.right() + 0.5, "at {share}: {t:?} inside {area:?}");
+                if let Some(w) = d.whole {
+                    assert!(t.right() < w.left(), "at {share}: {t:?} left of {w:?}");
+                    zoomed_names += 1;
+                }
+            }
+            for pair in texts.windows(2) {
+                assert!(pair[0].right() <= pair[1].left() + 0.5, "at {share}: the names apart, {pair:?}");
+            }
+        }
+    }
+    assert!(zoomed_names > 10, "names seen zoomed: {zoomed_names}");
+}
+
 /// The trace's states: before a fit the deviation channel holds its one
 /// line and the curvature channel the data's own curvature; a cancelled
 /// run's curvature is long-dashed under "Deviation of the last step"; a

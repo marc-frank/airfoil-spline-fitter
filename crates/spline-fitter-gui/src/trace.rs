@@ -1588,7 +1588,7 @@ impl Trace {
                 }
                 let hit = Rect::from_min_max(Pos2::new(l, axis.top()), Pos2::new(r, axis.bottom()));
                 let anchor = to_x(anchors[k]);
-                let at = anchor.clamp(l + w / 2.0, room - w / 2.0);
+                let at = name_centre(anchor, l, room, w);
                 let text = Rect::from_center_size(Pos2::new(at, names_y), EVec2::new(w, typeface::BASE_LINE));
                 let ink = zoomed && (*a..=*b).contains(&centre);
                 painter.text(text.center(), Align2::CENTER_CENTER, SIDE_NAMES[k], base.clone(), if ink { p.ink } else { p.pencil });
@@ -1815,6 +1815,14 @@ fn paint_curvature(
     paint_compared_labels(painter, p, area, &labels, drawn);
 }
 
+/// Where a side name `w` wide is centred: on its anchor's x, as near it
+/// as the room from `l` to `room` holds the word. Not `clamp`, which
+/// panics where rounding leaves its bounds a hair crossed (the room just
+/// the word's width): then at the left.
+fn name_centre(anchor: f32, l: f32, room: f32, w: f32) -> f32 {
+    anchor.min(room - w / 2.0).max(l + w / 2.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1845,6 +1853,18 @@ mod tests {
     /// An outline from the upper trailing edge round the nose to the lower
     /// one: ticks where it passes each x/c, the nose at the leading edge,
     /// and the three stretches meeting where x/c is 0.05.
+    #[test]
+    fn a_name_stands_at_its_anchor_as_near_as_its_room_holds() {
+        assert_eq!(name_centre(500.0, 400.0, 700.0, 60.0), 500.0);
+        assert_eq!(name_centre(900.0, 400.0, 700.0, 60.0), 670.0);
+        assert_eq!(name_centre(100.0, 400.0, 700.0, 60.0), 430.0);
+        // Room just the word's width, its bounds crossed by rounding
+        // (l + w/2 > room - w/2 although room - l >= w): no panic.
+        let (l, w, room) = (3.445_241_2_f32, 34.283_86_f32, 37.729_1_f32);
+        assert!(room - l >= w && l + w / 2.0 > room - w / 2.0, "the rounding case");
+        assert!((name_centre(0.0, l, room, w) - (l + w / 2.0)).abs() < 1e-4);
+    }
+
     #[test]
     fn the_axis_names_the_sides_of_an_airfoil() {
         let n = 201;
