@@ -5341,7 +5341,9 @@ fn the_fit_button_stays_at_the_end_of_the_run_bar() {
     let mut h = harness();
     h.state_mut().new_naca_airfoil("2412", 81, true);
     h.run_steps(3);
-    let at = h.get_by_label("Fit spline").rect();
+    // The whole split button: Fit spline and its chevron, whose place
+    // Cancel takes whole while a fit runs.
+    let at = fit_spline_rect(&h);
     // (To within the rounding of a layout.)
     let there = |rect: egui::Rect| (rect.min - at.min).length() < 0.01 && (rect.max - at.max).length() < 0.01;
     assert!(h.query_by_label("Save .dat").is_none());
@@ -5353,7 +5355,7 @@ fn the_fit_button_stays_at_the_end_of_the_run_bar() {
     }
     finish(&mut h);
     h.run_steps(2);
-    let now = h.get_by_label("Fit spline").rect();
+    let now = fit_spline_rect(&h);
     assert!(there(now), "{} {} {} {} | {} {} {} {}", now.min.x, now.min.y, now.max.x, now.max.y, at.min.x, at.min.y, at.max.x, at.max.y);
     let live = live_preview(&h);
     assert!(live.bottom() < at.top() && at.top() - live.bottom() <= 8.0, "{live:?} over {at:?}");
