@@ -441,6 +441,14 @@ impl App {
         self.say(text.into(), crate::messages::Kind::Ordinary);
     }
 
+    /// A job's progress ("[2/40] Fitting e387..."): the status line says
+    /// it, the message log does not keep it, so the steps of a long job do
+    /// not push out the failures it logged.
+    pub fn show_progress(&mut self, text: impl Into<String>) {
+        self.status = text.into();
+        self.status_kind = crate::messages::Kind::Ordinary;
+    }
+
     /// An error: the status line says it after the alert cross, in ink, the
     /// message log counts it until it is opened, and the error chime sounds.
     pub fn fail(&mut self, text: impl Into<String>) {
@@ -855,7 +863,7 @@ impl App {
         use crate::web::Incoming;
         match item {
             Incoming::File { name, bytes, path } => self.open_bytes(&name, &bytes, path.as_deref()),
-            Incoming::Files { files, folder } => self.open_read_files(files, folder.as_deref()),
+            Incoming::Files { files, folders } => self.open_read_files(files, &folders),
             Incoming::Text(text) => self.paste_text(&text),
             Incoming::Saved { path, project } => {
                 self.set_status(format!("Saved {}", crate::web::name_of(&path)));
@@ -908,9 +916,14 @@ impl App {
             self.set_status("Cancel the fit first (Esc) to open a file");
             return;
         }
-        // The browser hands a folder over as a file by its name, which
-        // mostly has no extension; it reads what is in it.
-        let folder = |p: &std::path::Path| if cfg!(target_arch = "wasm32") { p.extension().is_none() } else { p.is_dir() };
+        // The browser hands a folder over as a file by its name; web/fs.js
+        // read what is in it as it was dropped, and names it.
+        #[cfg(target_arch = "wasm32")]
+        let folders = crate::web::take_dropped_folders();
+        #[cfg(target_arch = "wasm32")]
+        let folder = |p: &std::path::Path| folders.iter().any(|f| std::path::Path::new(&f.name) == p);
+        #[cfg(not(target_arch = "wasm32"))]
+        let folder = |p: &std::path::Path| p.is_dir();
         let opens = |f: &egui::DroppedFileHandle| folder(f.path()) || crate::actions::openable(f.path());
         if !files.iter().any(opens) {
             // As Open says of a file of another type.
@@ -919,7 +932,7 @@ impl App {
         }
         // The browser reads the files later and hands them over (crate::web).
         #[cfg(target_arch = "wasm32")]
-        crate::web::read_dropped(files);
+        crate::web::read_dropped(files, folders);
         #[cfg(not(target_arch = "wasm32"))]
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

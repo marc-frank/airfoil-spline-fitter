@@ -3407,28 +3407,37 @@ fn a_folder_of_airfoils_opens_in_the_load_window() {
 
 /// Files the browser read together (its picker, a folder, a drop) wait in
 /// the same window: a file of another type is listed as not read, a
-/// project among them opens alone, a folder without airfoils says so.
+/// project among them opens alone, a folder without airfoils says so, and
+/// so do several (a drop is never ignored silently); a folder that could
+/// not be read says so as the desktop does.
 #[test]
 fn files_read_together_wait_in_one_load_window() {
     use crate::actions::ReadFile;
     let (_dir, [a, b, _]) = airfoil_folder();
-    let file = |name: &str, bytes: Vec<u8>| ReadFile { name: name.into(), bytes: Ok(bytes), path: None };
+    let file = |name: &str, bytes: Vec<u8>| ReadFile { name: name.into(), bytes: Ok(bytes), path: None, folder: false };
+    let unread_folder = |name: &str| ReadFile { name: name.into(), bytes: Err("Access is denied".into()), path: None, folder: true };
     let mut h = harness();
     h.run_steps(2);
     let mut files = vec![file("a.dat", std::fs::read(&a).unwrap()), file("b.dat", std::fs::read(&b).unwrap()), file("notes.txt", b"notes".to_vec())];
-    files.push(ReadFile { name: "uiuc".into(), bytes: Err("The folder could not be read".into()), path: None });
-    h.state_mut().open_read_files(files, None);
+    files.push(unread_folder("uiuc"));
+    h.state_mut().open_read_files(files, &["uiuc".into()]);
     h.run_steps(3);
     let many = load_many_window(&h);
     assert_eq!(many.readable(), 2);
     let reasons: Vec<&str> = many.files.iter().filter_map(|f| f.as_ref().err()).map(|u| u.reason.as_str()).collect();
-    assert_eq!(reasons, ["Cannot open notes.txt: it is not an airfoil file (.dat).", "Cannot open uiuc: the folder could not be read"]);
+    assert_eq!(reasons, ["Cannot open notes.txt: it is not an airfoil file (.dat).", "Cannot read the folder uiuc: access is denied"]);
     h.state_mut().dialog = None;
-    h.state_mut().open_read_files(vec![], Some("uiuc"));
+    h.state_mut().open_read_files(vec![], &["uiuc".into()]);
     h.run_steps(2);
     assert_eq!(h.state().status, "No airfoils in uiuc: the folder holds no .dat files.");
+    h.state_mut().open_read_files(vec![], &["uiuc".into(), "selig".into()]);
+    h.run_steps(2);
+    assert_eq!(h.state().status, "No airfoils in the 2 folders: they hold no .dat files.");
+    h.state_mut().open_read_files(vec![unread_folder("uiuc")], &["uiuc".into()]);
+    h.run_steps(2);
+    assert_eq!(h.state().status, "Cannot read the folder uiuc: access is denied");
     // One file alone: the window for one file.
-    h.state_mut().open_read_files(vec![file("a.dat", std::fs::read(&a).unwrap())], None);
+    h.state_mut().open_read_files(vec![file("a.dat", std::fs::read(&a).unwrap())], &[]);
     h.run_steps(3);
     assert_eq!(load_window(&h).title(), "Open airfoil");
 }
@@ -4612,6 +4621,35 @@ fn fitting_several_airfoils_lists_its_failures_in_the_message_log() {
     assert!(errors[1].starts_with("naca0012 has 3 points, too few for 6 sections."), "{errors:?}");
     assert_eq!(app.messages.unseen_errors(), 1, "the failure, not the end that counts it");
     assert_eq!(app.projects.runs().len(), 1);
+    // The steps' "[1/2] Fitting ..." stay out of the log: a long job's
+    // would push its failures out of the kept messages.
+    assert!(app.messages.shown(false).all(|m| !m.text.contains("] Fitting ")), "{:?}", app.messages.shown(false).map(|m| &m.text).collect::<Vec<_>>());
+}
+
+/// Fit the selected airfoils with one selected counts it in the singular:
+/// its menu item, the Cancel question and the Fit area's line.
+#[test]
+fn fitting_the_one_selected_airfoil_counts_it_in_the_singular() {
+    let (mut h, ids) = naca_airfoils(&["2412", "0012"]);
+    h.state_mut().projects.selected = [Row::Airfoil(ids[0])].into_iter().collect();
+    h.run_steps(2);
+    assert_eq!(h.state().fit_selected_label(), "Fit the 1 &selected airfoil");
+    h.state_mut().fit_airfoils(true);
+    let question = h.state().running.as_ref().and_then(|r| r.cancel_question()).map(|(_, text)| text);
+    assert_eq!(question.as_deref(), Some("0 of 1 airfoil is fitted. Cancelling stops the others; the runs fitted so far are kept."));
+    finish(&mut h);
+    // With a sweep it keeps running long enough to read the Fit area.
+    {
+        let s = &mut h.state_mut().settings;
+        s.control_points.toggle(true);
+        s.control_points.end.set(21);
+    }
+    h.run_steps(2);
+    h.state_mut().fit_airfoils(true);
+    h.run_steps(2);
+    let doing = h.state().running.as_ref().unwrap().doing();
+    assert!(doing.starts_with("Fitting naca2412: 10 control points."), "{doing}");
+    finish(&mut h);
 }
 
 /// Fit all adds a run to every airfoil, as Fit spline would on screen,

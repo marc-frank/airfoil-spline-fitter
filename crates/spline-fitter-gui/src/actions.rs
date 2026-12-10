@@ -265,13 +265,39 @@ fn no_airfoils_in(folder: &str) -> String {
     format!("No airfoils in {folder}: the folder holds no .dat files.")
 }
 
+/// What `folders` (several) without airfoil files say: "No airfoils in
+/// the 2 folders: they hold no .dat files."
+fn no_airfoils_in_folders(folders: usize) -> String {
+    format!("No airfoils in the {folders} folders: they hold no .dat files.")
+}
+
+/// Why a folder could not be read: "Cannot read the folder uiuc: access
+/// is denied."
+fn folder_unread(folder: &str, error: &str) -> String {
+    format!("Cannot read the folder {folder}: {}", lower_first(error))
+}
+
 /// A file the browser read, of several read together: its name, its bytes
 /// or why they could not be read, and its path where it can be written
-/// back (crate::web).
+/// back (crate::web). `folder`: a folder that could not be read, in place
+/// of its files.
 pub struct ReadFile {
     pub name: String,
     pub bytes: std::result::Result<Vec<u8>, String>,
     pub path: Option<String>,
+    pub folder: bool,
+}
+
+impl ReadFile {
+    /// Why it was not read at all, the browser's `error`: "Cannot open
+    /// a.dat: ...", "Cannot read the folder uiuc: ...".
+    fn unread(&self, error: &str) -> String {
+        if self.folder {
+            folder_unread(&self.name, error)
+        } else {
+            format!("Cannot open {}: {}", self.name, lower_first(error))
+        }
+    }
 }
 
 /// An airfoil file read, for the load window; why not, as the window or
@@ -414,14 +440,14 @@ impl App {
                 Ok(names) => listed.extend(names.into_iter().map(|n| Ok(folder.join(n)))),
                 Err(e) => {
                     let source = file_name(folder);
-                    listed.push(Err(crate::dialogs::Unread { reason: format!("Cannot read the folder {source}: {}", lower_first(&e.0)), source }));
+                    listed.push(Err(crate::dialogs::Unread { reason: folder_unread(&source, &e.0), source }));
                 }
             }
         }
         match &listed[..] {
             [] => match &folders[..] {
                 [folder] => self.fail(no_airfoils_in(&file_name(folder))),
-                _ => self.fail(format!("No airfoils in the {} folders: they hold no .dat files.", folders.len())),
+                _ => self.fail(no_airfoils_in_folders(folders.len())),
             },
             [Ok(path)] => self.open_path(path),
             [Err(u)] => self.fail(u.reason.clone()),
@@ -448,48 +474,50 @@ impl App {
 
     /// Opens files the browser read together (chosen in its picker, of a
     /// folder, dropped): a project among them opens alone; else the airfoil
-    /// files wait in the load window, one alone as it always did. `folder`:
-    /// the folder they are of, which says so when it holds none.
+    /// files wait in the load window, one alone as it always did. `folders`:
+    /// the folders chosen or dropped, which say so when they hold none.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    pub fn open_read_files(&mut self, mut files: Vec<ReadFile>, folder: Option<&str>) {
+    pub fn open_read_files(&mut self, mut files: Vec<ReadFile>, folders: &[String]) {
         if self.fitting() {
             return self.set_status("Cancel the fit first (Esc) to open a file");
         }
         if let Some(k) = files.iter().position(|f| extension(Path::new(&f.name)) == ".asfproj") {
             let f = files.swap_remove(k);
-            return match f.bytes {
-                Ok(bytes) => self.open_bytes(&f.name, &bytes, f.path.as_deref()),
-                Err(e) => self.fail(format!("Cannot open {}: {}", f.name, lower_first(&e))),
+            return match &f.bytes {
+                Ok(bytes) => self.open_bytes(&f.name, bytes, f.path.as_deref()),
+                Err(e) => self.fail(f.unread(e)),
             };
         }
         match &files[..] {
-            [] => {
-                if let Some(folder) = folder {
-                    self.fail(no_airfoils_in(folder));
-                }
-                return;
-            }
-            [f] => {
-                return match &f.bytes {
-                    Ok(bytes) => self.open_bytes(&f.name, bytes, f.path.as_deref()),
-                    Err(e) => self.fail(format!("Cannot open {}: {}", f.name, lower_first(e))),
-                };
-            }
-            _ => {}
+            // Nothing chosen says nothing; folders without airfoils say so.
+            [] => match folders {
+                [] => {}
+                [folder] => self.fail(no_airfoils_in(folder)),
+                _ => self.fail(no_airfoils_in_folders(folders.len())),
+            },
+            [f] => match &f.bytes {
+                Ok(bytes) => self.open_bytes(&f.name, bytes, f.path.as_deref()),
+                Err(e) => self.fail(f.unread(e)),
+            },
+            _ => self.load_read_files(files),
         }
+    }
+
+    /// The load window for several files the browser read.
+    fn load_read_files(&mut self, files: Vec<ReadFile>) {
         let frame = self.load_frame();
         let reports = files
             .into_iter()
             .map(|f| {
                 let source = f.name.clone();
-                // Not read at all (a folder that could not be), then not an airfoil.
-                let bytes = match f.bytes {
-                    Err(e) => return Err(crate::dialogs::Unread { reason: format!("Cannot open {source}: {}", lower_first(&e)), source }),
+                // Not read at all (a folder that could not be), or not an airfoil.
+                let bytes = match &f.bytes {
+                    Err(e) => return Err(crate::dialogs::Unread { reason: f.unread(e), source }),
                     Ok(_) if extension(Path::new(&f.name)) != ".dat" => return Err(crate::dialogs::Unread { reason: not_an_airfoil(&source), source }),
                     Ok(bytes) => bytes,
                 };
                 let stem = Path::new(&f.name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                let parsed = Ok(parse_airfoil_text(&decode(&bytes), Some(&stem)));
+                let parsed = Ok(parse_airfoil_text(&decode(bytes), Some(&stem)));
                 read_report(parsed, &stem, f.path.as_deref().unwrap_or(""), "Loaded").map_err(|reason| crate::dialogs::Unread { source, reason })
             })
             .collect();

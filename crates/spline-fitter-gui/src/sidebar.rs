@@ -1253,7 +1253,11 @@ impl crate::fitting::Running {
             (Running::Airfoils(..), _) => {
                 let (name, place, of) = self.airfoil_label().unwrap_or_default();
                 let step = self.step_label().map(|l| format!(": {l}")).unwrap_or_default();
-                format!("Fitting {name}, the {} of {of} airfoils{step}.", ordinal(place))
+                match of {
+                    // The selection's one airfoil.
+                    1 => format!("Fitting {name}{step}."),
+                    _ => format!("Fitting {name}, the {} of {of} airfoils{step}.", ordinal(place)),
+                }
             }
             _ => format!("Fitting {}.", fit_words(config, options, None)),
         }

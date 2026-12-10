@@ -37,7 +37,7 @@ where sections meet, written exactly to STEP, IGES or DXF.
   frame for pandas or polars (desktop and Python).
 - **Sweeps** of degree, control points, sections and smoothing, and **Fit
   all airfoils** (or the selected ones) of a project, a sweep each where
-  one is on; a folder of airfoils opens as a project.
+  one is on; the airfoils of a folder open together and join the project.
 - Reads Selig and Lednicer files in many number formats (decimal commas,
   Fortran exponents, fixed-width columns), keeping the airfoil where the
   file has it, in its units (a drawing in millimetres stays one), and
@@ -780,8 +780,8 @@ Python results), and differs on purpose where the behaviour was a defect:
   file, is called by its first line.
 - Batch convert is gone (deliberately; Python and earlier Rust versions
   had it): it fitted a folder of `.dat` files into `.spline.dat` files of
-  another folder. A folder of airfoils now opens as a project (File > Open
-  folder of airfoils), and Fit > Fit all {n} airfoils, or Fit the {k}
+  another folder. The airfoils of a folder now join the project (File >
+  Open folder of airfoils), and Fit > Fit all {n} airfoils, or Fit the {k}
   selected airfoils (the airfoils the log's selected runs, searches and
   airfoils are of), fits them in one job, in the log's order, each with
   the settings column exactly as Fit spline would fit it on screen (its
@@ -1520,7 +1520,8 @@ Python results), and differs on purpose where the behaviour was a defect:
   design's section 7.6; Python had File, Edit, View and Help). Undo and
   Redo name the step they take ("Undo control points 25 to 30"), Restore
   deleted runs says what it brings back ("Restore 3 deleted runs"), the
-  Fit menu holds Fit spline, Cancel, Load settings and Live preview, the
+  Fit menu holds Fit spline, Fit all {n} airfoils, Fit the {k} selected
+  airfoils, Cancel, Load settings and Live preview, the
   Runs menu the log's filter, views and columns. An item that is not
   available says why in its tooltip; the shortcuts stand at one right
   edge in a column of their own. Save project as has Ctrl+Shift+S. View >

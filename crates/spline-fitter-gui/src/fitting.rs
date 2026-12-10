@@ -194,12 +194,14 @@ impl Running {
             }
             Running::Airfoils(_, all) => {
                 // With a sweep the runs are counted, else the airfoils.
-                let (done, of) = if all.sweeping() {
-                    (grouped(all.steps_done), format_count(all.steps(), "run"))
+                let (done, of, total) = if all.sweeping() {
+                    (grouped(all.steps_done), format_count(all.steps(), "run"), all.steps())
                 } else {
-                    (grouped(all.fitted()), format_count(all.keys.len(), "airfoil"))
+                    (grouped(all.fitted()), format_count(all.keys.len(), "airfoil"), all.keys.len())
                 };
-                Some((CANCEL_FITTING, format!("{done} of {of} are fitted. Cancelling stops the others; the runs fitted so far are kept.")))
+                // "0 of 1 airfoil is fitted" where the selection holds one.
+                let verb = if total == 1 { "is" } else { "are" };
+                Some((CANCEL_FITTING, format!("{done} of {of} {verb} fitted. Cancelling stops the others; the runs fitted so far are kept.")))
             }
         }
     }
@@ -1211,7 +1213,7 @@ impl App {
     pub(crate) fn fit_selected_label(&self) -> String {
         match self.selected_airfoils().len() {
             0 => "Fit the &selected airfoils".into(),
-            1 => "Fit the &selected airfoil".into(),
+            1 => "Fit the 1 &selected airfoil".into(),
             k => format!("Fit the {} &selected airfoils", grouped(k)),
         }
     }
@@ -1289,7 +1291,7 @@ impl App {
                     all.index += 1;
                     continue;
                 };
-                self.set_status(format!("[{}/{}] Fitting {}...", all.index + 1, all.keys.len(), outline.display_name()));
+                self.show_progress(format!("[{}/{}] Fitting {}...", all.index + 1, all.keys.len(), outline.display_name()));
                 let mut opt = all.opt.clone();
                 if all.auto {
                     let (tolerance, _) = spline_fitter::analysis::default_tolerance_and_source(&outline.coordinates, outline.precision);
