@@ -1741,7 +1741,7 @@ Changing the Sections value runs the sidebar rules (19.6, 19.7) and nothing else
 12. Any exception in 6-11: print the traceback, status `Fitting error: {e}`, error chime, redraw the previous fit.
 13. Always `set_fitting_ui(False)`.
 
-Cancel button: `cancel_requested = True`; status `Cancelling... please wait`.
+Cancel button: `cancel_requested = True`; status `Cancelling... please wait`. [Rust: Cancel (the button, Esc, Fit > Cancel) stops a single fit at once. A job of several fits asks first, a question over the scrim while the job goes on: a sweep `Cancel sweep`, `{done} of {n} runs are fitted. Cancelling stops the sweep; the runs fitted so far are kept.`; a batch (19.20) `Cancel batch`, `{done} of {n} files are done. Cancelling stops the batch; the files fitted so far are kept, in the project and in the target folder.`; a tolerance search `Cancel search`, `The tolerance search has made {n} fit(s). Cancelling stops the search; the fits made so far are kept.` Its buttons are the title (it cancels) and `Keep fitting`, the default, which Enter, Esc and closing the question press, so a second Esc does not end the job. The job's end, while it asks, closes the question. Closing the window still cancels without this question (after the one about unsaved runs). Python asked nothing.]
 
 #### 19.12.2 Live preview (`LiveProgress`)
 

@@ -322,7 +322,7 @@ fn run_to_end(h: &mut Harness<'static, App>, act: fn(&mut Harness<'static, App>,
     let frames = paced(h, 100_000, act, |h| !h.state().fitting() || started.elapsed() > Duration::from_secs(60));
     let seconds = started.elapsed().as_secs_f64();
     if h.state().fitting() {
-        h.state_mut().on_cancel();
+        h.state_mut().cancel_now();
         for _ in 0..1000 {
             h.step();
             if !h.state().fitting() {

@@ -930,7 +930,10 @@ Python results), and differs on purpose where the behaviour was a defect:
   Python's button moved up with every fit and said nothing before a sweep.
   While a fit runs, Cancel takes its place with how far it is ("12
   evaluations", "searching, fit 4", "5 of 23", a sweep's share filled in
-  ink); Esc cancels too.
+  ink); Esc cancels too. A single fit stops at once; a sweep, a batch or
+  a tolerance search asks first ("Cancel batch": how far it is and that
+  what was fitted is kept; Keep fitting is the default and Esc's), and
+  goes on while it asks. Python stopped any of them at once.
 - The settings column has the sections Goal, Curve and Solver under the
   Airfoil block, each opening and closing (remembered), a closed one
   saying its values; the Advanced section is gone (Per junction is in
@@ -995,7 +998,7 @@ Python results), and differs on purpose where the behaviour was a defect:
   and then drop (Darkstar tip at 1e-5, smoothing 1e-7: about 3e-5 from 19
   to 57 control points, within the tolerance at 64), so such a rule ended
   searches that would have met it. Esc cancels a search that takes too
-  long and keeps the closest fit so far.
+  long (after asking, Cancel search) and keeps the closest fit so far.
 - With sections of different counts (a section at a corner takes of the
   count what its points determine) whatever shows a run's control points
   gives each section's, "13, 12": the report, the info box, the status

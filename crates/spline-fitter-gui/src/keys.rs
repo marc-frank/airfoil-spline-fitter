@@ -45,7 +45,7 @@ pub const GROUPS: [Group; 12] = [
         name: "Fitting",
         keys: &[
             ("Fit spline, also from a field, which keeps the value typed", "Ctrl+Enter"),
-            ("Cancel the fit; an open menu or popover closes first", "Esc"),
+            ("Cancel the fit (a sweep, a batch or a tolerance search asks first); an open menu or popover closes first", "Esc"),
         ],
     },
     Group {

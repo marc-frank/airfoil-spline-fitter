@@ -606,7 +606,9 @@ the window, at 342 and at 420 with every kind of row showing, and
   busy button (`widgets::busy_button`): Cancel on a raised track with how
   far the job is at its right ("12 evaluations", "searching, fit 4",
   "5 of 23"; a sweep or batch fills the track with ink as its fits end),
-  "Cancelling..." once cancelled. Esc cancels too.
+  "Cancelling..." once cancelled. Esc cancels too. A single fit stops
+  at once; a job of several fits (a sweep, a batch, a tolerance search)
+  asks first, "Cancel batch" (section "Dialogs"), and goes on meanwhile.
 
 ### The frame (`sheet.rs`, `report.rs`)
 
@@ -1373,6 +1375,7 @@ The design's section 7.7. Every dialog is built from one kit:
 | Batch convert | 520 | the two folders, "Not chosen" in pencil beside Choose..., what stands in the way under its row in alert, Points with the load window's two checkboxes (off at first; one that is on adds ".normalized" or ".aligned" to the output names), then the summary by the batch's own naming and skip rules ("1,600 .dat files. 12 are already in the target with these settings and are skipped."); the progress in the Fit area, failures in the message log |
 | Preferences | 440 | Appearance (Mode, Temperature, the reset icon Neutral), Motion (Scrolling, Zooming, the reset icon Default), Runs (Profiles); applied as they change; Close only. The temperature slider steps 5 with Left and Right, 25 with Page Up and Page Down, goes to its ends with Home and End and to neutral with 0 |
 | Questions | 380 | the sentence and destructive buttons that name their object |
+| Cancel batch, Cancel sweep, Cancel search | 380 | Cancel (the busy button, Esc, Fit > Cancel) of a job of several fits: how far it is and what cancelling keeps ("12 of 1,600 files are done. Cancelling stops the batch; the files fitted so far are kept, in the project and in the target folder."), its count following the job; the title's action (not destructive: what was fitted stays), then Keep fitting, the default, which Enter and Esc press, so a second Esc does not end the job. The job goes on behind it; its end closes it. A single fit is not asked about |
 | Open airfoil, Paste airfoil (the load window) | 640 | every airfoil read (opened, dropped, pasted) waits here: what was read ("e387.dat holds 61 points, written with 5 decimals."), the preview of the points where they load (as tall as the window leaves, 104 to 280; x/c and y/c only at unit chord and level), Points with the checkboxes "Normalize to unit chord" and "Align the chord with the x axis" (the user's last choice, off at first; Batch convert has the same two) and a note on the chord that loads ("The chord is 250 long and level."); Load, Cancel. Normalize takes the keys first; Enter on a checkbox loads |
 | Mistakes in the airfoil file | 640 | the load window where the reader found mistakes: the file as subject, the table (x and y right-aligned with the file's decimals, the head on the frame in Base Bold ink, as the log's) above the preview, which rings the points the checked corrections remove; Load corrected, Load as read, Cancel |
 | Open and save | 380 | "Reading library.asfproj", a bar with its percentage (99% at most until done), what Cancel leaves |

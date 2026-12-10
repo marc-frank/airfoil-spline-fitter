@@ -394,6 +394,10 @@ pub enum Dialog {
     /// A newer release: what changed, and its download.
     #[cfg(not(target_arch = "wasm32"))]
     Update(crate::update::UpdateDialog),
+    /// Cancel asked of a job of several fits (a sweep, a batch, a
+    /// tolerance search): how far it is, Cancel batch or Keep fitting. The
+    /// job goes on while it asks; it closes when the job ends.
+    CancelJob,
 }
 
 impl Dialog {
@@ -1372,6 +1376,29 @@ impl App {
                         }
                         false
                     }
+                }
+            }
+            Dialog::CancelJob => {
+                // Asked while the job runs: its end answers it.
+                let Some((title, message)) = self.running.as_ref().and_then(|r| r.cancel_question()) else { return };
+                let answer = open_dialog(ctx, &p, Spec::modal(title, size::DIALOG_CONFIRM).focus_later(), |ui| {
+                    sentence(ui, &p, &message);
+                    group_gap(ui);
+                    // Keep fitting is the default, and Esc's: a second Esc
+                    // does not end the job.
+                    match buttons(ui, &p, &[Button::new(title), Button::new("Keep fitting")], Some(1), Some(title)) {
+                        Some(0) => Answer::Accept,
+                        Some(_) => Answer::Reject,
+                        None => Answer::Open,
+                    }
+                });
+                match answer {
+                    Answer::Open => true,
+                    Answer::Accept => {
+                        self.cancel_now();
+                        false
+                    }
+                    Answer::Reject => false,
                 }
             }
             Dialog::ReadReport(report) => {

@@ -1074,8 +1074,24 @@ Off: every junction has the Continuity set.";
         });
     }
 
-    /// Stops the running fit (or the one about to start).
+    /// Cancel (the busy button, Esc, Fit > Cancel): a single fit stops at
+    /// once; a job of several fits (a sweep, a batch, a tolerance search)
+    /// asks first ("Cancel batch"), and goes on while it asks.
     pub fn on_cancel(&mut self) {
+        let asks = self.running.as_ref().is_some_and(|r| r.cancel_question().is_some() && !r.live().cancelled());
+        if asks {
+            // Behind another dialog (which keeps the keys and the pointer
+            // from the window) nothing is asked, and nothing cancelled.
+            if self.dialog.is_none() {
+                self.dialog = Some(crate::dialogs::Dialog::CancelJob);
+            }
+            return;
+        }
+        self.cancel_now();
+    }
+
+    /// Stops the running fit (or the one about to start) without asking.
+    pub fn cancel_now(&mut self) {
         // The Fit area says "Cancelling..." until the job has stopped; its
         // end is said in the status line.
         if let Some(r) = &self.running {

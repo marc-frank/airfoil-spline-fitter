@@ -140,6 +140,32 @@ impl Running {
     pub fn cancel(&self) {
         self.live().cancel.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+
+    /// The question before cancelling a job of several fits: its title
+    /// (the accept button's label too) and its sentence, how far the job
+    /// is and what cancelling keeps. None for a single fit, which Cancel
+    /// stops at once.
+    pub fn cancel_question(&self) -> Option<(&'static str, String)> {
+        match self {
+            Running::Fit(j) if j.options.tolerance.is_some() => {
+                let made = format_count(self.live().refits().len(), "fit");
+                Some(("Cancel search", format!("The tolerance search has made {made}. Cancelling stops the search; the fits made so far are kept.")))
+            }
+            Running::Fit(_) => None,
+            Running::Sweep(_, sweep) => {
+                let (done, of) = (grouped(sweep.index), format_count(sweep.combos.len(), "run"));
+                Some(("Cancel sweep", format!("{done} of {of} are fitted. Cancelling stops the sweep; the runs fitted so far are kept.")))
+            }
+            Running::Batch(_, batch) => {
+                // The file being fitted is not done yet.
+                let (done, of) = (grouped(batch.index.saturating_sub(1)), format_count(batch.files.len(), "file"));
+                Some((
+                    "Cancel batch",
+                    format!("{done} of {of} are done. Cancelling stops the batch; the files fitted so far are kept, in the project and in the target folder."),
+                ))
+            }
+        }
+    }
 }
 
 impl Sweep {

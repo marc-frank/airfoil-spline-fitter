@@ -894,6 +894,131 @@ fn cancel_at_the_end_of_a_fit_ends_the_sweep() {
     assert!(app.status.starts_with("Cancelled the sweep after 1 run in "), "{}", app.status);
 }
 
+/// Cancel stops a single fit at once; a job of several fits (a sweep, a
+/// tolerance search) asks first, and goes on while it asks. Keep fitting
+/// (also Esc, the default) leaves it running; Cancel sweep ends it.
+#[test]
+fn cancel_asks_before_ending_a_job_of_several_fits() {
+    use crate::dialogs::Dialog;
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    let asking = |h: &Harness<'static, App>| matches!(h.state().dialog, Some(Dialog::CancelJob));
+    let cancelled = |h: &Harness<'static, App>| h.state().running.as_ref().is_some_and(|r| r.live().cancelled());
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 81, true);
+    h.run_steps(2);
+    h.state_mut().settings.control_points.value.set(60);
+    h.state_mut().live_mode = crate::job::LiveMode::Detailed;
+    h.run_steps(2);
+    // A single fit: Esc stops it, nothing is asked.
+    h.state_mut().on_fit();
+    h.run_steps(2);
+    assert!(h.state().fitting());
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!asking(&h), "a single fit is not asked about");
+    finish(&mut h);
+    assert!(h.state().status.starts_with("Cancelled "), "{}", h.state().status);
+
+    // A sweep: Esc asks.
+    {
+        let s = &mut h.state_mut().settings;
+        s.degree.value.set(3);
+        s.degree.toggle(true);
+        s.degree.end.set(9);
+    }
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    h.run_steps(2);
+    assert!(matches!(h.state().running, Some(crate::fitting::Running::Sweep(..))));
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    h.run_steps(2);
+    assert!(asking(&h), "Esc asks before a sweep is cancelled");
+    assert!(!cancelled(&h), "the sweep goes on while it asks");
+    assert!(h.query_by_label_contains("of 7 runs are fitted. Cancelling stops the sweep; the runs fitted so far are kept.").is_some());
+    assert!(h.query_by_role_and_label(Role::Button, "Cancel sweep").is_some());
+    shot(&mut h, "cancel_sweep_asked");
+    // Esc on the question keeps fitting: a second Esc ends nothing.
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    h.run_steps(2);
+    assert!(!asking(&h) && h.state().fitting() && !cancelled(&h), "Esc keeps fitting");
+    // Keep fitting, from the Fit area's Cancel.
+    h.state_mut().on_cancel();
+    h.run_steps(2);
+    assert!(asking(&h));
+    h.get_by_role_and_label(Role::Button, "Keep fitting").click();
+    h.run_steps(2);
+    assert!(!asking(&h) && h.state().fitting() && !cancelled(&h), "Keep fitting leaves it running");
+    // Enter presses the default, Keep fitting.
+    h.state_mut().on_cancel();
+    h.run_steps(2);
+    key(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
+    h.run_steps(2);
+    assert!(!asking(&h) && h.state().fitting() && !cancelled(&h), "Enter keeps fitting");
+    // Cancel sweep ends it.
+    h.state_mut().on_cancel();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::Button, "Cancel sweep").click();
+    h.run_steps(1);
+    assert!(!asking(&h));
+    finish(&mut h);
+    assert!(h.state().status.starts_with("Cancelled the sweep"), "{}", h.state().status);
+
+    // A tolerance search asks too.
+    h.state_mut().settings.degree.toggle(false);
+    {
+        let s = &mut h.state_mut().settings;
+        s.tolerance_goal = true;
+        s.auto_tolerance = false;
+        s.tolerance = 1e-12;
+    }
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    h.run_steps(3);
+    assert!(h.state().fitting());
+    h.state_mut().on_cancel();
+    h.run_steps(2);
+    assert!(asking(&h) && !cancelled(&h));
+    assert!(h.query_by_label_contains("The tolerance search has made ").is_some());
+    h.get_by_role_and_label(Role::Button, "Cancel search").click();
+    h.run_steps(1);
+    finish(&mut h);
+    assert!(!asking(&h));
+}
+
+/// A batch asks before Cancel ends it, and goes on while it asks; when it
+/// ends meanwhile, the question closes.
+#[test]
+fn a_batch_that_ends_closes_its_cancel_question() {
+    use crate::dialogs::Dialog;
+    use egui_kittest::kittest::Queryable;
+    let dir = tempfile::tempdir().unwrap();
+    let (source, target) = (dir.path().join("source"), dir.path().join("target"));
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::create_dir_all(&target).unwrap();
+    for code in ["0012", "2412", "4415"] {
+        let points = spline_fitter::bspline_varpro::airfoil::Naca4::new(code, true).unwrap().points(41);
+        let lines: String = points.iter().map(|p| format!("{:.6} {:.6}\n", p.x, p.y)).collect();
+        std::fs::write(source.join(format!("naca{code}.dat")), format!("NACA {code}\n{lines}")).unwrap();
+    }
+    let mut h = harness();
+    h.state_mut().batch_source = source.to_string_lossy().into_owned();
+    h.state_mut().batch_target = target.to_string_lossy().into_owned();
+    h.state_mut().settings.control_points.value.set(10);
+    h.run_steps(2);
+    h.state_mut().start_batch();
+    h.state_mut().on_cancel();
+    assert!(matches!(h.state().dialog, Some(Dialog::CancelJob)), "Cancel asks");
+    h.run_steps(2);
+    if h.state().fitting() {
+        assert!(h.query_by_label_contains("of 3 files are done. Cancelling stops the batch").is_some());
+        shot(&mut h, "cancel_batch_asked");
+    }
+    // Not answered: the batch goes on to its end, which closes the question.
+    finish(&mut h);
+    assert!(h.state().dialog.is_none(), "the batch's end closes the question");
+    assert!(h.state().status.starts_with("Batch done: 3 of 3 files in "), "{}", h.state().status);
+}
+
 /// A dialog is modal also where it is drawn inside the main window (the
 /// browser, and here): shortcuts and dropped files do not reach the window
 /// behind it, and a project read behind a fit does not take its place.
@@ -2320,7 +2445,7 @@ fn the_target_can_be_the_rms_deviation() {
 }
 
 /// Ctrl+Enter fits, with the value still being typed into a field; Esc
-/// cancels the running fit.
+/// cancels the running fit (a search, after asking).
 #[test]
 fn ctrl_enter_fits_with_the_typed_value_and_esc_cancels() {
     let mut h = harness();
@@ -2348,7 +2473,10 @@ fn ctrl_enter_fits_with_the_typed_value_and_esc_cancels() {
         _ => None,
     };
     assert_eq!(fitting_with, Some(1e-7));
+    // A tolerance search makes several fits: Esc asks first.
     key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(matches!(h.state().dialog, Some(crate::dialogs::Dialog::CancelJob)));
+    egui_kittest::kittest::Queryable::get_by_role_and_label(&h, egui::accesskit::Role::Button, "Cancel search").click();
     finish(&mut h);
     assert!(h.state().status.starts_with("Cancelled ") && h.state().status.contains(" after "), "{}", h.state().status);
 }
@@ -2673,9 +2801,17 @@ fn messages_show_in_the_status_line_and_the_message_log() {
         return eprintln!("the fit ended before the Esc");
     }
     assert!(!egui::Popup::is_any_open(&h.ctx) && still, "Esc closed the menu and left the fit running");
+    // The next Esc cancels it: a search asks first.
     h.key_press(egui::Key::Escape);
     h.step();
-    assert!(h.state().running.as_ref().is_none_or(|r| r.live().cancelled()), "the next Esc cancels the fit");
+    if !h.state().fitting() {
+        return eprintln!("the fit ended before the Esc");
+    }
+    assert!(matches!(h.state().dialog, Some(crate::dialogs::Dialog::CancelJob)), "the next Esc asks to cancel the search");
+    h.step();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Cancel search").click();
+    h.step();
+    assert!(h.state().running.as_ref().is_none_or(|r| r.live().cancelled()), "Cancel search cancels it");
     finish(&mut h);
 }
 
@@ -6251,7 +6387,7 @@ fn the_junction_popover_closes_while_fitting() {
     h.run_steps(3);
     assert!(h.state().fitting());
     assert!(h.query_by_label("Same as Continuity (G3)").is_none(), "the popover closed");
-    h.state_mut().on_cancel();
+    h.state_mut().cancel_now();
     finish(&mut h);
     assert_eq!(h.state().settings.per_junction, "");
     // It stays closed after the fit.
@@ -7490,7 +7626,7 @@ fn the_profile_while_fitting_and_zoomed() {
     }
     shot(&mut h, "p4_running");
     assert!(seen, "the live curve shows while fitting");
-    h.state_mut().on_cancel();
+    h.state_mut().cancel_now();
     finish(&mut h);
     shot(&mut h, "p4_cancelled_run");
     // Zoomed with the wheel about the nose.
@@ -9664,7 +9800,7 @@ fn a_cancelled_fit_offers_to_fit_again() {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    h.state_mut().on_cancel();
+    h.state_mut().cancel_now();
     finish(&mut h);
     let notices = h.state().notices();
     if !h.state().fit.as_ref().is_some_and(|f| f.cancelled) {
@@ -9681,7 +9817,7 @@ fn a_cancelled_fit_offers_to_fit_again() {
     h.run_steps(2);
     assert_eq!(h.state().settings.tolerance, 1e-9, "the cancelled run's settings");
     assert!(h.state().fitting(), "and fitting them");
-    h.state_mut().on_cancel();
+    h.state_mut().cancel_now();
     finish(&mut h);
 }
 
@@ -10066,7 +10202,11 @@ fn windows_beside_the_main_window_take_only_their_own_keys() {
     h.run_steps(1);
     assert!(h.state().preferences.is_none(), "Esc closed Preferences");
     assert!(h.state().fitting(), "and left the sweep running");
+    // Esc in the main window asks; Cancel sweep cancels it.
     key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(matches!(h.state().dialog, Some(crate::dialogs::Dialog::CancelJob)), "Esc asks before the sweep is cancelled");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Cancel sweep").click();
+    h.run_steps(1);
     finish(&mut h);
     assert!(h.state().status.contains("ancel"), "{}", h.state().status);
 }
@@ -11243,7 +11383,7 @@ fn a_cancelled_sweep_keeps_its_plan() {
         assert!(h.state().fitting() && std::time::Instant::now() < deadline, "the sweep ended before two degrees were done");
         std::thread::sleep(Duration::from_millis(5));
     }
-    h.state_mut().on_cancel();
+    h.state_mut().cancel_now();
     finish(&mut h);
     h.run_steps(3);
     assert!(h.state().settings.sweeping(), "a cancelled sweep stays on");
