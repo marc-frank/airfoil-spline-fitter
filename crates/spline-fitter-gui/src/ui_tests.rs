@@ -7890,6 +7890,130 @@ fn a_very_narrow_page_draws_no_trace() {
     assert_eq!(h.state().trace.drawn.view, (0.0, 0.0), "nothing drawn, nothing zoomed");
 }
 
+/// The trace's side names stand at fixed places of the outline: "Upper
+/// side" and "Lower side" where their side passes x/c 0.5, "Nose" on the
+/// "0" tick, before a fit, frame after frame while one runs and with the
+/// fit shown, on a NACA 2412 and a thick, more cambered 4424.
+/// Zoomed, a name stays as near its place as the part of its stretch in
+/// view holds it, left of Whole outline.
+#[test]
+fn the_traces_side_names_stand_at_mid_chord_and_the_nose() {
+    use spline_fitter::geometry::{leading_edge, ChordFrame, Place};
+    // Where x/c 0.5 is on screen on each side (upper, lower): between the
+    // two data points nearest the nose that straddle it, by the hairline
+    // at each of them, pinned.
+    let mid_chord = |h: &mut Harness<'static, App>| {
+        let data = h.state().airfoil.as_ref().unwrap().coordinates.clone();
+        let frame = ChordFrame::of(&data);
+        let x: Vec<f64> = data.iter().map(|q| frame.along(*q)).collect();
+        let Ok(Place::Point(le)) = leading_edge(&data) else { panic!("a nose point") };
+        let straddle = |j: usize| (x[j] - 0.5) * (x[j + 1] - 0.5) <= 0.0;
+        let upper = (0..le).rev().find(|&j| straddle(j)).unwrap();
+        let lower = (le..data.len() - 1).find(|&j| straddle(j)).unwrap();
+        let mut at = |i: usize| {
+            h.state_mut().probe.pin = Some((i, None));
+            h.run_steps(3);
+            h.state().trace.drawn.hairline.expect("the pinned hairline")
+        };
+        let mut between = |j: usize| {
+            let t = ((x[j] - 0.5) / (x[j] - x[j + 1])) as f32;
+            let (a, b) = (at(j), at(j + 1));
+            a + t * (b - a)
+        };
+        let places = (between(upper), between(lower));
+        h.state_mut().probe.pin = None;
+        h.run_steps(3);
+        places
+    };
+    // The names' centres (upper, nose, lower), each on its anchor, the
+    // nose's on the "0" tick.
+    let names = |h: &Harness<'static, App>, when: &str| {
+        let d = &h.state().trace.drawn;
+        assert_eq!(d.names.iter().map(|n| n.1.as_str()).collect::<Vec<_>>(), crate::trace::SIDE_NAMES, "{when}");
+        let centres: Vec<f32> = d.names.iter().map(|n| n.0.center().x).collect();
+        for (c, a) in centres.iter().zip(&d.anchors) {
+            assert!((c - a).abs() < 0.5, "{when}: a name at {c}, its anchor at {a}");
+        }
+        let zero = d.labels.iter().find(|(_, t)| t == "0").map(|l| l.0).expect("a 0 tick");
+        assert!((centres[1] - zero).abs() < 1.0, "{when}: Nose at {}, 0 at {zero}", centres[1]);
+        (centres[0], centres[1], centres[2])
+    };
+    for (code, per_side) in [("2412", 81), ("4424", 81)] {
+        let mut h = harness_of(1500.0, 950.0);
+        h.state_mut().new_naca_airfoil(code, per_side, true);
+        h.run_steps(3);
+        // Before a fit, on the data's own outline.
+        let (upper, _, lower) = names(&h, &format!("{code} before a fit"));
+        let (u, l) = mid_chord(&mut h);
+        assert!((upper - u).abs() < 1.0 && (lower - l).abs() < 1.0, "{code} before a fit: {upper} {lower}, x/c 0.5 at {u} {l}");
+        shot(&mut h, &format!("side_names_{code}_data"));
+        // While the fit runs (a tolerance search, many steps), each live
+        // step: the names stay put.
+        {
+            let app = h.state_mut();
+            app.settings.tolerance_goal = true;
+            app.settings.auto_tolerance = false;
+            app.settings.tolerance = 1e-6;
+        }
+        h.run_steps(2);
+        h.state_mut().on_fit();
+        if until_a_live_step(&mut h) {
+            let mut seen = vec![names(&h, &format!("{code} fitting"))];
+            shot(&mut h, &format!("side_names_{code}_fitting"));
+            let mut generation = h.state().main_plot.generation();
+            for _ in 0..400 {
+                h.step();
+                if !h.state().fitting() {
+                    break;
+                }
+                if h.state().main_plot.generation() != generation && h.state().trace.drawn.names.len() == 3 {
+                    generation = h.state().main_plot.generation();
+                    seen.push(names(&h, &format!("{code} fitting")));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(seen.len() >= 2, "{code}: steps of the search seen: {seen:?}");
+            for w in seen.windows(2) {
+                let ((a0, a1, a2), (b0, b1, b2)) = (w[0], w[1]);
+                assert!((a0 - b0).abs() < 1.0 && (a1 - b1).abs() < 1.0 && (a2 - b2).abs() < 1.0, "{code}: the names moved from {:?} to {:?}", w[0], w[1]);
+            }
+        }
+        finish(&mut h);
+        h.run_steps(3);
+        // The fit shown.
+        let (upper, _, lower) = names(&h, &format!("{code} fitted"));
+        let (u, l) = mid_chord(&mut h);
+        assert!((upper - u).abs() < 1.0 && (lower - l).abs() < 1.0, "{code} fitted: {upper} {lower}, x/c 0.5 at {u} {l}");
+        shot(&mut h, &format!("side_names_{code}_fitted"));
+        // Zoomed into the upper side's first stretch, its x/c 0.5 out of
+        // view to the right: the name as far right as Whole outline leaves.
+        h.state_mut().set_motion(0, 0);
+        let (_, _, area) = h.state().trace.drawn.channels[0];
+        let at = egui::pos2(area.left() + 4.0, area.center().y);
+        for _ in 0..3 {
+            h.input_mut().events.push(egui::Event::PointerMoved(at));
+            h.run_steps(1);
+            h.input_mut().events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, 3.0),
+                modifiers: Default::default(),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            });
+            h.run_steps(3);
+        }
+        h.run_steps(3);
+        let d = h.state().trace.drawn.clone();
+        let whole = d.whole.expect("zoomed");
+        let k = d.names.iter().position(|n| n.1 == "Upper side").expect("Upper side in view");
+        let (text, anchor) = (d.names[k].0, d.anchors[k]);
+        assert!(anchor > area.right(), "{code}: x/c 0.5 out of view, at {anchor}");
+        assert!(text.left() >= area.left() && text.right() < whole.left(), "{code}: {text:?} inside, before {whole:?}");
+        assert!(whole.left() - text.right() <= crate::theme::size::LABEL_GAP + 0.5, "{code}: as near its anchor as fits: {text:?} {whole:?}");
+        shot(&mut h, &format!("side_names_{code}_zoomed"));
+    }
+}
+
 /// The trace's states: before a fit the deviation channel holds its one
 /// line and the curvature channel the data's own curvature; a cancelled
 /// run's curvature is long-dashed under "Deviation of the last step"; a

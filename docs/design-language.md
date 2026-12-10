@@ -236,8 +236,9 @@ widen it, and 8), so the two line up.
 Two channels over one station axis that runs in the file's order: from
 the first point's trailing edge round the nose to the other, so in Selig
 order (counterclockwise) from the upper trailing edge to the lower one.
-Its side names stand over their sides by the outline's orientation: of
-a file listed clockwise the lower side comes first. A trace
+Its side names stand under their sides by the outline's orientation (each
+side's where it passes x/c 0.5): of a file listed clockwise the lower
+side comes first. A trace
 narrower than its gutters (a narrow page in the browser) is not drawn.
 
 - **Stations** are the comb's own measure (`overlays::Stations`): half
@@ -340,8 +341,16 @@ narrower than its gutters (a narrow page in the browser) is not drawn.
   pencil kept 14 apart, the nose, 1 and 0.4 kept longest and the finest
   dropped first; the end labels stand inside the axis. Under them "Upper
   side", "Nose" (where x/c is below 0.05) and "Lower side", Base pencil,
-  centred under their stretch: a click zooms to it, the one in view in
-  ink; "Whole outline" at the right end while zoomed. An outline that is
+  each centred on a fixed place of the outline, so they keep still as the
+  view zooms and as a running fit's curve changes: a side's name where
+  that side passes x/c 0.5 (the crossing nearest the nose; the middle of
+  its stretch where it never does), "Nose" on the 0 tick. Zoomed, a name
+  stands as near its place as the part of its stretch in view holds it,
+  clear of Whole outline, and none where that part is narrower than the
+  word (centred on the stretch's screen middle they read about 0.4 on the
+  compressed axis and moved with the zoom and the crossings). The
+  stretch in view is its click area: a click zooms to it, the one in view
+  in ink; "Whole outline" at the right end while zoomed. An outline that is
   not two-sided keeps its ticks and drops the names.
 - **The probe** (`trace::Probe`, app state): one place along the outline
   that the profile, the trace and the Points table show together. It

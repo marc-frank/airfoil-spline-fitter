@@ -1414,7 +1414,9 @@ Python results), and differs on purpose where the behaviour was a defect:
   the curvature points and, before a fit or on request, each data
   point's own curvature. Its curvature values are the comb's teeth,
   sign included. The side names under it zoom to the upper side,
-  the nose or the lower side; the pointer reads out the point under it.
+  the nose or the lower side; they stand at x/c 0.5 of each side and at
+  the leading edge, fixed while zoomed (as near as the view holds them)
+  and while a fit runs; the pointer reads out the point under it.
   The probe (new) is one place shared by the profile, the trace and the
   Points table: the pointer on the profile's curve or on a Points row
   moves the trace's hairline as the trace moves the profile's ring and

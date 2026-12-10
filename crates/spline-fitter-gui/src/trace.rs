@@ -48,6 +48,8 @@ const SYMBOLS: [&str; 4] = ["κ", "dκ/ds", "d²κ/ds²", "d³κ/ds³"];
 
 /// The nose: where x/c is below this on both sides.
 const NOSE_XC: f64 = 0.05;
+/// Where on its side "Upper side" and "Lower side" stand: mid-chord.
+const SIDE_NAME_XC: f64 = 0.5;
 /// The x/c of the station axis's ticks on each side, with the rank its
 /// label keeps under the 14-point rule (lower stays longer): the nose, 1
 /// and 0.4 last, the finest first. The design's list (to 0.02) with the
@@ -211,6 +213,9 @@ pub struct Drawn {
     /// drawn in ink).
     pub labels: Vec<(f32, String)>,
     pub names: Vec<(Rect, String, bool)>,
+    /// Each side name's anchor (x), in the order of `names`: where its
+    /// side passes x/c 0.5, the nose's at the leading edge.
+    pub anchors: Vec<f32>,
     pub whole: Option<Rect>,
     /// The one-line messages in the channels.
     pub messages: Vec<String>,
@@ -239,6 +244,11 @@ struct Axis {
     leading: Option<f64>,
     /// The upper side's, the nose's and the lower side's ([`SIDE_NAMES`]).
     stretches: Option<[(f64, f64); 3]>,
+    /// The station each side name stands at, in the order of `stretches`:
+    /// a side's where it passes x/c 0.5 (the crossing nearest the leading
+    /// edge; the middle of its stretch where it never does), the nose's at
+    /// the leading edge.
+    anchors: Option<[f64; 3]>,
     /// The outline runs clockwise: the stations run from the trailing
     /// edge along the lower side, so the lower side comes first.
     clockwise: bool,
@@ -296,33 +306,44 @@ fn axis_on(samples: &[(f64, Vec2)], le: f64, leading: Vec2, trailing: Vec2) -> A
     for k in [0, n - 1] {
         axis.ticks.push((samples[k].0, number(x[k], ".2g"), 1));
     }
-    // Wherever the outline passes each value.
+    // Wherever the outline passes each value, and x/c 0.5 (the sides'
+    // names stand there; no tick).
+    let crossing = |j: usize, v: f64| {
+        let (a, b) = (x[j] - v, x[j + 1] - v);
+        (a != 0.0 && a * b <= 0.0).then(|| samples[j].0 + a / (a - b) * (samples[j + 1].0 - samples[j].0))
+    };
     let mut crossings: Vec<Vec<f64>> = vec![vec![]; TICKS.len()];
+    let mut halves: Vec<f64> = vec![];
     for j in 0..n - 1 {
         for (k, (v, rank)) in TICKS.iter().enumerate() {
-            let (a, b) = (x[j] - v, x[j + 1] - v);
-            if a != 0.0 && a * b <= 0.0 {
-                let t = a / (a - b);
-                let s = samples[j].0 + t * (samples[j + 1].0 - samples[j].0);
+            if let Some(s) = crossing(j, *v) {
                 crossings[k].push(s);
                 axis.ticks.push((s, number(*v, "g"), *rank));
             }
         }
+        halves.extend(crossing(j, SIDE_NAME_XC));
     }
     if two_sided {
         axis.ticks.push((le, "0".into(), 0));
         axis.leading = Some(le);
         let nose = TICKS.iter().position(|(v, _)| *v == NOSE_XC).unwrap();
-        let before = crossings[nose].iter().copied().filter(|s| *s < le).fold(None, |m: Option<f64>, s| Some(m.map_or(s, |m| m.max(s))));
-        let after = crossings[nose].iter().copied().filter(|s| *s > le).fold(None, |m: Option<f64>, s| Some(m.map_or(s, |m| m.min(s))));
+        // The crossings of `v` nearest the leading edge, before and after it.
+        let nearest = |of: &[f64]| {
+            let before = of.iter().copied().filter(|s| *s < le).fold(None, |m: Option<f64>, s| Some(m.map_or(s, |m| m.max(s))));
+            let after = of.iter().copied().filter(|s| *s > le).fold(None, |m: Option<f64>, s| Some(m.map_or(s, |m| m.min(s))));
+            (before, after)
+        };
         let (start, end) = (samples[0].0, samples[n - 1].0);
-        let [first, nose, last] = match (before, after) {
+        let [first, nose, last] = match nearest(&crossings[nose]) {
             (Some(a), Some(b)) => [(start, a), (a, b), (b, end)],
             _ => [(start, le), (le, le), (le, end)],
         };
+        let (half_before, half_after) = nearest(&halves);
+        let anchors = [half_before.unwrap_or((first.0 + first.1) / 2.0), le, half_after.unwrap_or((last.0 + last.1) / 2.0)];
         let points: Vec<Vec2> = samples.iter().map(|s| s.1).collect();
         axis.clockwise = orientation(&points) < 0.0;
         axis.stretches = Some(if axis.clockwise { [last, nose, first] } else { [first, nose, last] });
+        axis.anchors = Some(if axis.clockwise { [anchors[2], anchors[1], anchors[0]] } else { anchors });
     }
     axis
 }
@@ -1540,7 +1561,10 @@ impl Trace {
         // The axis's tooltip, over its label line.
         let tip = ui.interact(Rect::from_min_max(Pos2::new(x0, axis.top()), Pos2::new(x1, axis.top() + size::TRACE_AXIS / 2.0)), egui::Id::unique("trace_axis"), Sense::hover());
         tip.on_hover_text(AXIS_TIP);
-        // The side names, centred under the part of their stretch in view.
+        // The side names: each centred at its anchor (a side at x/c 0.5, the
+        // nose at the leading edge), as near it as the part of its stretch
+        // in view, left of Whole outline, holds the word; none where that
+        // part is narrower than the word.
         let names_y = axis.top() + size::TRACE_AXIS * 0.72;
         let base = FontId::proportional(typeface::BASE);
         let mut clicked = None;
@@ -1551,21 +1575,21 @@ impl Trace {
         });
         let (vlo, vhi) = self.target();
         let centre = (vlo + vhi) / 2.0;
-        if let Some(stretches) = m.axis.stretches {
+        if let (Some(stretches), Some(anchors)) = (m.axis.stretches, m.axis.anchors) {
             for (k, (a, b)) in stretches.iter().enumerate() {
                 if b <= a {
                     continue;
                 }
                 let (l, r) = (to_x(*a).max(x0), to_x(*b).min(x1));
+                let room = whole.map_or(r, |wr| r.min(wr.left() - size::LABEL_GAP));
                 let w = painter.layout_no_wrap(SIDE_NAMES[k].into(), base.clone(), p.pencil).size().x;
-                if r - l < w {
+                if r - l < w || room - l < w {
                     continue;
                 }
                 let hit = Rect::from_min_max(Pos2::new(l, axis.top()), Pos2::new(r, axis.bottom()));
-                let text = Rect::from_center_size(Pos2::new((l + r) / 2.0, names_y), EVec2::new(w, typeface::BASE_LINE));
-                if whole.is_some_and(|wr| wr.left() - size::LABEL_GAP < text.right()) {
-                    continue;
-                }
+                let anchor = to_x(anchors[k]);
+                let at = anchor.clamp(l + w / 2.0, room - w / 2.0);
+                let text = Rect::from_center_size(Pos2::new(at, names_y), EVec2::new(w, typeface::BASE_LINE));
                 let ink = zoomed && (*a..=*b).contains(&centre);
                 painter.text(text.center(), Align2::CENTER_CENTER, SIDE_NAMES[k], base.clone(), if ink { p.ink } else { p.pencil });
                 let r = ui.interact(hit, egui::Id::unique(("trace_side", k)), Sense::click());
@@ -1578,6 +1602,7 @@ impl Trace {
                     clicked = Some(k + 1);
                 }
                 drawn.names.push((text, SIDE_NAMES[k].into(), ink));
+                drawn.anchors.push(anchor);
             }
         }
         if let Some(wr) = whole {
@@ -1842,6 +1867,10 @@ mod tests {
         assert!(fours[0] < le && fours[1] > le);
         assert_eq!(axis.ticks.iter().filter(|t| t.1 == "1").count(), 2, "the ends");
         assert_eq!((axis.side_at(0.2), axis.side_at(le), axis.side_at(0.8)), (", upper side", ", nose", ", lower side"));
+        // The names' anchors: each side where it passes x/c 0.5, the nose
+        // at the leading edge.
+        let anchors = axis.anchors.unwrap();
+        assert!((anchors[0] - 0.25).abs() < 1e-4 && anchors[1] == le && (anchors[2] - 0.75).abs() < 1e-4, "{anchors:?}");
         // Listed clockwise, from the trailing edge along the lower side:
         // the stations run along the lower side first, and each name
         // stands over its own side.
@@ -1852,6 +1881,20 @@ mod tests {
         assert!((lower_back.1, upper_back.0) == nose_back && nose_back.0 < 0.5 && 0.5 < nose_back.1, "{nose_back:?}");
         assert!((nose_back.1 - nose.1).abs() < 1e-9 && (nose_back.0 - nose.0).abs() < 1e-9, "{nose_back:?} {nose:?}");
         assert_eq!((axis.side_at(0.2), axis.side_at(0.8)), (", lower side", ", upper side"));
+        let back_anchors = axis.anchors.unwrap();
+        assert!((back_anchors[0] - 0.75).abs() < 1e-4 && back_anchors[1] == 0.5 && (back_anchors[2] - 0.25).abs() < 1e-4, "{back_anchors:?}");
+        // Sides that never reach x/c 0.5 (a wedge to x/c 0.45 on a chord
+        // to (1, 0)): each name at the middle of its stretch.
+        let short: Vec<(f64, Vec2)> = (0..n)
+            .map(|i| {
+                let t = i as f64 / (n - 1) as f64;
+                let d = (2.0 * t - 1.0).abs();
+                (t, Vec2::new(0.45 * d, if t < 0.5 { 0.3 * d } else { -0.3 * d }))
+            })
+            .collect();
+        let axis = axis_on(&short, 0.5, Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0));
+        let ([upper, _, lower], anchors) = (axis.stretches.unwrap(), axis.anchors.unwrap());
+        assert_eq!(anchors, [(upper.0 + upper.1) / 2.0, axis.leading.unwrap(), (lower.0 + lower.1) / 2.0]);
     }
 
     /// On a cambered section at unit chord, whose point farthest from the
