@@ -1775,13 +1775,21 @@ impl MenuPlace {
 /// area is. A menu beside the control, centred on it, counts as on the
 /// side `place` sets.
 pub fn menu_above(popup_id: egui::Id, open: bool, control: &Response, place: MenuPlace) -> bool {
+    let last = egui::AreaState::load(&control.ctx, popup_id).and_then(|s| s.size);
+    menu_above_at(popup_id, open, control, place, last)
+}
+
+/// [`menu_above`] for a menu that opens at `size` (`None`: `place`'s
+/// estimate), where that is not the size it had when last shown: a list
+/// shown filtered opens again whole.
+fn menu_above_at(popup_id: egui::Id, open: bool, control: &Response, place: MenuPlace, size: Option<Vec2>) -> bool {
     let ctx = &control.ctx;
     // Where egui anchors a popup on the control.
     let anchor = egui::PopupAnchor::from(control).rect(popup_id, ctx).unwrap_or(control.interact_rect);
     let window = ctx.content_rect();
     let shown = if open { ctx.read_response(popup_id).map(|r| r.rect).filter(|r| r.is_positive()) } else { None };
     let placed = shown.unwrap_or_else(|| {
-        let size = egui::AreaState::load(ctx, popup_id).and_then(|s| s.size).unwrap_or(Vec2::new(anchor.width(), place.estimate));
+        let size = size.unwrap_or(Vec2::new(anchor.width(), place.estimate));
         let others: Vec<egui::RectAlign> = match place.alternatives {
             Some(sides) => sides.to_vec(),
             None => place.align.symmetries().into_iter().chain(egui::RectAlign::MENU_ALIGNS).collect(),
@@ -2161,6 +2169,8 @@ pub fn searchable_combo(
         .icon(|_, _, _, _| {});
     // The search field, the groups' captions and the items.
     let list = combo_estimate(1 + groups.len() + groups.iter().map(|(_, m)| m.len()).sum::<usize>(), 0.0, HEIGHT) + size::CONTROL_GAP;
+    // Whether the list was shown this frame with no filter, all of it.
+    let mut whole = false;
     let response = combo
         .show_ui(ui, |ui| {
             *ui.spacing_mut() = spacing.clone();
@@ -2175,7 +2185,8 @@ pub fn searchable_combo(
             }
             ui.add_space(size::CONTROL_GAP);
             let words: Vec<String> = search.split_whitespace().map(str::to_lowercase).collect();
-            let matches = |item: &str| words.iter().all(|w| item.to_lowercase().contains(w.as_str()));
+            whole = words.is_empty();
+            let matches =|item: &str| words.iter().all(|w| item.to_lowercase().contains(w.as_str()));
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let mut chosen = None;
             for (caption, members) in groups {
@@ -2213,9 +2224,20 @@ pub fn searchable_combo(
     *ui.visuals_mut() = visuals;
     alt_down_opens(ui, &response);
     let at = egui::pos2(response.rect.right() - pad - size::GLYPH / 2.0, response.rect.center().y);
-    combo_glyph(ui, &response, list).paint(ui.painter(), at, size::GLYPH, p.ink);
+    // The list opens unfiltered (its search is cleared below), so closed the
+    // chevron goes by the size the whole list had when last shown, not by
+    // that of a filtered list shown last.
+    let popup_id = egui::Popup::default_response_id(&response);
+    let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let last = egui::AreaState::load(ui.ctx(), popup_id).and_then(|s| s.size);
+    let whole_id = search_id.with("whole size");
+    if let Some(size) = last.filter(|_| whole) {
+        ui.data_mut(|d| d.insert_temp(whole_id, size));
+    }
+    let opens_at = if open { last } else { ui.data(|d| d.get_temp::<Vec2>(whole_id)) };
+    Glyph::drop_down(menu_above_at(popup_id, open, &response, MenuPlace::below(list), opens_at), open).paint(ui.painter(), at, size::GLYPH, p.ink);
     // A list closed is searched afresh when it opens again.
-    if !egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response)) {
+    if !open {
         ui.data_mut(|d| {
             d.remove::<bool>(search_id.with("opened"));
             d.remove::<String>(search_id);

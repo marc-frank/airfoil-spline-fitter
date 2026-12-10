@@ -1287,8 +1287,10 @@ are filled.
   down for one above). Not available, it shows where it would open. The
   side is where egui really places the menu (`widgets::menu_above`):
   open, where it stands; closed, the side the popup's place picks for the
-  size the menu had when last shown, or about its size before it ever
-  was, so the closed chevron never disagrees with the menu that opens.
+  size the menu had when last shown (for a searchable list, the size of
+  the whole list, as it opens again unfiltered), or about its size before
+  it ever was, so the closed chevron never disagrees with the menu that
+  opens.
 - **The funnel filters**: hollow (`Filter`) where a filter can be set,
   filled (`FilterFilled`) where one is; with a slash (`InvertFilter`) it
   inverts, with a cross (`ClearFilter`) it clears.

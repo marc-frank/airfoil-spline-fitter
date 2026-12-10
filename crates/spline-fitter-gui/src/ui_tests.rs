@@ -13010,3 +13010,56 @@ fn drop_down_chevrons_point_by_their_menus() {
         check(&mut h, &format!("Log view, log tall {tall}"), combo, arrow, &list, above, name);
     }
 }
+
+/// A searchable drop-down (the Chart view's Y axis) whose whole list opens
+/// above it but whose filtered list fits below: closed after a search, its
+/// chevron still points up, the way the list opens again (whole, as the
+/// search is cleared when it closes), not down by the filtered list.
+#[test]
+fn a_searched_lists_chevron_points_by_the_whole_list() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness_of(1366.0, 768.0);
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    h.state_mut().set_log_view(2);
+    h.run_steps(3);
+    let combo = h.get_by_role_and_label(Role::ComboBox, "Y axis").rect();
+    let arrow = egui::Rect::from_min_max(egui::pos2(combo.right() - crate::theme::size::CONTROL_HEIGHT, combo.top()), combo.max);
+    // The list: the popup layer on top, while one is open.
+    let popup = |h: &Harness<'static, App>| {
+        let top = h.ctx.memory(|m| m.areas().top_layer_id(egui::Order::Foreground).filter(|l| m.areas().is_visible(l)).and_then(|l| m.area_rect(l.id)));
+        top.filter(|_| egui::Popup::is_any_open(&h.ctx))
+    };
+    let open = |h: &mut Harness<'static, App>| {
+        click_at(h, arrow.center().x, arrow.center().y);
+        h.run_steps(4);
+        popup(h).expect("the list")
+    };
+    let close = |h: &mut Harness<'static, App>| {
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        assert!(!egui::Popup::is_any_open(&h.ctx), "closed");
+    };
+    assert_eq!(chevron_points_up(&h, arrow), Some(true), "closed, never shown: it opens above");
+    let whole = open(&mut h);
+    assert!(whole.bottom() <= combo.top() + 0.5, "the whole list above: {whole:?} over {combo:?}");
+    assert_eq!(chevron_points_up(&h, arrow), Some(false), "open above: down");
+    // Into the search field, the list's first row (the run table kept the
+    // keys after the fit).
+    click_at(&mut h, whole.left() + 40.0, whole.top() + 20.0);
+    h.run_steps(2);
+    h.input_mut().events.push(egui::Event::Text("rms".into()));
+    h.run_steps(4);
+    let filtered = popup(&h).expect("the filtered list");
+    assert!(filtered.top() >= combo.bottom() - 0.5, "the filtered list below: {filtered:?} under {combo:?}");
+    assert_eq!(chevron_points_up(&h, arrow), Some(true), "open below: up");
+    close(&mut h);
+    assert_eq!(chevron_points_up(&h, arrow), Some(true), "closed after a search: the whole list opens above");
+    shot(&mut h, "dropdown_searched_closed");
+    let again = open(&mut h);
+    assert!(again.bottom() <= combo.top() + 0.5, "opened again whole, above: {again:?} over {combo:?}");
+    assert_eq!(chevron_points_up(&h, arrow), Some(false), "open above again: down");
+}
