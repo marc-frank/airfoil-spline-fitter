@@ -161,7 +161,7 @@ impl Running {
                 let (done, of) = (grouped(batch.index.saturating_sub(1)), format_count(batch.files.len(), "file"));
                 Some((
                     "Cancel batch",
-                    format!("{done} of {of} are done. Cancelling stops the batch; the files fitted so far are kept, in the project and in the target folder."),
+                    format!("{done} of {of} are done. Cancelling stops the batch; the files fitted so far are kept."),
                 ))
             }
         }

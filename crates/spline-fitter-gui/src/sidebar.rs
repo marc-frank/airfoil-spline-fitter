@@ -1138,7 +1138,14 @@ Off: every junction has the Continuity set.";
                 None => (String::new(), None),
             };
             let cancelling = self.running.as_ref().is_some_and(|r| r.live().cancelled());
-            if widgets::busy_button(ui, &p, reach, &progress, share, cancelling).on_hover_text("Stop the fit (Esc)").clicked() {
+            // Named for the job: a sweep, a batch or a search asks first.
+            let tip = match self.running.as_ref().and_then(|r| r.cancel_question()).map(|(title, _)| title) {
+                Some("Cancel sweep") => "Stop the sweep (Esc)",
+                Some("Cancel batch") => "Stop the batch (Esc)",
+                Some("Cancel search") => "Stop the search (Esc)",
+                _ => "Stop the fit (Esc)",
+            };
+            if widgets::busy_button(ui, &p, reach, &progress, share, cancelling).on_hover_text(tip).clicked() {
                 self.on_cancel();
             }
         } else {
