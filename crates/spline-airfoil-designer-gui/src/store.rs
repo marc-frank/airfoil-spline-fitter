@@ -6,6 +6,19 @@ use std::path::PathBuf;
 
 use serde_json::{json, Map, Value};
 
+/// The app's id: the folder of its settings and of eframe's own state
+/// (crate::migrate), and the window's (Wayland's app_id, the name of the
+/// Linux .desktop file).
+#[cfg(not(target_arch = "wasm32"))]
+pub const APP_ID: &str = "SplineAirfoilDesigner";
+
+/// The settings of the app whose id is `app_id`: a file in the user's
+/// configuration folder.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn settings_file(app_id: &str) -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join(app_id).join("settings.json"))
+}
+
 /// The local storage key of the browser version's settings.
 #[cfg(target_arch = "wasm32")]
 const WEB_KEY: &str = "SplineAirfoilDesigner.settings";
@@ -38,7 +51,7 @@ impl Store {
         }
         #[cfg(not(target_arch = "wasm32"))]
         let (path, text) = {
-            let path = dirs::config_dir().map(|d| d.join("SplineAirfoilDesigner").join("settings.json"));
+            let path = settings_file(APP_ID);
             let text = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
             (path, text)
         };

@@ -22,6 +22,8 @@ mod locale;
 mod log;
 mod measuring;
 mod messages;
+#[cfg(not(target_arch = "wasm32"))]
+mod migrate;
 mod overlays;
 mod parent;
 mod perf;
@@ -57,9 +59,11 @@ fn icon() -> Option<egui::IconData> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
+    // Before eframe opens its own state and the app its settings.
+    migrate::carry_over(&migrate::files());
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(spline_airfoil_designer::APP_NAME)
-        .with_app_id("SplineAirfoilDesigner")
+        .with_app_id(store::APP_ID)
         .with_maximized(true)
         .with_min_inner_size(theme::size::MIN_WINDOW)
         .with_drag_and_drop(true);
