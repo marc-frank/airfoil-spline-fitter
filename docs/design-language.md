@@ -1078,7 +1078,9 @@ cost 0.3 to 0.7 s (`perf_tests`, the frame times of the real window).
   naca0012 (the name by `dialogs::button_object`; "Remove 2 airfoils"
   for several) removes them with their runs; Cancel. Airfoils without
   runs, nothing else selected, have no runs to delete: the question is
-  only "Remove naca4415 from the project?" (`explorer::Removal`). Edit >
+  only "Remove naca4415 from the project?" (`explorer::Removal`), with
+  Cancel the default: Delete then Enter never removes an airfoil, also
+  not one the last deletion emptied of runs and left selected. Edit >
   Remove airfoil from project asks the same with Remove first, the
   default, as it names it ("Remove naca0012 and its 2 runs", "Delete 2
   runs", Cancel). A Shift range covers what lies between its ends: an

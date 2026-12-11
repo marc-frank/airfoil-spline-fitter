@@ -22,7 +22,7 @@ use spline_airfoil_designer::project::{self, AirfoilKey, LoadedProject, ProjectA
 use spline_airfoil_designer::{Result, Vec2};
 
 use crate::app::App;
-use crate::dialogs::{CadChoice, Dialog, ReadReport, Unread};
+use crate::dialogs::{CadChoice, Choice, Dialog, ReadReport, Unread};
 use crate::explorer::Row;
 use crate::messages::lower_first;
 
@@ -1062,6 +1062,7 @@ impl App {
             format!("Remove {} and its {k} run{}", crate::dialogs::button_object(&name, "airfoil"), plural(k)),
             Box::new(|app: &mut App| app.remove_current_airfoil()),
             Some((format!("Delete {k} run{}", plural(k)), Box::new(|app: &mut App| app.delete_runs_of_current_airfoil()))),
+            Choice::Accept,
         );
     }
 
@@ -2061,6 +2062,7 @@ impl App {
                 format!("Delete {k} run{}", plural(k)),
                 Box::new(delete),
                 None,
+                Choice::Accept,
             );
         };
         // A long name gives way to its noun on the button.
@@ -2075,19 +2077,30 @@ impl App {
         if r == 0 {
             // Airfoils without runs, and nothing else: no run to delete,
             // so removing them is all there is to ask about.
+            // Cancel is the default: Delete then Enter never removes an
+            // airfoil, also not one a deletion just emptied of runs.
             let title = if a == 1 { "Remove airfoil" } else { "Remove airfoils" };
             let message = format!("Remove {} from the project? Edit > Restore deleted runs brings them back.", removal.words(&name));
-            return self.ask_to_delete(title.into(), message, remove, remove_them, None);
+            return self.ask_to_delete(title.into(), message, remove, remove_them, None, Choice::Cancel);
         }
         // What else is selected is said apart (Logbook detail 14.3).
         let title = if a == 1 { "Delete runs or airfoil" } else { "Delete runs or airfoils" };
         let message = format!("{} Edit > Restore deleted runs brings them back.", removal.question(&name));
-        self.ask_to_delete(title.into(), message, format!("Delete {r} run{}", plural(r)), Box::new(delete), Some((remove, remove_them)));
+        self.ask_to_delete(title.into(), message, format!("Delete {r} run{}", plural(r)), Box::new(delete), Some((remove, remove_them)), Choice::Accept);
     }
 
-    /// The question before rows are deleted: `accept`, the default, does
-    /// `then`; the `other` button, destructive too, does its own action.
-    fn ask_to_delete(&mut self, title: String, message: String, accept: String, then: Box<dyn FnOnce(&mut App)>, other: Option<(String, Box<dyn FnOnce(&mut App)>)>) {
+    /// The question before rows are deleted: `accept` does `then`; the
+    /// `other` button, destructive too, does its own action; `default` is
+    /// what Enter presses.
+    fn ask_to_delete(
+        &mut self,
+        title: String,
+        message: String,
+        accept: String,
+        then: Box<dyn FnOnce(&mut App)>,
+        other: Option<(String, Box<dyn FnOnce(&mut App)>)>,
+        default: Choice,
+    ) {
         let (other, otherwise) = other.map_or((None, None), |(label, action)| (Some(label), Some(action)));
         self.dialog = Some(Dialog::Confirm(crate::dialogs::Confirm {
             title,
@@ -2098,7 +2111,7 @@ impl App {
             other,
             otherwise,
             save_first: false,
-            default: crate::dialogs::Choice::Accept,
+            default,
             cancelled: String::new(),
             then,
         }));

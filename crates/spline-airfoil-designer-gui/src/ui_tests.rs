@@ -4764,7 +4764,9 @@ fn a_range_of_runs_across_an_open_airfoil_folder_keeps_the_airfoil() {
 }
 
 /// Ctrl+A selects every row, the airfoils' too: Delete and Enter delete
-/// every run and keep every airfoil.
+/// every run and keep every airfoil. The airfoils' rows stay selected;
+/// Delete and Enter again keep them too: the question that only removes
+/// airfoils has Cancel for its default.
 #[test]
 fn select_all_and_delete_keep_the_airfoils() {
     let (mut h, _) = three_airfoils();
@@ -4774,9 +4776,21 @@ fn select_all_and_delete_keep_the_airfoils() {
     h.run_steps(2);
     assert!(h.state().projects.selected.iter().any(|r| matches!(r, Row::Airfoil(_))), "the airfoils' rows are selected");
     delete_and_enter(&mut h);
-    let app = h.state();
-    assert_eq!(app.projects.airfoils().len(), 3, "the airfoils stay");
-    assert!(app.projects.runs().is_empty(), "every run went");
+    {
+        let app = h.state();
+        assert_eq!(app.projects.airfoils().len(), 3, "the airfoils stay");
+        assert!(app.projects.runs().is_empty(), "every run went");
+        assert!(app.projects.selected.iter().all(|r| matches!(r, Row::Airfoil(_))) && app.projects.selected.len() == 3, "the airfoils' rows stay selected");
+    }
+    h.ctx.memory_mut(|m| m.request_focus(crate::log::table_focus()));
+    h.run_steps(1);
+    key(&mut h, egui::Key::Delete, egui::Modifiers::NONE);
+    h.run_steps(2);
+    assert!(matches!(&h.state().dialog, Some(crate::dialogs::Dialog::Confirm(c)) if c.title == "Remove airfoils" && c.default == crate::dialogs::Choice::Cancel));
+    key(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
+    h.run_steps(3);
+    assert!(h.state().dialog.is_none(), "Enter answered");
+    assert_eq!(h.state().projects.airfoils().len(), 3, "Delete and Enter again keep the airfoils");
 }
 
 /// An airfoil whose last run is deleted stays, with its points: listed
@@ -4901,9 +4915,13 @@ fn deleting_an_airfoil_asks_whether_to_keep_it() {
         let Some(Dialog::Confirm(c)) = &h.state().dialog else { panic!("asked") };
         assert_eq!((c.title.as_str(), c.accept.as_str(), c.other.as_deref()), ("Remove airfoil", "Remove naca0012", None));
         assert_eq!(c.message, "Remove naca0012 from the project? Edit > Restore deleted runs brings them back.");
+        assert_eq!(c.default, Choice::Cancel, "Delete and Enter never remove an airfoil");
     }
-    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    // Enter: Cancel, the default; the airfoil stays.
+    key(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
     h.run_steps(2);
+    assert!(h.state().dialog.is_none());
+    assert_eq!(keys(&h), ids);
     h.state_mut().restore_deleted_runs();
     h.run_steps(3);
     assert_eq!(h.state().status, "Restored 1 run");
