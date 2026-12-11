@@ -195,6 +195,9 @@ pub struct App {
     pub splines_waiting: Option<crate::actions::SplinePlan>,
     /// The measuring of what the open project's runs lack.
     pub measuring: Option<crate::measuring::Measuring>,
+    /// File > Export runs as Parquet, writing on its thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub exporting: Option<crate::actions::Exporting>,
     /// The check for a newer release, and the one it found.
     #[cfg(not(target_arch = "wasm32"))]
     pub updates: crate::update::Updates,
@@ -318,6 +321,8 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             splines_waiting: None,
             measuring: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            exporting: None,
             #[cfg(not(target_arch = "wasm32"))]
             updates: Default::default(),
         };
@@ -1186,7 +1191,7 @@ impl App {
             self.on_save_project_as();
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if m.item_why(ui, p, entries[12], unless(!self.projects.runs().is_empty(), "No runs yet: fit an airfoil first")) {
+        if m.item_why(ui, p, entries[12], unless(!self.projects.runs().is_empty(), "No runs yet: fit an airfoil first").or(self.exporting.is_some().then_some(crate::actions::EXPORTING))) {
             self.on_export_runs();
         }
         menu_separator(ui);
@@ -1911,6 +1916,8 @@ impl eframe::App for App {
         self.tick_measuring(ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.tick_updates();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tick_export(ctx);
         if self.fitting() {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }

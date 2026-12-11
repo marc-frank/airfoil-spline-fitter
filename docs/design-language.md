@@ -891,7 +891,8 @@ never from content. The least window is 880 x 420 (`MIN_WINDOW`).
   or in a browser without folder access; available while a fit runs, as
   it writes the runs the project holds), Save project as with Ctrl+Shift+S and,
   after it on the desktop, Export runs as Parquet... (not available
-  without runs: "No runs yet: fit an airfoil first"; the browser's File
+  without runs: "No runs yet: fit an airfoil first", nor while the last
+  export still writes: "The runs are still being exported"; the browser's File
   menu leaves it out, as the page has no Parquet writer, rather than
   dimming it); Edit:
   Undo and Redo naming their step ("Undo control points 25 to 30"),

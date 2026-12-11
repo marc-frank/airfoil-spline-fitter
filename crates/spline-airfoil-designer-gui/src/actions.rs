@@ -417,6 +417,18 @@ impl SplineTask {
     }
 }
 
+/// Why File > Export runs as Parquet waits: an export is still writing.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const EXPORTING: &str = "The runs are still being exported";
+
+/// An export of the runs as Parquet, writing on its thread
+/// ([`App::export_runs`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Exporting {
+    path: PathBuf,
+    thread: std::thread::JoinHandle<spline_airfoil_designer::Result<usize>>,
+}
+
 /// The splines of the selected runs being saved, in the dialog that shows
 /// how far it is: on the desktop each file made and written by threads of
 /// their own, in the browser each made a slice of time a frame and then
@@ -1480,15 +1492,40 @@ impl App {
         self.export_runs(&path);
     }
 
-    /// Writes the runs table to `path` (File > Export runs as Parquet).
+    /// Writes the runs table to `path` (File > Export runs as Parquet) on a
+    /// thread of its own, from a copy of the project as it is now (its
+    /// lists share their runs): the window goes on meanwhile, and
+    /// [`Self::tick_export`] says how it went. One export at a time.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_runs(&mut self, path: &Path) {
+        if self.exporting.is_some() {
+            return self.set_status(EXPORTING);
+        }
         let Some(file) = &self.projects.file else {
             return self.set_status("No runs to export");
         };
-        match spline_airfoil_designer::runs_parquet::save(file, &self.explorer.table_order(), path) {
-            Ok(rows) => self.set_status(format!("Exported {} to {}", format_count(rows, "run"), path.display())),
-            Err(e) => self.fail(format!("Could not export the runs: {}", lower_first(&e.0))),
+        if file.runs.is_empty() {
+            return self.set_status("No runs to export");
+        }
+        let (file, order, path) = (file.clone(), self.explorer.table_order(), path.to_path_buf());
+        self.set_status(format!("Exporting {} to {}", format_count(file.runs.len(), "run"), path.display()));
+        let to = path.clone();
+        let thread = std::thread::spawn(move || spline_airfoil_designer::runs_parquet::save(&file, &order, &to));
+        self.exporting = Some(Exporting { path, thread });
+    }
+
+    /// Takes in a finished export of the runs ([`Self::export_runs`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn tick_export(&mut self, ctx: &eframe::egui::Context) {
+        let Some(exporting) = &self.exporting else { return };
+        if !exporting.thread.is_finished() {
+            return ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        let Exporting { path, thread } = self.exporting.take().unwrap();
+        match thread.join() {
+            Ok(Ok(rows)) => self.set_status(format!("Exported {} to {}", format_count(rows, "run"), path.display())),
+            Ok(Err(e)) => self.fail(format!("Could not export the runs: {}", lower_first(&e.0))),
+            Err(_) => self.fail("Could not export the runs: the export failed".to_string()),
         }
     }
 

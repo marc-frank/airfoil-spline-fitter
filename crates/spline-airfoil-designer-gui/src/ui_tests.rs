@@ -13412,7 +13412,8 @@ fn every_tab_stop_of_the_window_shows_the_keys() {
 
 /// File > Export runs as Parquet writes the log's table: a row a run, every
 /// column (a hidden one too) in the log's order, named as the log names it.
-/// Without runs the entry is unavailable and the action says why.
+/// Without runs the entry is unavailable and the action says why. The file
+/// is written off the window's thread.
 #[test]
 fn the_runs_export_as_parquet() {
     use egui_kittest::kittest::Queryable;
@@ -13449,8 +13450,16 @@ fn the_runs_export_as_parquet() {
     let order = h.state().explorer.table_order();
     assert_eq!(order.len(), crate::runs::COLUMNS.len());
     assert_eq!((order[0], order[1], order[order.len() - 1]), (crate::runs::RUN_COLUMN, crate::runs::AIRFOIL_COLUMN, max));
+    // It writes on a thread of its own, one export at a time, and the
+    // status says when it is done.
     h.state_mut().export_runs(&out);
     let runs = h.state().projects.runs().len();
+    assert_eq!(h.state().status, format!("Exporting {runs} runs to {}", out.display()));
+    h.state_mut().export_runs(&out);
+    assert_eq!(h.state().status, "The runs are still being exported");
+    while h.state().exporting.is_some() {
+        h.step();
+    }
     assert_eq!(h.state().status, format!("Exported {runs} runs to {}", out.display()));
     let reader = SerializedFileReader::new(std::fs::File::open(&out).unwrap()).unwrap();
     let meta = reader.metadata().file_metadata();
