@@ -273,7 +273,7 @@ fn free_knots_of_naca0012_leave_the_floor(order: usize, geometric: bool) {
 /// on the gap floor, 0.05, 0.10, 0.15, at a worse RMS than uniform knots,
 /// 5.04e-7 against 4.55e-7.)
 ///
-/// At 25 a side, the app's default, the free-knot fit is better for C2 and
+/// At 25 a side (the app's default before it became 10), the free-knot fit is better for C2 and
 /// G3 (RMS 2.270e-7 against 2.350e-7 on uniform knots, 2.367e-7 against
 /// 2.674e-7) and for G2 without smoothing (1.744e-7 against 1.794e-7, 12
 /// of 20 gaps a side on the floor of 0.025), but not for G2 at the default

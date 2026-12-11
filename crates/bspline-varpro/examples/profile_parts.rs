@@ -1,5 +1,6 @@
-//! Times the parts of one Levenberg-Marquardt step on the app's default
-//! problem (NACA 2412, 81 points per side, 2 × 25 control points, G3).
+//! Times the parts of one Levenberg-Marquardt step on a reference problem
+//! (NACA 2412, 81 points per side, 2 × 25 control points, G3; the app's
+//! default before it became 2 × 10).
 //!
 //! cargo run --release -p bspline-varpro --example profile_parts
 
