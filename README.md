@@ -1,3 +1,5 @@
+<img alt="SplineAirfoilDesigner icon" width="128" height="128" src="https://raw.githubusercontent.com/marc-frank/SplineAirfoilDesigner/main/crates/spline-airfoil-designer-gui/assets/app_icon.png">
+
 # SplineAirfoilDesigner
 
 Turn airfoil coordinates into smooth B-spline curves with the fewest control
