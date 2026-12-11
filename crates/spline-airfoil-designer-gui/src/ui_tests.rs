@@ -187,7 +187,7 @@ fn the_empty_window_says_how_to_start() {
     h.run_steps(3);
     shot(&mut h, "1e_empty_hints");
     let sheet = h.state().regions.profile;
-    for text in [crate::sheet::INVITATION, "Open an airfoil or a project", "Paste coordinates", "New NACA airfoil", "Or drop .dat files, a folder or an .asfproj file here."] {
+    for text in [crate::sheet::INVITATION, "Open an airfoil or a project", "Paste coordinates", "New NACA airfoil", "Or drop .dat files, a folder or a .splineairfoil file here."] {
         let r = rects_of(&h, text);
         assert!(r.iter().any(|r| sheet.contains_rect(*r)), "{text} in the sheet");
     }
@@ -1914,12 +1914,13 @@ fn values_are_copied_from_the_tables() {
 }
 
 /// The side bar's Open offers every kind of file the app opens (an
-/// airfoil's coordinates, a project), and each kind opens by the way that
-/// button takes; another kind of file is refused by name.
+/// airfoil's coordinates, a project of either extension), and each kind
+/// opens by the way that button takes; another kind of file is refused by
+/// name.
 #[test]
 fn the_side_bars_open_takes_every_file_the_app_opens() {
     use egui_kittest::kittest::Queryable;
-    assert_eq!(crate::actions::OPENABLE, ["dat", "asfproj"]);
+    assert_eq!(crate::actions::OPENABLE, ["dat", "splineairfoil", "asfproj"]);
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness();
     h.run_steps(2);
@@ -1937,26 +1938,130 @@ fn the_side_bars_open_takes_every_file_the_app_opens() {
     h.state_mut().on_fit();
     finish(&mut h);
 
-    // A project: the one of this airfoil and its run, opened in a new window.
-    let project_path = dir.path().join("made_up.asfproj");
+    // A project: the one of this airfoil and its run, opened in a new
+    // window, under the extension projects are saved with and under the
+    // one of the versions up to 0.2.1.
+    let project_path = dir.path().join("made_up.splineairfoil");
     save_project(h.state().projects.file.as_ref().unwrap(), &project_path);
+    std::fs::copy(&project_path, dir.path().join("made_up.asfproj")).unwrap();
     let mut again = harness();
-    again.run_steps(2);
-    again.state_mut().open_path(&project_path);
-    finish(&mut again);
-    assert_eq!(again.state().projects.runs().len(), 1);
-    assert_eq!(again.state().airfoil.as_ref().unwrap().display_name(), "made_up");
+    for ext in ["asfproj", "splineairfoil"] {
+        again = harness();
+        again.run_steps(2);
+        let path = dir.path().join(format!("made_up.{ext}"));
+        again.state_mut().open_path(&path);
+        finish(&mut again);
+        assert_eq!(again.state().projects.runs().len(), 1, "{ext}");
+        assert_eq!(again.state().airfoil.as_ref().unwrap().display_name(), "made_up", "{ext}");
+        assert_eq!(again.state().projects.path.as_deref(), Some(path.as_path()), "{ext}");
+    }
 
     // Every kind offered opens; what is not offered is refused.
     for ext in crate::actions::OPENABLE {
         let path = dir.path().join(format!("made_up.{ext}"));
-        assert!(path.is_file(), "{ext}: one of the two above");
+        assert!(path.is_file(), "{ext}: one of those above");
     }
     let other = dir.path().join("made_up.txt");
     std::fs::write(&other, "1 0\n0 0\n1 0\n").unwrap();
     again.state_mut().open_path(&other);
     again.run_steps(2);
-    assert_eq!(again.state().status, "Cannot open .txt files. Open an airfoil (.dat) or a project (.asfproj).");
+    assert_eq!(again.state().status, "Cannot open .txt files. Open an airfoil (.dat) or a project (.splineairfoil).");
+}
+
+/// Projects are saved as .splineairfoil: Save project as proposes the
+/// project's own name with it (a project without a file: its airfoil's
+/// name, else "project"), and a name chosen without it gets it. A project
+/// opened from an .asfproj file of an older version is saved by Save (Ctrl+S)
+/// to that file, which the user chose, and no other file is made; its Save
+/// as proposes the same name with .splineairfoil beside it. Files of either
+/// extension open by every way in: a path, the browser's bytes, a pasted
+/// path, several files at once.
+#[test]
+fn projects_save_as_splineairfoil_and_asfproj_files_still_open() {
+    use crate::actions::with_project_extension;
+    use std::path::{Path, PathBuf};
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness();
+    h.run_steps(2);
+    assert_eq!(h.state().save_as_proposal(), None, "no project");
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(2);
+    assert_eq!(h.state().save_as_proposal(), Some((None, "naca2412.splineairfoil".to_string())));
+    h.state_mut().new_naca_airfoil("0012", 41, true);
+    h.run_steps(2);
+    assert_eq!(h.state().save_as_proposal(), Some((None, "project.splineairfoil".to_string())));
+
+    // A name chosen without the extension gets it; one of a project, of
+    // either extension and in any case, is taken as chosen.
+    for (chosen, saved) in [
+        ("C:/data/wings", "C:/data/wings.splineairfoil"),
+        ("C:/data/wings.dat", "C:/data/wings.dat.splineairfoil"),
+        ("C:/data/wings.splineairfoil", "C:/data/wings.splineairfoil"),
+        ("C:/data/Wings.SPLINEAIRFOIL", "C:/data/Wings.SPLINEAIRFOIL"),
+        ("C:/data/wings.asfproj", "C:/data/wings.asfproj"),
+    ] {
+        assert_eq!(with_project_extension(Path::new(chosen)), PathBuf::from(saved), "{chosen}");
+    }
+
+    // Saved as .splineairfoil, it opens again; so does the same file under
+    // the old extension.
+    let new = dir.path().join("library.splineairfoil");
+    h.state_mut().projects.path = Some(new.clone());
+    h.state_mut().on_save_project();
+    h.run_steps(2);
+    assert!(!h.state().projects.modified);
+    assert_eq!(h.state().status, format!("Saved {}", new.display()));
+    assert_eq!(h.state().save_as_proposal(), Some((Some(dir.path().to_path_buf()), "library.splineairfoil".to_string())));
+    let old = dir.path().join("library.asfproj");
+    std::fs::copy(&new, &old).unwrap();
+    std::fs::remove_file(&new).unwrap();
+
+    // Ctrl+S on the project opened from the .asfproj file writes that file.
+    let mut opened = harness();
+    opened.run_steps(2);
+    opened.state_mut().open_path(&old);
+    finish(&mut opened);
+    assert_eq!(opened.state().projects.path.as_deref(), Some(old.as_path()));
+    assert_eq!(opened.state().projects.airfoils().len(), 2);
+    assert_eq!(opened.state().save_as_proposal(), Some((Some(dir.path().to_path_buf()), "library.splineairfoil".to_string())));
+    opened.state_mut().new_naca_airfoil("4415", 41, true);
+    opened.run_steps(2);
+    assert!(opened.state().projects.modified);
+    key(&mut opened, egui::Key::S, egui::Modifiers::COMMAND);
+    opened.run_steps(2);
+    assert!(!opened.state().projects.modified);
+    assert_eq!(opened.state().status, format!("Saved {}", old.display()));
+    assert_eq!(read_project(&old).airfoils.len(), 3);
+    let mut names: Vec<String> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    assert_eq!(names, ["library.asfproj"], "no second file");
+
+    // Both extensions, in any case, by every way in.
+    let bytes = std::fs::read(&old).unwrap();
+    for name in ["library.asfproj", "library.splineairfoil", "LIBRARY.SplineAirfoil"] {
+        let path = dir.path().join(name);
+        if !path.exists() {
+            std::fs::write(&path, &bytes).unwrap();
+        }
+        // The browser's bytes.
+        let mut read = harness();
+        read.run_steps(2);
+        read.state_mut().open_bytes(name, &bytes, None);
+        finish(&mut read);
+        assert_eq!(read.state().projects.airfoils().len(), 3, "{name}: bytes");
+        // A pasted path.
+        let mut pasted = harness();
+        pasted.run_steps(2);
+        pasted.state_mut().paste_text(&format!("\"{}\"", path.display()));
+        finish(&mut pasted);
+        assert_eq!(pasted.state().projects.path.as_deref(), Some(path.as_path()), "{name}: pasted");
+        // Among airfoils: the project opens alone.
+        let mut many = harness();
+        many.run_steps(2);
+        many.state_mut().open_airfoil_paths(&[dir.path().join("e387.dat"), path.clone()]);
+        finish(&mut many);
+        assert_eq!(many.state().projects.path.as_deref(), Some(path.as_path()), "{name}: with an airfoil");
+    }
 }
 
 /// Presses a key with modifiers.
@@ -12283,13 +12388,15 @@ fn a_drop_says_what_it_does() {
     assert_eq!(h.state().drop_said, None, "nothing dragged");
     assert_eq!(hover(&mut h, &["C:/a/e387.dat"]).as_deref(), Some("Drop to open e387.dat"));
     assert_eq!(hover(&mut h, &["C:/a/notes.txt", "C:/a/e387.dat", "C:/a/b.asfproj"]).as_deref(), Some("Drop to open 3 files: the project, b.asfproj, opens alone"));
+    assert_eq!(hover(&mut h, &["C:/a/e387.dat", "C:/a/B.SplineAirfoil"]).as_deref(), Some("Drop to open 2 files: the project, B.SplineAirfoil, opens alone"));
+    assert_eq!(hover(&mut h, &["C:/a/b.splineairfoil"]).as_deref(), Some("Drop to open b.splineairfoil"));
     assert_eq!(hover(&mut h, &["C:/a/e387.dat", "C:/a/naca0012.dat", "C:/a/notes.txt"]).as_deref(), Some("Drop to open 2 airfoils"));
     let folder = tempfile::tempdir().unwrap();
     let folder_name = crate::actions::file_name(folder.path());
     let folder_path = folder.path().to_string_lossy().into_owned();
     assert_eq!(hover(&mut h, &[&folder_path]), Some(format!("Drop to open the airfoils in {folder_name}")));
     assert_eq!(hover(&mut h, &[&folder_path, "C:/a/e387.dat"]).as_deref(), Some("Drop to open the airfoils of 2 files and folders"));
-    assert_eq!(hover(&mut h, &["C:/a/notes.txt"]).as_deref(), Some("Cannot open .txt files. Open an airfoil (.dat) or a project (.asfproj)."));
+    assert_eq!(hover(&mut h, &["C:/a/notes.txt"]).as_deref(), Some("Cannot open .txt files. Open an airfoil (.dat) or a project (.splineairfoil)."));
     shot(&mut h, "drop_overlay_refused");
     hover(&mut h, &[]);
     assert_eq!(h.state().drop_said, None);
@@ -12300,7 +12407,7 @@ fn a_drop_says_what_it_does() {
     std::fs::write(&notes, "not an airfoil").unwrap();
     h.input_mut().dropped_files.push(std::sync::Arc::new(Dropped(notes)));
     h.run_steps(2);
-    assert_eq!(h.state().status, "Cannot open .txt files. Open an airfoil (.dat) or a project (.asfproj).");
+    assert_eq!(h.state().status, "Cannot open .txt files. Open an airfoil (.dat) or a project (.splineairfoil).");
 
     // While a fit runs.
     h.state_mut().new_naca_airfoil("2412", 81, true);

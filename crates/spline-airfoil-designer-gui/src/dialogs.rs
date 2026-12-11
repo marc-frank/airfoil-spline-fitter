@@ -51,7 +51,8 @@ pub struct CadChoice {
 /// `otherwise`), Cancel or closing leaves things as they are with the
 /// status `cancelled`. Buttons that delete or overwrite what cannot be had
 /// back otherwise are destructive, and name their object ("Delete 3
-/// runs", "Replace library.asfproj").
+/// runs", "Convert python.asfproj"; a long name by its noun: "Replace
+/// file").
 pub struct Confirm {
     pub title: String,
     pub message: String,
@@ -84,7 +85,7 @@ pub enum Choice {
 }
 
 /// A name for a button: the name itself while it is short, else its noun
-/// ("Save project" for "Save airfoil_library_2026.asfproj"), which the
+/// ("Save project" for "Save airfoil_library_2026.splineairfoil"), which the
 /// sentence above names in full (Logbook section 7.7, the detail of 1.3).
 pub fn button_object<'a>(name: &'a str, noun: &'a str) -> &'a str {
     const LONGEST: usize = 16;
@@ -1115,7 +1116,7 @@ fn group_head(ui: &mut Ui, p: &Palette, title: &str) -> egui::Rect {
 /// `before`, then a file name, then `after`, in `font`, the name cut in
 /// the middle where the whole does not fit `width`: the extension and the
 /// last 8 characters of the stem stay ("Reading airfoil_libr…26_final
-/// .asfproj"), so names that differ at their end stay apart.
+/// .splineairfoil"), so names that differ at their end stay apart.
 fn cut_name(ui: &Ui, before: &str, name: &str, after: &str, font: &egui::FontId, width: f32) -> String {
     let whole = |name: &str| format!("{before}{name}{after}");
     if crate::fonts::layout_width(ui, &whole(name), font) <= width {

@@ -17,7 +17,7 @@ use spline_airfoil_designer::io::{airfoil_data_text, decode, parse_airfoil_text,
 use spline_airfoil_designer::models::FitResult;
 use spline_airfoil_designer::project::v3::{self, Opened, ProjectWriter};
 use spline_airfoil_designer::naming::{numbered, output_name};
-use spline_airfoil_designer::project::{AirfoilKey, LoadedProject, ProjectAirfoil, ProjectFile, Run};
+use spline_airfoil_designer::project::{self, AirfoilKey, LoadedProject, ProjectAirfoil, ProjectFile, Run};
 use spline_airfoil_designer::{Result, Vec2};
 
 use crate::app::App;
@@ -229,7 +229,7 @@ enum ProjectSource {
     },
 }
 
-/// A file name as messages say it: "library.asfproj".
+/// A file name as messages say it: "library.splineairfoil".
 pub(crate) fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
@@ -247,10 +247,12 @@ pub(crate) fn points_words(a: &AirfoilData) -> String {
 }
 
 /// What a file of another type says: "Cannot open .x files. Open an
-/// airfoil (.dat) or a project (.asfproj)."
+/// airfoil (.dat) or a project (.splineairfoil)." Projects of the old
+/// extension (.asfproj) open too; the message names the one they are saved
+/// with.
 pub(crate) fn cannot_open_type(ext: &str) -> String {
     let what = if ext.is_empty() { "files without an extension".to_string() } else { format!("{ext} files") };
-    format!("Cannot open {what}. Open an airfoil (.dat) or a project (.asfproj).")
+    format!("Cannot open {what}. Open an airfoil (.dat) or a project (.{}).", project::EXTENSION)
 }
 
 /// Why a file of several is not loaded for its type: "Cannot open
@@ -350,9 +352,16 @@ fn major_version(version: &str) -> u32 {
 }
 
 /// The files the app opens, by their extensions: airfoil coordinates and
-/// projects. What is dropped on the window and what the side bar's Open
-/// offers are these.
-pub const OPENABLE: [&str; 2] = ["dat", "asfproj"];
+/// projects, of the extension they are saved with and of the one versions
+/// up to 0.2.1 saved. What is dropped on the window and what the side
+/// bar's Open offers are these.
+pub const OPENABLE: [&str; 3] = ["dat", project::EXTENSION, project::OLD_EXTENSION];
+
+/// Whether the file at `path` is a project, by its extension
+/// (`.splineairfoil` or `.asfproj`, in any case).
+pub(crate) fn is_project(path: &Path) -> bool {
+    project::is_project_file(path)
+}
 
 /// Whether the app opens the file at `path`, by its extension.
 pub fn openable(path: &Path) -> bool {
@@ -374,7 +383,7 @@ impl App {
             .set_directory(crate::parent::home())
             .add_filter("Airfoils and projects", &OPENABLE)
             .add_filter("Airfoil data", &["dat"])
-            .add_filter("Spline project", &["asfproj"])
+            .add_filter("Spline project", &project::EXTENSIONS)
             .pick_files()
         {
             self.open_airfoil_paths(&paths);
@@ -428,7 +437,7 @@ impl App {
         if self.fitting() {
             return self.set_status("Cancel the fit first (Esc) to open a file");
         }
-        if let Some(project) = paths.iter().find(|p| !p.is_dir() && extension(p) == ".asfproj") {
+        if let Some(project) = paths.iter().find(|p| !p.is_dir() && is_project(p)) {
             return self.open_path(project);
         }
         // The files chosen by name, then each folder's.
@@ -481,7 +490,7 @@ impl App {
         if self.fitting() {
             return self.set_status("Cancel the fit first (Esc) to open a file");
         }
-        if let Some(k) = files.iter().position(|f| extension(Path::new(&f.name)) == ".asfproj") {
+        if let Some(k) = files.iter().position(|f| is_project(Path::new(&f.name))) {
             let f = files.swap_remove(k);
             return match &f.bytes {
                 Ok(bytes) => self.open_bytes(&f.name, bytes, f.path.as_deref()),
@@ -602,7 +611,7 @@ impl App {
             return;
         }
         let ext = extension(Path::new(name));
-        if ext == ".asfproj" {
+        if is_project(Path::new(name)) {
             self.open_project_from(ProjectSource::Bytes { name: name.to_string(), bytes: bytes.to_vec(), path: path.map(String::from) });
         } else if ext == ".dat" {
             let stem = Path::new(name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -632,7 +641,7 @@ impl App {
                 ));
                 return;
             }
-            if extension(path) == ".asfproj" {
+            if is_project(path) {
                 self.open_project(path);
             } else {
                 self.load_airfoil(path);
@@ -911,8 +920,7 @@ impl App {
             return;
         }
         let as_path = PathBuf::from(text.trim().trim_matches('"'));
-        let ext = extension(&as_path);
-        if (ext == ".dat" || ext == ".asfproj") && as_path.is_file() {
+        if (extension(&as_path) == ".dat" || is_project(&as_path)) && as_path.is_file() {
             return self.open_path(&as_path);
         }
         match parse_airfoil_text(text, None) {
@@ -1357,14 +1365,14 @@ impl App {
             .file_dialog()
             .set_title("Open project")
             .set_directory(crate::parent::home())
-            .add_filter("Spline project", &["asfproj"])
+            .add_filter("Spline project", &project::EXTENSIONS)
             .add_filter("All files", &["*"])
             .pick_file()
         {
             self.open_project(&path);
         }
         #[cfg(target_arch = "wasm32")]
-        crate::web::pick_file("Open project", "Spline project", &["asfproj"]);
+        crate::web::pick_file("Open project", "Spline project", &project::EXTENSIONS);
     }
 
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -1568,37 +1576,59 @@ impl App {
 
     /// File > Save project as.
     pub fn on_save_project_as(&mut self) {
-        let Some(file) = &self.projects.file else {
+        let Some((folder, default)) = self.save_as_proposal() else {
             return self.set_status("No airfoil loaded to save");
         };
-        // Named after its airfoil while it has one.
-        let base = match &file.airfoils[..] {
-            [only] => only.outline.file_base(),
-            _ => "",
-        };
-        let default = format!("{}.asfproj", file_stem(base, "project"));
         // The browser downloads the file under its default name.
         #[cfg(target_arch = "wasm32")]
-        self.save_project_to(PathBuf::from(default));
+        {
+            let _ = folder;
+            self.save_project_to(PathBuf::from(default));
+        }
         #[cfg(not(target_arch = "wasm32"))]
-        self.ask_project_path(default);
+        self.ask_project_path(folder.unwrap_or_else(crate::parent::home), default);
+    }
+
+    /// What Save project as proposes: the folder (None: the home folder)
+    /// and the file name, always with the extension projects are saved
+    /// with. A project that has a file proposes its own name in its own
+    /// folder (`library.asfproj` of an older version: `library.splineairfoil`
+    /// beside it); one that has none is named after its airfoil while it
+    /// has one, else `project`. None without a project.
+    pub(crate) fn save_as_proposal(&self) -> Option<(Option<PathBuf>, String)> {
+        let file = self.projects.file.as_ref()?;
+        let own = self.projects.path.as_deref().and_then(|path| {
+            let stem = path.file_stem()?.to_string_lossy().into_owned();
+            // The browser's paths name a file it was given, in no folder
+            // it can show: there the name alone is proposed.
+            let folder = path.parent().filter(|f| cfg!(not(target_arch = "wasm32")) && f.is_dir()).map(Path::to_path_buf);
+            Some((folder, stem))
+        });
+        let (folder, stem) = own.unwrap_or_else(|| {
+            let base = match &file.airfoils[..] {
+                [only] => only.outline.file_base(),
+                _ => "",
+            };
+            (None, file_stem(base, "project"))
+        });
+        Some((folder, project::project_file_name(&stem)))
     }
 
     /// Asks where to save the project, then saves it there.
     #[cfg(not(target_arch = "wasm32"))]
-    fn ask_project_path(&mut self, default: String) {
-        let Some(mut path) = self
+    fn ask_project_path(&mut self, folder: PathBuf, default: String) {
+        let Some(chosen) = self
             .file_dialog()
             .set_title("Save project as")
-            .set_directory(crate::parent::home())
+            .set_directory(folder)
             .set_file_name(default)
-            .add_filter("Spline project", &["asfproj"])
+            .add_filter("Spline project", &[project::EXTENSION])
             .save_file()
         else {
             return self.set_status("Save cancelled");
         };
-        if extension(&path) != ".asfproj" {
-            path = PathBuf::from(format!("{}.asfproj", path.display()));
+        let path = with_project_extension(&chosen);
+        if path != chosen {
             if path.exists() {
                 let base = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 self.dialog = Some(Dialog::Confirm(crate::dialogs::Confirm {
@@ -1758,6 +1788,21 @@ impl App {
     }
 }
 
+/// The file a project chosen to be saved at `path` is written to: `path`
+/// when it names a project (`.splineairfoil`, or `.asfproj` where the user
+/// typed that), else `path` with `.splineairfoil` added. (The browser's
+/// picker adds the extension itself.)
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn with_project_extension(path: &Path) -> PathBuf {
+    if is_project(path) {
+        return path.to_path_buf();
+    }
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".");
+    name.push(project::EXTENSION);
+    PathBuf::from(name)
+}
+
 /// Opens the file a project is saved to. The desktop writes a temporary
 /// file beside `path`, refusing a read-only `path`. The browser writes over
 /// a file it was given (Chrome, Edge), asks where to save a new one there,
@@ -1766,7 +1811,7 @@ fn open_sink(path: &Path) -> Result<ProjectSink> {
     #[cfg(not(target_arch = "wasm32"))]
     return spline_airfoil_designer::project::FileSink::create(path);
     #[cfg(target_arch = "wasm32")]
-    crate::web::SaveSink::begin(&path.to_string_lossy(), "Spline project", &["asfproj"]).map_err(spline_airfoil_designer::Error::new)
+    crate::web::SaveSink::begin(&path.to_string_lossy(), "Spline project", &project::EXTENSIONS).map_err(spline_airfoil_designer::Error::new)
 }
 
 /// Puts the written file in place; false when the browser finishes it

@@ -1,4 +1,5 @@
-//! Project files (`.asfproj`): airfoils and the fit runs made on them.
+//! Project files (`.splineairfoil`, and `.asfproj` of the versions up to
+//! 0.2.1): airfoils and the fit runs made on them.
 //!
 //! The application keeps a project as [`ProjectFile`] has it: flat lists of
 //! airfoils, runs and searches, each run and search with the cut it was
@@ -9,7 +10,6 @@
 //! worker and back, in the JSON of format 2. This module writes a file
 //! safely ([`FileSink`]).
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,6 +22,30 @@ pub mod v3;
 pub mod wire;
 
 pub use model::{AirfoilKey, LoadedProject, ProjectAirfoil, ProjectFile, Run, Search, SearchOutcomeStored};
+
+/// The extension a project is saved with: `library.splineairfoil`.
+pub const EXTENSION: &str = "splineairfoil";
+
+/// The extension of the projects that versions up to 0.2.1 saved (as
+/// Airfoil Spline Fitter), which still open: their content is the same.
+pub const OLD_EXTENSION: &str = "asfproj";
+
+/// The extensions a project file opens by, the one it is saved with first.
+pub const EXTENSIONS: [&str; 2] = [EXTENSION, OLD_EXTENSION];
+
+/// Whether the file at `path` is a project by its extension, in any case
+/// (`.splineairfoil`, `.asfproj`). A project chosen as one (File > Open
+/// project) opens whatever its name; this is how the app tells projects
+/// from airfoils among files dropped, pasted or opened together.
+pub fn is_project_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+/// The name a project is saved under, of a file name without its
+/// extension: `library` -> `library.splineairfoil`.
+pub fn project_file_name(stem: &str) -> String {
+    format!("{stem}.{EXTENSION}")
+}
 
 /// Local time with its UTC offset, always to the microsecond:
 /// `2026-12-07T10:13:02.114502+01:00`. The offset makes dates of different
@@ -150,6 +174,43 @@ impl v3::Sink for FileSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Projects are told by either extension, in any case; a spline file or
+    /// an airfoil is no project, nor is a name that only ends in the word.
+    #[test]
+    fn projects_have_either_extension() {
+        for name in ["library.splineairfoil", "library.asfproj", "C:/data/Library.SplineAirfoil", "old.ASFPROJ", "a.b.splineairfoil"] {
+            assert!(is_project_file(Path::new(name)), "{name}");
+        }
+        for name in ["library.dat", "a.deg5.spline.dat", "splineairfoil", "library_splineairfoil", "library.asfproj.bak", "library"] {
+            assert!(!is_project_file(Path::new(name)), "{name}");
+        }
+        assert_eq!(project_file_name("library"), "library.splineairfoil");
+        assert!(is_project_file(Path::new(&project_file_name("e387"))));
+    }
+
+    /// A project saved under the new extension opens again as it was, and
+    /// a file saved before under the old one (the format 3 fixture) opens
+    /// from its file the same way: the extension is only the name.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_project_saved_as_splineairfoil_and_an_asfproj_both_open() {
+        let read = |path: &Path| match v3::open(std::fs::read(path).unwrap()).unwrap() {
+            v3::Opened::Format3(reader) => reader.finish().unwrap().project,
+            v3::Opened::Older(_) => panic!("not of format 3"),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("golden.asfproj");
+        std::fs::write(&old, include_bytes!("../../tests/fixtures/format3.asfproj")).unwrap();
+        let opened = read(&old);
+        let new = dir.path().join(project_file_name("golden"));
+        let mut writer = v3::ProjectWriter::unstamped(&opened, FileSink::create(&new).unwrap());
+        while writer.advance() {}
+        writer.finish().unwrap().commit().unwrap();
+        assert!(is_project_file(&old) && is_project_file(&new));
+        assert_eq!(std::fs::read(&new).unwrap(), std::fs::read(&old).unwrap(), "the same content under the new name");
+        assert_eq!(read(&new), opened);
+    }
 
     /// A date of now is local time with its UTC offset and six fraction
     /// digits (also on a whole second), and names the instant it was taken.

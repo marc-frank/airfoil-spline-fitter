@@ -11,8 +11,10 @@ optimizer_logs/
 .DS_Store
 Thumbs.db
 
-# Large project files (over GitHub's 100 MB limit)
+# Large project files (over GitHub's 100 MB limit), of either extension
+*.splineairfoil
 *.asfproj
+!crates/spline-airfoil-designer/tests/fixtures/*.splineairfoil
 !crates/spline-airfoil-designer/tests/fixtures/*.asfproj
 
 # Release packages and the web build (packaging/)

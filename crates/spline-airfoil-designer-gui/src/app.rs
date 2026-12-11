@@ -986,7 +986,7 @@ impl App {
                 n => format!("Drop to open {n} files: a project opens alone, else every airfoil (.dat) loads"),
             });
         }
-        let project = paths.iter().find(|p| !p.is_dir() && crate::actions::extension(p) == ".asfproj");
+        let project = paths.iter().find(|p| !p.is_dir() && crate::actions::is_project(p));
         let folders: Vec<&&std::path::Path> = paths.iter().filter(|p| p.is_dir()).collect();
         let airfoils = paths.iter().filter(|p| !p.is_dir() && crate::actions::extension(p) == ".dat").count();
         Some(match (project, &folders[..], airfoils) {
