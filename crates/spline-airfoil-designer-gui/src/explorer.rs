@@ -328,6 +328,42 @@ impl Removal {
         let others = if others.is_empty() { String::new() } else { format!(", and {},", others.join(" and ")) };
         format!("{what}{own}{others}")
     }
+
+    /// The runs that go either way: the airfoils' and the others.
+    pub fn runs(&self) -> usize {
+        self.own_runs + self.other_runs
+    }
+
+    /// The question before airfoils' rows are deleted, where runs go
+    /// (`runs() > 0`), saying what each answer keeps: "Delete the 2 runs of
+    /// naca0012 and keep the airfoil, or remove naca0012 from the project
+    /// with its runs? 1 other run goes either way.", with `name` the one
+    /// airfoil's.
+    pub fn question(&self, name: &str) -> String {
+        let a = self.airfoils.len();
+        let (what, kept, its) = if a == 1 { (name.to_string(), "the airfoil", "its") } else { (format!("the {a} airfoils"), "the airfoils", "their") };
+        let runs = |n: usize| if n == 1 { "1 run".to_string() } else { format!("{n} runs") };
+        if self.own_runs == 0 {
+            // Airfoils not fitted, with runs of others.
+            return format!("Delete {} and keep {what}, or remove {what} from the project too?", runs(self.other_runs));
+        }
+        let of = if self.own_runs == 1 { "the run".to_string() } else { format!("the {} runs", self.own_runs) };
+        let mut others = Vec::new();
+        if self.other_runs > 0 {
+            others.push(format!("{} other run{}", self.other_runs, if self.other_runs == 1 { "" } else { "s" }));
+        }
+        match self.other_searches {
+            0 => {}
+            1 => others.push("1 tolerance search".into()),
+            n => others.push(format!("{n} tolerance searches")),
+        }
+        let either = match others.len() {
+            0 => String::new(),
+            1 if self.other_runs <= 1 && self.other_searches <= 1 => format!(" {} goes either way.", others[0]),
+            _ => format!(" {} go either way.", others.join(" and ")),
+        };
+        format!("Delete {of} of {what} and keep {kept}, or remove {what} from the project with {its} runs?{either}")
+    }
 }
 
 /// Inserts an item into a list ordered by `key`, at its place.
@@ -1042,20 +1078,25 @@ impl App {
         ));
     }
 
-    /// What deleting the selected rows removes
-    /// ([`Self::delete_selected_runs`]), counted before it does: the
-    /// airfoils of airfoil rows with their runs, and the other runs and
-    /// searches that go.
+    /// What deleting the selected rows removes ([`Self::delete_rows`]),
+    /// counted before it does: the runs of the airfoils of airfoil rows,
+    /// and the other runs and searches that go.
     pub(crate) fn removal(&self) -> Removal {
-        let selected = &self.projects.selected;
-        let searches: BTreeSet<u32> = selected.iter().filter_map(|row| row.search()).collect();
-        let airfoils: BTreeSet<AirfoilKey> = selected.iter().filter_map(|row| row.airfoil()).collect();
+        self.removal_of(&self.projects.selected)
+    }
+
+    /// What deleting `rows` removes: every run of an airfoil's row, the
+    /// other runs and searches that go; the airfoils themselves only when
+    /// asked to remove them ([`Self::delete_rows`]).
+    pub(crate) fn removal_of(&self, rows: &BTreeSet<Row>) -> Removal {
+        let searches: BTreeSet<u32> = rows.iter().filter_map(|row| row.search()).collect();
+        let airfoils: BTreeSet<AirfoilKey> = rows.iter().filter_map(|row| row.airfoil()).collect();
         let mut removal = Removal { airfoils: airfoils.iter().copied().collect(), ..Removal::default() };
         let mut kept_fits = HashSet::new();
         for r in self.projects.runs() {
             if airfoils.contains(&r.airfoil) {
                 removal.own_runs += 1;
-            } else if goes(r, selected, &searches, &airfoils) {
+            } else if goes(r, rows, &searches, &airfoils) {
                 removal.other_runs += 1;
             } else if let Some(s) = r.search {
                 kept_fits.insert(s);
@@ -1066,17 +1107,53 @@ impl App {
     }
 
     /// Deletes the selected runs, and the selected searches with their
-    /// runs; a search left without runs goes too. A search that stays
-    /// without the fit it ended on shows its last; Restore gives it back.
+    /// runs, and every run and search of a selected airfoil, which stays:
+    /// runs never take their airfoil along. Edit > Restore deleted runs
+    /// gives them back.
     pub fn delete_selected_runs(&mut self) {
+        let rows = self.projects.selected.clone();
+        self.delete_rows(&rows, false);
+    }
+
+    /// Removes the selected airfoils from the project with their runs and
+    /// searches, and the other runs and searches selected.
+    pub fn remove_selected_airfoils(&mut self) {
+        let rows = self.projects.selected.clone();
+        self.delete_rows(&rows, true);
+    }
+
+    /// Removes the airfoil on screen from the project, with its runs and
+    /// searches; Edit > Restore deleted runs brings them back.
+    pub fn remove_current_airfoil(&mut self) {
+        if let Some(key) = self.projects.current {
+            self.delete_rows(&BTreeSet::from([Row::Airfoil(key)]), true);
+        }
+    }
+
+    /// Deletes every run and search of the airfoil on screen, which stays.
+    pub fn delete_runs_of_current_airfoil(&mut self) {
+        if let Some(key) = self.projects.current {
+            self.delete_rows(&BTreeSet::from([Row::Airfoil(key)]), false);
+        }
+    }
+
+    /// Deletes the runs of `rows`, and their searches with their runs; an
+    /// airfoil's row, every run and search of the airfoil. The airfoils go
+    /// too only with `remove_airfoils`: an airfoil goes only where the
+    /// user asked to remove it, and stays, with its points, when its last
+    /// run goes. A search left without runs goes too; one that stays
+    /// without the fit it ended on shows its last. One deletion, which
+    /// Edit > Restore deleted runs gives back; the selection keeps what
+    /// stays.
+    pub(crate) fn delete_rows(&mut self, rows: &BTreeSet<Row>, remove_airfoils: bool) {
         let Some(file) = self.projects.file.as_mut() else { return };
-        let selected = std::mem::take(&mut self.projects.selected);
-        let searches: BTreeSet<u32> = selected.iter().filter_map(|row| row.search()).collect();
-        // An airfoil's row takes the airfoil with it.
-        let airfoils: BTreeSet<AirfoilKey> = selected.iter().filter_map(|row| row.airfoil()).collect();
+        let searches: BTreeSet<u32> = rows.iter().filter_map(|row| row.search()).collect();
+        let airfoils: BTreeSet<AirfoilKey> = rows.iter().filter_map(|row| row.airfoil()).collect();
         let mut removed = Deleted::default();
-        (removed.airfoils, file.airfoils) = std::mem::take(&mut file.airfoils).into_iter().partition(|a| airfoils.contains(&a.key));
-        (removed.runs, file.runs) = std::mem::take(&mut file.runs).into_iter().partition(|r| goes(r, &selected, &searches, &airfoils));
+        if remove_airfoils {
+            (removed.airfoils, file.airfoils) = std::mem::take(&mut file.airfoils).into_iter().partition(|a| airfoils.contains(&a.key));
+        }
+        (removed.runs, file.runs) = std::mem::take(&mut file.runs).into_iter().partition(|r| goes(r, rows, &searches, &airfoils));
         let with_fits: HashSet<u32> = file.runs.iter().filter_map(|r| r.search).collect();
         (removed.searches, file.searches) = std::mem::take(&mut file.searches)
             .into_iter()
@@ -1088,11 +1165,14 @@ impl App {
                 removed.ended_on.push((search.number, fit));
             }
         }
+        if removed.is_empty() {
+            return;
+        }
         let (k, n, a) = (removed.runs.len(), removed.searches.len(), removed.airfoils.len());
         let first_name = removed.airfoils.first().map(|a| a.outline.display_name().to_string());
-        // The airfoil that took the place of the one on screen, else the
-        // one before it, comes on screen.
-        let next = self.projects.current.filter(|c| airfoils.contains(c)).map(|c| {
+        // The airfoil that took the place of a removed one on screen, else
+        // the one before it, comes on screen.
+        let next = self.projects.current.filter(|c| remove_airfoils && airfoils.contains(c)).map(|c| {
             let at = file.airfoils.partition_point(|x| x.key < c);
             file.airfoils.get(at).or(file.airfoils.last()).map(|x| x.key)
         });
@@ -1105,6 +1185,7 @@ impl App {
         self.projects.deleted.push(removed);
         self.projects.modified = true;
         self.projects.touch();
+        self.retain_selection();
         match next {
             Some(Some(key)) => self.switch_airfoil(key),
             Some(None) => self.clear_airfoil(),
@@ -1168,37 +1249,6 @@ impl App {
             }
             None => self.set_status(format!("Restored {runs}")),
         }
-    }
-
-    /// Removes the airfoil on screen from the project, with its runs and
-    /// searches; Edit > Restore deleted runs brings them back.
-    pub fn remove_current_airfoil(&mut self) {
-        let (Some(file), Some(key)) = (self.projects.file.as_mut(), self.projects.current) else { return };
-        let Some(at) = file.airfoils.iter().position(|a| a.key == key) else { return };
-        let mut removed = Deleted::default();
-        removed.airfoils.push(file.airfoils.remove(at));
-        (removed.runs, file.runs) = std::mem::take(&mut file.runs).into_iter().partition(|r| r.airfoil == key);
-        (removed.searches, file.searches) = std::mem::take(&mut file.searches).into_iter().partition(|s| s.airfoil == key);
-        // The airfoil that took its place in the list, else the one before.
-        let next = file.airfoils.get(at).or(file.airfoils.last()).map(|a| a.key);
-        let k = removed.runs.len();
-        let name = removed.airfoils[0].outline.display_name().to_string();
-        self.projects.modified = true;
-        self.projects.touch();
-        self.projects.deleted.push(removed);
-        self.retain_selection();
-        match next {
-            Some(next) => self.switch_airfoil(next),
-            None => self.clear_airfoil(),
-        }
-        self.explorer.forget_points();
-        self.refresh_comparison();
-        let runs = match k {
-            0 => String::new(),
-            1 => " and its run".into(),
-            k => format!(" and its {k} runs"),
-        };
-        self.set_status(format!("Removed {name}{runs} from the project. Edit > Restore deleted runs brings them back."));
     }
 
     /// Redraws the comparison plot from the visible runs.
@@ -1601,7 +1651,6 @@ impl App {
 
     pub(crate) fn click_run(&mut self, row: Row, order: &[Row], modifiers: egui::Modifiers) {
         self.explorer.current = Some(row);
-        let selected = &mut self.projects.selected;
         if modifiers.shift {
             if self.explorer.anchor.is_none() {
                 self.explorer.anchor = Some(row);
@@ -1609,23 +1658,46 @@ impl App {
             if let Some(anchor) = self.explorer.anchor {
                 let (a, b) = (order.iter().position(|x| *x == anchor), order.iter().position(|x| *x == row));
                 if let (Some(a), Some(b)) = (a, b) {
+                    // A range covers what lies between its ends: an open
+                    // folder lists its rows there one by one, so its own
+                    // row, which stands for all of them (an airfoil's for
+                    // the airfoil too), is taken only as an end. A closed
+                    // folder's row holds its rows, and is taken.
+                    let (from, to) = (a.min(b), a.max(b));
+                    let range: Vec<Row> = (from..=to).filter(|&i| i == from || i == to || !self.opens_onto(order, i)).map(|i| order[i]).collect();
+                    let selected = &mut self.projects.selected;
                     if !modifiers.command {
                         selected.clear();
                     }
-                    selected.extend(order[a.min(b)..=a.max(b)].iter().copied());
+                    selected.extend(range);
                 }
             }
         } else if modifiers.command {
+            let selected = &mut self.projects.selected;
             if !selected.remove(&row) {
                 selected.insert(row);
             }
             self.explorer.anchor = Some(row);
         } else {
+            let selected = &mut self.projects.selected;
             selected.clear();
             selected.insert(row);
             self.explorer.anchor = Some(row);
         }
         self.on_selection_changed();
+    }
+
+    /// Whether `order[i]` is the row of an open folder: the row after it
+    /// is one of its own (a run or search of the airfoil, a fit of the
+    /// search).
+    fn opens_onto(&self, order: &[Row], i: usize) -> bool {
+        let Some(&next) = order.get(i + 1) else { return false };
+        match (order[i], next) {
+            (Row::Airfoil(key), Row::Run(n)) => self.projects.run(n).is_some_and(|r| r.airfoil == key),
+            (Row::Airfoil(key), Row::Search(s)) => self.projects.search(s).is_some_and(|s| s.airfoil == key),
+            (Row::Search(s), Row::Run(n)) => self.projects.run(n).is_some_and(|r| r.search == Some(s)),
+            _ => false,
+        }
     }
 
     /// What the info box says.

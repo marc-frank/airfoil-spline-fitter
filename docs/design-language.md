@@ -1067,11 +1067,23 @@ cost 0.3 to 0.7 s (`perf_tests`, the frame times of the real window).
   one of its runs passes, one not fitted when its name does ("No airfoil
   matches these filters."); the count reads "37 of 12,400 airfoils,
   12,407 runs, 12 missed". Selecting an airfoil's row shows its best run,
-  or the airfoil not fitted; Delete removes the airfoils with their runs
-  ("Remove airfoil" over one, the name on its button by
-  `dialogs::button_object`; "Remove 2 airfoils" for several; runs of
-  other airfoils selected said apart: "Remove naca0012 and its run, and
-  1 other run, from the project?", `explorer::Removal`). An airfoil not
+  or the airfoil not fitted. Runs never take their airfoil along: an
+  airfoil stays, with its points, when its last run goes, and goes only
+  where the user asks to remove it. Delete on airfoils' rows asks one
+  question for all of them, saying what each answer keeps ("Delete runs
+  or airfoil": "Delete the 2 runs of naca0012 and keep the airfoil, or
+  remove naca0012 from the project with its runs? 1 other run goes
+  either way."): Delete 3 runs, the default, keeps the airfoils; Remove
+  naca0012 (the name by `dialogs::button_object`; "Remove 2 airfoils"
+  for several) removes them with their runs; Cancel. Airfoils without
+  runs, nothing else selected, have no runs to delete: the question is
+  only "Remove naca4415 from the project?" (`explorer::Removal`). Edit >
+  Remove airfoil from project asks the same with Remove first, the
+  default, as it names it ("Remove naca0012 and its 2 runs", "Delete 2
+  runs", Cancel). A Shift range covers what lies between its ends: an
+  open folder's row there is passed over (its rows listed below it are
+  what the range takes), a closed one's taken; an end is always taken.
+  An airfoil not
   fitted is filtered by its name alone (`Matcher::shows_name`: the words
   of the text and the Airfoil column's filter, whose list holds it; a
   filter on a column it has no value in leaves it shown). Its row's Load

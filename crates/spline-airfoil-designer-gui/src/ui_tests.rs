@@ -4493,8 +4493,8 @@ fn airfoils_are_folders_of_their_runs() {
     h.run_steps(2);
 }
 
-/// Delete on an airfoil's row removes the airfoil and its runs, asked
-/// first; Restore brings them back.
+/// Delete on an airfoil's row asks; Remove there removes the airfoil and
+/// its runs; Restore brings them back.
 #[test]
 fn deleting_an_airfoil_row_removes_the_airfoil() {
     use egui_kittest::kittest::Queryable;
@@ -4516,9 +4516,9 @@ fn deleting_an_airfoil_row_removes_the_airfoil() {
 }
 
 /// Phase 10 review: Delete on airfoil rows says what goes as it goes. One
-/// airfoil is "Remove airfoil" with its name on the button; several are
-/// "Remove 2 airfoils"; runs of other airfoils selected, and the fits of a
-/// search selected, are counted apart, in the question and the status.
+/// airfoil's remove button has its name; several are "Remove 2 airfoils";
+/// runs of other airfoils selected, and the fits of a search selected, are
+/// counted apart, in the question and the status.
 #[test]
 fn removing_airfoils_says_what_else_goes() {
     use egui_kittest::kittest::Queryable;
@@ -4528,9 +4528,12 @@ fn removing_airfoils_says_what_else_goes() {
     h.state_mut().confirm_delete_runs();
     h.run_steps(2);
     let Some(crate::dialogs::Dialog::Confirm(c)) = &h.state().dialog else { panic!("asked") };
-    assert_eq!(c.title, "Remove airfoil");
-    assert_eq!(c.message, "Remove naca0012 and its run, and 1 other run, from the project? Edit > Restore deleted runs brings them back.");
-    assert_eq!(c.accept, "Remove naca0012");
+    assert_eq!(c.title, "Delete runs or airfoil");
+    assert_eq!(
+        c.message,
+        "Delete the run of naca0012 and keep the airfoil, or remove naca0012 from the project with its runs? 1 other run goes either way. Edit > Restore deleted runs brings them back."
+    );
+    assert_eq!((c.accept.as_str(), c.other.as_deref()), ("Delete 2 runs", Some("Remove naca0012")));
     h.get_by_label("Remove naca0012").click();
     h.run_steps(3);
     assert_eq!(h.state().status, "Removed naca0012 and its run, and 1 other run, from the project. Edit > Restore deleted runs brings them back.");
@@ -4542,12 +4545,293 @@ fn removing_airfoils_says_what_else_goes() {
     h.state_mut().confirm_delete_runs();
     h.run_steps(2);
     let Some(crate::dialogs::Dialog::Confirm(c)) = &h.state().dialog else { panic!("asked") };
-    assert_eq!((c.title.as_str(), c.accept.as_str()), ("Remove airfoils", "Remove 2 airfoils"));
-    assert!(c.message.starts_with("Remove 2 airfoils and their 3 runs from the project?"), "{}", c.message);
+    assert_eq!((c.title.as_str(), c.accept.as_str(), c.other.as_deref()), ("Delete runs or airfoils", "Delete 3 runs", Some("Remove 2 airfoils")));
+    assert_eq!(
+        c.message,
+        "Delete the 3 runs of the 2 airfoils and keep the airfoils, or remove the 2 airfoils from the project with their runs? Edit > Restore deleted runs brings them back."
+    );
+    h.get_by_label("Remove 2 airfoils").click();
+    h.run_steps(3);
+    assert_eq!(h.state().status, "Removed 2 airfoils and their 3 runs from the project. Edit > Restore deleted runs brings them back.");
+    h.state_mut().restore_deleted_runs();
+    h.run_steps(3);
     // The words for the rest, and a long name on the button gives way.
     let removal = crate::explorer::Removal { airfoils: vec![ids[0]], own_runs: 2, other_runs: 3, other_searches: 1 };
     assert_eq!(removal.words("e387"), "e387 and its 2 runs, and 3 other runs and 1 tolerance search,");
     assert_eq!(crate::dialogs::button_object("2032c-il-aft-long-name", "airfoil"), "airfoil");
+}
+
+/// Deletes what is selected as the keys do: Delete, then Enter on the
+/// question (its default).
+fn delete_and_enter(h: &mut Harness<'static, App>) {
+    key(h, egui::Key::Delete, egui::Modifiers::NONE);
+    h.run_steps(2);
+    assert!(matches!(h.state().dialog, Some(crate::dialogs::Dialog::Confirm(_))), "Delete asks first");
+    key(h, egui::Key::Enter, egui::Modifiers::NONE);
+    h.run_steps(3);
+    assert!(h.state().dialog.is_none(), "Enter answered");
+}
+
+/// The user: "When deleting a run, don't delete the airfoil." A closed
+/// airfoil folder selected shows its best run in the plots, as the first
+/// row of an opened project is: Delete and Enter delete its runs and keep
+/// the airfoil.
+#[test]
+fn delete_and_enter_on_a_closed_airfoil_folder_keep_the_airfoil() {
+    let (mut h, ids) = three_airfoils();
+    h.state_mut().select_run(Row::Airfoil(ids[0]));
+    h.run_steps(2);
+    assert!(h.state().projects.shown_run.is_some(), "it shows its best run");
+    delete_and_enter(&mut h);
+    let app = h.state();
+    assert_eq!(app.projects.airfoils().len(), 3, "the airfoil stays");
+    assert!(app.projects.runs().iter().all(|r| r.airfoil != ids[0]), "its runs went");
+    assert_eq!(app.projects.runs().len(), 1, "the other airfoil's run stays");
+}
+
+/// A Shift range from a run to a run of the next airfoil passes over the
+/// open folder's row between them: it selects the runs listed, not the
+/// airfoil (with every run of it, listed in the range or not).
+#[test]
+fn a_range_of_runs_across_an_open_airfoil_folder_keeps_the_airfoil() {
+    let (mut h, ids) = three_airfoils();
+    for key in [ids[0], ids[1]] {
+        h.state_mut().toggle_airfoil(key, true);
+    }
+    h.run_steps(2);
+    let order = h.state_mut().table().order.clone();
+    // An airfoil's row with a run of the other airfoil above it.
+    let at = (1..order.len()).find(|&i| matches!(order[i], Row::Airfoil(_)) && matches!(order[i - 1], Row::Run(_))).expect("a folder after a run");
+    let (from, to) = (order[at - 1], order[at + 1]);
+    assert!(matches!(to, Row::Run(_)), "the folder is open");
+    h.state_mut().click_run(from, &order, egui::Modifiers::NONE);
+    h.state_mut().click_run(to, &order, egui::Modifiers::SHIFT);
+    h.run_steps(2);
+    assert_eq!(h.state().projects.selected.iter().copied().collect::<Vec<_>>(), {
+        let mut both = vec![from, to];
+        both.sort();
+        both
+    });
+    delete_and_enter(&mut h);
+    let app = h.state();
+    assert_eq!(app.projects.airfoils().len(), 3, "the airfoils stay");
+    assert_eq!(app.projects.runs().len(), 1, "the two runs selected went");
+}
+
+/// Ctrl+A selects every row, the airfoils' too: Delete and Enter delete
+/// every run and keep every airfoil.
+#[test]
+fn select_all_and_delete_keep_the_airfoils() {
+    let (mut h, _) = three_airfoils();
+    h.ctx.memory_mut(|m| m.request_focus(crate::log::table_focus()));
+    h.run_steps(1);
+    key(&mut h, egui::Key::A, egui::Modifiers::COMMAND);
+    h.run_steps(2);
+    assert!(h.state().projects.selected.iter().any(|r| matches!(r, Row::Airfoil(_))), "the airfoils' rows are selected");
+    delete_and_enter(&mut h);
+    let app = h.state();
+    assert_eq!(app.projects.airfoils().len(), 3, "the airfoils stay");
+    assert!(app.projects.runs().is_empty(), "every run went");
+}
+
+/// An airfoil whose last run is deleted stays, with its points: listed
+/// (not fitted), selectable, saved; Restore gives the run back.
+#[test]
+fn an_airfoil_keeps_its_place_when_its_last_run_goes() {
+    use egui_kittest::kittest::Queryable;
+    let (mut h, ids) = three_airfoils();
+    let run = h.state().projects.runs().iter().find(|r| r.airfoil == ids[1]).unwrap().number;
+    h.state_mut().toggle_airfoil(ids[1], true);
+    h.state_mut().select_run(Row::Run(run));
+    h.run_steps(2);
+    delete_and_enter(&mut h);
+    let points = {
+        let app = h.state();
+        assert_eq!(app.projects.airfoils().len(), 3, "the airfoil stays");
+        assert!(app.projects.run(run).is_none());
+        app.projects.file.as_ref().unwrap().airfoil(ids[1]).unwrap().outline.coordinates.len()
+    };
+    assert!(points > 0, "with its points");
+    let table = h.state_mut().table();
+    let at = table.places[&Row::Airfoil(ids[1])];
+    assert_eq!(table.rows[at].1[crate::runs::RUN_COLUMN].1, "not fitted");
+    assert!(h.query_all_by_label("naca0012").next().is_some(), "listed");
+    h.state_mut().select_run(Row::Airfoil(ids[1]));
+    h.run_steps(2);
+    assert_eq!(h.state().airfoil.as_ref().unwrap().name, "NACA 0012", "selected, it comes on screen");
+    assert!(h.state().fit.is_none(), "not fitted");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("kept.splineairfoil");
+    save_project(h.state().projects.file.as_ref().unwrap(), &path);
+    assert_eq!(read_project(&path).airfoils.len(), 3, "saved");
+    h.state_mut().restore_deleted_runs();
+    h.run_steps(3);
+    assert!(h.state().projects.run(run).is_some());
+    assert_eq!(h.state().status, "Restored 1 run");
+}
+
+/// The Columns view: a run selected in an open airfoil's column is the
+/// run alone; Delete and Enter keep the airfoil.
+#[test]
+fn deleting_a_run_in_the_columns_view_keeps_the_airfoil() {
+    let (mut h, ids) = three_airfoils();
+    h.state_mut().set_log_view(1);
+    h.state_mut().toggle_airfoil(ids[0], true);
+    h.run_steps(2);
+    let order = h.state_mut().table().order.clone();
+    let run = *order.iter().find(|r| matches!(r, Row::Run(_))).unwrap();
+    h.state_mut().click_run(run, &order, egui::Modifiers::NONE);
+    h.run_steps(2);
+    assert_eq!(h.state().projects.selected.iter().copied().collect::<Vec<_>>(), [run]);
+    delete_and_enter(&mut h);
+    assert_eq!(h.state().projects.airfoils().len(), 3);
+    assert_eq!(h.state().projects.runs().len(), 2);
+    // Up goes from a run to its airfoil's column, which Delete and Enter
+    // empty of runs, keeping the airfoil.
+    let order = h.state_mut().table().order.clone();
+    let run = *order.iter().find(|r| matches!(r, Row::Run(_))).unwrap();
+    h.state_mut().click_run(run, &order, egui::Modifiers::NONE);
+    h.ctx.memory_mut(|m| m.request_focus(crate::log::table_focus()));
+    h.run_steps(1);
+    key(&mut h, egui::Key::ArrowUp, egui::Modifiers::NONE);
+    h.run_steps(2);
+    assert_eq!(h.state().projects.selected.iter().copied().collect::<Vec<_>>(), [Row::Airfoil(ids[0])]);
+    delete_and_enter(&mut h);
+    assert_eq!(h.state().projects.airfoils().len(), 3, "the airfoil stays");
+    assert_eq!(h.state().projects.runs().len(), 1);
+}
+
+/// The user: "When deleting an airfoil, ask if delete all runs or the
+/// airfoil." Delete on an airfoil's row asks which: Delete 1 run (the
+/// default) keeps the airfoil, Remove naca0012 removes it with its runs;
+/// Esc leaves both. Restore gives back exactly what went either way.
+#[test]
+fn deleting_an_airfoil_asks_whether_to_keep_it() {
+    use crate::dialogs::{Choice, Dialog};
+    use egui_kittest::kittest::Queryable;
+    let (mut h, ids) = three_airfoils();
+    let runs = |h: &Harness<'static, App>| h.state().projects.runs().iter().map(|r| r.number).collect::<Vec<_>>();
+    let keys = |h: &Harness<'static, App>| h.state().projects.airfoils().iter().map(|a| a.key).collect::<Vec<_>>();
+    let all = runs(&h);
+    let own = h.state().projects.runs().iter().find(|r| r.airfoil == ids[1]).unwrap().number;
+    h.state_mut().select_run(Row::Airfoil(ids[1]));
+    h.run_steps(2);
+    let ask = |h: &mut Harness<'static, App>| {
+        key(h, egui::Key::Delete, egui::Modifiers::NONE);
+        h.run_steps(2);
+    };
+    ask(&mut h);
+    {
+        let Some(Dialog::Confirm(c)) = &h.state().dialog else { panic!("asked") };
+        assert_eq!(c.title, "Delete runs or airfoil");
+        assert_eq!(
+            c.message,
+            "Delete the run of naca0012 and keep the airfoil, or remove naca0012 from the project with its runs? Edit > Restore deleted runs brings them back."
+        );
+        assert_eq!((c.accept.as_str(), c.other.as_deref(), c.default), ("Delete 1 run", Some("Remove naca0012"), Choice::Accept));
+        assert!(c.destructive && c.other_destructive);
+    }
+    shot(&mut h, "delete_runs_or_airfoil");
+    // Esc: nothing goes.
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    h.run_steps(2);
+    assert!(h.state().dialog.is_none());
+    assert_eq!((keys(&h), runs(&h)), (ids.clone(), all.clone()));
+    // Delete 1 run: the airfoil stays, on screen, not fitted, selected.
+    ask(&mut h);
+    h.get_by_label("Delete 1 run").click();
+    h.run_steps(3);
+    {
+        let app = h.state();
+        assert_eq!(app.status, "Deleted 1 run. Edit > Restore deleted runs brings them back.");
+        assert!(app.projects.run(own).is_none());
+        assert_eq!(app.airfoil.as_ref().unwrap().name, "NACA 0012");
+        assert!(app.fit.is_none() && app.projects.shown_run.is_none());
+        assert_eq!(app.projects.selected.iter().copied().collect::<Vec<_>>(), [Row::Airfoil(ids[1])]);
+    }
+    assert_eq!(keys(&h), ids);
+    // Not fitted now: no runs to delete, only the airfoil to remove.
+    ask(&mut h);
+    {
+        let Some(Dialog::Confirm(c)) = &h.state().dialog else { panic!("asked") };
+        assert_eq!((c.title.as_str(), c.accept.as_str(), c.other.as_deref()), ("Remove airfoil", "Remove naca0012", None));
+        assert_eq!(c.message, "Remove naca0012 from the project? Edit > Restore deleted runs brings them back.");
+    }
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    h.run_steps(2);
+    h.state_mut().restore_deleted_runs();
+    h.run_steps(3);
+    assert_eq!(h.state().status, "Restored 1 run");
+    assert_eq!((keys(&h), runs(&h)), (ids.clone(), all.clone()), "the run, and no second airfoil");
+    // Remove naca0012: it goes with its run.
+    h.state_mut().select_run(Row::Airfoil(ids[1]));
+    h.run_steps(2);
+    ask(&mut h);
+    h.get_by_label("Remove naca0012").click();
+    h.run_steps(3);
+    assert_eq!(h.state().status, "Removed naca0012 and its run from the project. Edit > Restore deleted runs brings them back.");
+    assert_eq!(keys(&h), [ids[0], ids[2]]);
+    h.state_mut().restore_deleted_runs();
+    h.run_steps(3);
+    assert_eq!((keys(&h), runs(&h)), (ids.clone(), all.clone()));
+    // Several airfoils: one question for all of them.
+    h.state_mut().projects.selected = ids.iter().map(|&k| Row::Airfoil(k)).collect();
+    ask(&mut h);
+    {
+        let Some(Dialog::Confirm(c)) = &h.state().dialog else { panic!("asked") };
+        assert_eq!((c.title.as_str(), c.accept.as_str(), c.other.as_deref()), ("Delete runs or airfoils", "Delete 3 runs", Some("Remove 3 airfoils")));
+    }
+    h.get_by_label("Delete 3 runs").click();
+    h.run_steps(3);
+    assert_eq!(h.state().status, "Deleted 3 runs. Edit > Restore deleted runs brings them back.");
+    assert_eq!((keys(&h), runs(&h)), (ids.clone(), vec![]));
+    h.state_mut().restore_deleted_runs();
+    h.run_steps(3);
+    assert_eq!(h.state().status, "Restored 3 runs");
+    assert_eq!((keys(&h), runs(&h)), (ids.clone(), all.clone()));
+}
+
+/// Edit > Remove airfoil from project asks too, Remove the default (what
+/// the command names), Delete 2 runs keeping the airfoil.
+#[test]
+fn remove_airfoil_from_project_can_keep_the_airfoil() {
+    use crate::dialogs::{Choice, Dialog};
+    use egui_kittest::kittest::Queryable;
+    let (mut h, ids) = three_airfoils();
+    h.state_mut().switch_airfoil(ids[0]);
+    h.run_steps(2);
+    h.state_mut().confirm_remove_airfoil();
+    h.run_steps(2);
+    {
+        let Some(Dialog::Confirm(c)) = &h.state().dialog else { panic!("asked") };
+        assert_eq!(c.title, "Remove airfoil");
+        assert_eq!(
+            c.message,
+            "Remove naca2412 and its 2 runs from the project, or delete its 2 runs and keep the airfoil? Edit > Restore deleted runs brings them back."
+        );
+        assert_eq!((c.accept.as_str(), c.other.as_deref(), c.default), ("Remove naca2412 and its 2 runs", Some("Delete 2 runs"), Choice::Accept));
+    }
+    shot(&mut h, "remove_airfoil_or_runs");
+    h.get_by_label("Delete 2 runs").click();
+    h.run_steps(3);
+    {
+        let app = h.state();
+        assert_eq!(app.status, "Deleted 2 runs. Edit > Restore deleted runs brings them back.");
+        assert_eq!(app.projects.airfoils().len(), 3);
+        assert!(app.projects.runs().iter().all(|r| r.airfoil != ids[0]));
+        assert_eq!(app.airfoil.as_ref().unwrap().name, "NACA 2412", "it stays on screen");
+    }
+    h.state_mut().restore_deleted_runs();
+    h.run_steps(3);
+    assert_eq!(h.state().status, "Restored 2 runs");
+    assert_eq!(h.state().projects.runs().len(), 3);
+    // Enter: the default, Remove.
+    h.state_mut().confirm_remove_airfoil();
+    h.run_steps(2);
+    key(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
+    h.run_steps(3);
+    assert_eq!(h.state().status, "Removed naca2412 and its 2 runs from the project. Edit > Restore deleted runs brings them back.");
+    assert_eq!(h.state().projects.airfoils().len(), 2);
 }
 
 /// Phase 10 review: the Chart, which shows runs, leaves no airfoil's row

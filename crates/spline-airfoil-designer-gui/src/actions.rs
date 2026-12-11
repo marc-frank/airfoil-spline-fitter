@@ -862,7 +862,8 @@ impl App {
         self.set_status("New project");
     }
 
-    /// Edit > Remove airfoil from project: asks when it has runs.
+    /// Edit > Remove airfoil from project: asks when it has runs, whether
+    /// to remove it with them (the default) or to delete them and keep it.
     pub fn confirm_remove_airfoil(&mut self) {
         let Some(key) = self.projects.current.filter(|_| !self.fitting()) else { return };
         let k = self.projects.runs().iter().filter(|r| r.airfoil == key).count();
@@ -870,19 +871,14 @@ impl App {
             return self.remove_current_airfoil();
         }
         let name = self.projects.airfoil_name(key).to_string();
-        self.dialog = Some(Dialog::Confirm(crate::dialogs::Confirm {
-            title: "Remove airfoil".into(),
-            message: format!("Remove {name} and its {k} run{} from the project? Edit > Restore deleted runs brings them back.", plural(k)),
-            accept: format!("Remove {} and its {k} run{}", crate::dialogs::button_object(&name, "airfoil"), plural(k)),
-            destructive: true,
-            other: None,
-            other_destructive: false,
-            otherwise: None,
-            save_first: false,
-            default: crate::dialogs::Choice::Accept,
-            cancelled: String::new(),
-            then: Box::new(|app: &mut App| app.remove_current_airfoil()),
-        }));
+        let its = if k == 1 { "its run".to_string() } else { format!("its {k} runs") };
+        self.ask_to_delete(
+            "Remove airfoil".into(),
+            format!("Remove {name} and {its} from the project, or delete {its} and keep the airfoil? Edit > Restore deleted runs brings them back."),
+            format!("Remove {} and its {k} run{}", crate::dialogs::button_object(&name, "airfoil"), plural(k)),
+            Box::new(|app: &mut App| app.remove_current_airfoil()),
+            Some((format!("Delete {k} run{}", plural(k)), Box::new(|app: &mut App| app.delete_runs_of_current_airfoil()))),
+        );
     }
 
     /// Records this frame's program changes as quiet ones.
@@ -1746,45 +1742,64 @@ impl App {
         }
     }
 
-    /// Delete runs: confirm, then remove the selected runs. Airfoils'
-    /// rows remove their airfoils with their runs.
+    /// Delete runs: confirm, then delete the selected runs. Where airfoils'
+    /// rows are selected, one question for all of them: delete their runs
+    /// and keep them (the default), or remove them with their runs.
     pub fn confirm_delete_runs(&mut self) {
         let k = self.projects.selected.len();
         if k == 0 || self.fitting() {
             return;
         }
         let removal = self.removal();
-        let (title, message, accept) = match removal.airfoils.as_slice() {
-            [] => (
-                // Singular for one, as "Remove airfoil" is.
+        let delete = |app: &mut App| app.delete_selected_runs();
+        let Some(&first) = removal.airfoils.first() else {
+            // Singular for one, as "Remove airfoil" is.
+            return self.ask_to_delete(
                 format!("Delete run{}", plural(k)),
                 format!("Delete {k} run{} from the project? Edit > Restore deleted runs brings them back.", plural(k)),
                 format!("Delete {k} run{}", plural(k)),
-            ),
-            // Every run of those airfoils goes, and what else is selected,
-            // said apart (Logbook detail 14.3); a long name gives way to
-            // its noun on the button.
-            airfoils => {
-                let name = self.projects.airfoil_name(airfoils[0]).to_string();
-                let (title, button) = match airfoils.len() {
-                    1 => ("Remove airfoil".to_string(), format!("Remove {}", crate::dialogs::button_object(&name, "airfoil"))),
-                    a => ("Remove airfoils".to_string(), format!("Remove {a} airfoils")),
-                };
-                (title, format!("Remove {} from the project? Edit > Restore deleted runs brings them back.", removal.words(&name)), button)
-            }
+                Box::new(delete),
+                None,
+            );
         };
+        // A long name gives way to its noun on the button.
+        let name = self.projects.airfoil_name(first).to_string();
+        let a = removal.airfoils.len();
+        let remove = match a {
+            1 => format!("Remove {}", crate::dialogs::button_object(&name, "airfoil")),
+            a => format!("Remove {a} airfoils"),
+        };
+        let remove_them = Box::new(|app: &mut App| app.remove_selected_airfoils());
+        let r = removal.runs();
+        if r == 0 {
+            // Airfoils without runs, and nothing else: no run to delete,
+            // so removing them is all there is to ask about.
+            let title = if a == 1 { "Remove airfoil" } else { "Remove airfoils" };
+            let message = format!("Remove {} from the project? Edit > Restore deleted runs brings them back.", removal.words(&name));
+            return self.ask_to_delete(title.into(), message, remove, remove_them, None);
+        }
+        // What else is selected is said apart (Logbook detail 14.3).
+        let title = if a == 1 { "Delete runs or airfoil" } else { "Delete runs or airfoils" };
+        let message = format!("{} Edit > Restore deleted runs brings them back.", removal.question(&name));
+        self.ask_to_delete(title.into(), message, format!("Delete {r} run{}", plural(r)), Box::new(delete), Some((remove, remove_them)));
+    }
+
+    /// The question before rows are deleted: `accept`, the default, does
+    /// `then`; the `other` button, destructive too, does its own action.
+    fn ask_to_delete(&mut self, title: String, message: String, accept: String, then: Box<dyn FnOnce(&mut App)>, other: Option<(String, Box<dyn FnOnce(&mut App)>)>) {
+        let (other, otherwise) = other.map_or((None, None), |(label, action)| (Some(label), Some(action)));
         self.dialog = Some(Dialog::Confirm(crate::dialogs::Confirm {
             title,
             message,
             accept,
             destructive: true,
-            other: None,
-            other_destructive: false,
-            otherwise: None,
+            other_destructive: other.is_some(),
+            other,
+            otherwise,
             save_first: false,
             default: crate::dialogs::Choice::Accept,
             cancelled: String::new(),
-            then: Box::new(|app: &mut App| app.delete_selected_runs()),
+            then,
         }));
     }
 }
