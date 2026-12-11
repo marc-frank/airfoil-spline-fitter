@@ -369,8 +369,9 @@ pub fn openable(path: &Path) -> bool {
 }
 
 impl App {
-    /// The side bar's Open: any file the app opens, an airfoil or a
-    /// project (the menu's entries each ask for one kind); several
+    /// The side bar's Open, Ctrl+O and the empty window's first button:
+    /// any file the app opens, an airfoil or a project, as their labels
+    /// say (the menu's entries each ask for one kind); several
     /// airfoils wait in the load window together, a project opens alone.
     pub fn on_open(&mut self) {
         if self.fitting() {

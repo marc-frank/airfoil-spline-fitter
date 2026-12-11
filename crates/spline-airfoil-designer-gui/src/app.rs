@@ -743,7 +743,7 @@ impl App {
             self.on_new_naca();
         }
         if pressed(ctrl(Key::O)) {
-            self.on_open_airfoil();
+            self.on_open();
         }
         // Ctrl+S and Ctrl+Shift+S save, also from a field being typed in:
         // the field gives up the focus and its text is committed first, as

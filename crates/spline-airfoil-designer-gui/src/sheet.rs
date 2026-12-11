@@ -999,7 +999,7 @@ impl App {
         ui.label(RichText::new(INVITATION).size(typeface::DISPLAY).color(p.ink));
         ui.add_space(size::INSET - size::CONTROL_GAP);
         if widgets::key_button(&mut ui, &p, "Open an airfoil or a project", "Ctrl+O", width).clicked() {
-            self.on_open_airfoil();
+            self.on_open();
         }
         if widgets::key_button(&mut ui, &p, "Paste coordinates", "Ctrl+V", width).clicked() {
             self.on_paste();
