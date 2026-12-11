@@ -67,6 +67,8 @@ or [open it in the browser](https://marc-frank.github.io/SplineAirfoilDesigner/)
 Up to 0.2.1 the app was called Airfoil Spline Fitter. The new version
 starts with its settings, and the `.msi` and the `.deb` replace the old
 installed one; an old `.exe`, AppImage or macOS app can simply be deleted.
+Projects are now saved as `.splineairfoil`; the `.asfproj` files of the
+old app open as they are.
 
 The downloads are not signed. On Windows, SmartScreen may warn: choose
 More info > Run anyway. On macOS, open the app the first time with
@@ -108,7 +110,7 @@ The toolchain, the ignored tests, the packages and the browser build are in
 - [Guide](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/docs/guide.md): what the app does, feature by feature
 - [Building](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/docs/building.md): toolchain, tests, packages and releases
 - [Browser](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/docs/browser.md): what the browser version can and cannot do
-- [File formats](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/docs/file-formats.md): `.spline.dat` and `.asfproj`
+- [File formats](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/docs/file-formats.md): `.spline.dat` and `.splineairfoil` (`.asfproj`)
 - [Python API](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/crates/bspline-varpro-py/README.md): the `bspline_varpro` module
 - [Specification](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/docs/spec.md): every rule, constant and message
 - [Design language](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/docs/design-language.md): the Logbook look of the window

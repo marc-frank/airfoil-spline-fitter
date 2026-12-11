@@ -739,7 +739,7 @@ never from content. The least window is 880 x 420 (`MIN_WINDOW`).
   a fit runs or when a drop would open nothing) and one Base ink line
   centred on the sheet on a level-1 box: "Drop to open e387.dat", "Drop
   to open 12 airfoils", "Drop to open the airfoils in uiuc", "Drop to
-  open 3 files: the project, library.asfproj, opens alone", "Cancel the fit (Esc) to
+  open 3 files: the project, library.splineairfoil, opens alone", "Cancel the fit (Esc) to
   open files", or the type refused ("Cannot open .txt files. ..."). A
   drop is never ignored silently: refused, the status line says why.
 - **Progress has one home, the Fit area.** The status line announces a job
@@ -768,8 +768,8 @@ never from content. The least window is 880 x 420 (`MIN_WINDOW`).
   gives a line per message, its time, kind and text tab separated.
 - **What it says**: an action and its result use the same words, the
   verb then its object, no colon after the verb: "Created naca2412: 161
-  points in 2 sections of 81", "Opened library.asfproj with 3 airfoils
-  and 120 runs", "Saved C:\data\e387.asfproj", "Could not copy the fit
+  points in 2 sections of 81", "Opened library.splineairfoil with 3
+  airfoils and 120 runs", "Saved C:\data\e387.splineairfoil", "Could not copy the fit
   report: ...". What the import of an older project changed lands in the
   message log one line each. The library's words for a setting the
   column keeps ("num_sections must be >= 1") are said as the column says
@@ -777,8 +777,8 @@ never from content. The least window is 880 x 420 (`MIN_WINDOW`).
 - **Wording**: one-line statuses have no final period; messages of more
   than one sentence end each with one. A name comes first and the error
   after it in lower case where its first word is a plain word
-  (`messages::lower_first`): "Cannot open library.asfproj: the file is
-  not a project file".
+  (`messages::lower_first`): "Cannot open library.splineairfoil: the
+  file is not a project file".
 
 ### Notices and adjustment notes (`report.rs`, `sheet.rs`, `settings.rs`)
 
@@ -1399,18 +1399,19 @@ The design's section 7.7. Every dialog is built from one kit:
   1.5 border, ink, or alert on a destructive one. Destructive ones
   (delete, remove, replace, convert, Don't save) are alert, the alert
   tint under the pointer. A label names the action and its object
-  ("Delete 3 runs", "Remove e387 and its 4 runs", "Replace
-  library.asfproj", "Create NACA 2412"), its noun where the name is
-  longer than 16 characters ("Save project"). One exception, as the
-  design's section 7.7 names it: "Don't save" stands beside "Save
-  library.asfproj", which names the project for both. A label that
+  ("Delete 3 runs", "Remove e387 and its 4 runs", "Convert
+  python.asfproj", "Create NACA 2412"), its noun where the name is
+  longer than 16 characters ("Save project" for library.splineairfoil,
+  "Replace file"). One exception, as the design's section 7.7 names it:
+  "Don't save" stands beside "Save wing.asfproj" (or "Save project"),
+  which names the project for both. A label that
   changes keeps the width of its longest form. Not available, a button
   says why in Micro pencil over the buttons and in its tooltip, in a few
   words; what is wrong is said once, under the form.
 - **Long text.** Sentences wrap. On one line a path is cut from the left
   at a separator ("…\Temp\airfoils\uiuc"), a file name in the middle,
   keeping its extension and the last 8 characters of its stem
-  ("Reading airfoil_libr…26_final.asfproj"); the whole is in the
+  ("Reading airfoil_libr…26_final.splineairfoil"); the whole is in the
   tooltip.
 - **Keys.** The first control takes the focus (a question without a form
   gives it to its default button) and shows the focus (a field by its
@@ -1441,7 +1442,7 @@ The design's section 7.7. Every dialog is built from one kit:
 | Open airfoil, Paste airfoil (the load window) | 640 | every airfoil read alone (opened, dropped, pasted) waits here, several read together in Open airfoils below: what was read ("e387.dat holds 61 points, written with 5 decimals."), the preview of the points where they load (as tall as the window leaves, 104 to 280; x/c and y/c only at unit chord and level), Points with the checkboxes "Normalize to unit chord" and "Align the chord with the x axis" (the user's last choice, off at first) and a note on the chord that loads ("The chord is 250 long and level."); Load, Cancel. Normalize takes the keys first; Enter on a checkbox loads |
 | Open airfoils (the load window for several files) | 876 | several files opened together (Open airfoil, Open folder of airfoils, a drop): at the left the list of them, 224 wide (`size::LOAD_LIST`) and as tall as the tallest column shown beside it, its head on the frame in Base Bold ink ("File", "Points", "Mistakes", as the mistakes table's), a row of 22 per file with its name (cut in the middle), its points and the count of its mistakes in alert where it has any (alert there only), "Not read" in pencil for a file that could not be read, banded in threes, the selected row in the selection fill, a rule round it; the list takes the keys first (Up, Down, Page Up, Page Down, Home, End). Beside it the file selected as the load window shows one (what was read, or its mistakes table with its own checks, the preview), or why it was not read ("No coordinates in c.dat: ... It is not loaded; the other files are."); Points with the two checkboxes, which place every file; Load {n} airfoils (default; not available where none was read: "None of the files could be read"), Cancel. Enter loads, also on a checkbox |
 | Mistakes in the airfoil file | 640 | the load window where the reader found mistakes: the file as subject, the table (x and y right-aligned with the file's decimals, the head on the frame in Base Bold ink, as the log's) above the preview, which rings the points the checked corrections remove; Load corrected, Load as read, Cancel |
-| Open and save | 380 | "Reading library.asfproj", a bar with its percentage (99% at most until done), what Cancel leaves |
+| Open and save | 380 | "Reading library.splineairfoil", a bar with its percentage (99% at most until done), what Cancel leaves |
 | Update (the desktop) | 560 | what changed, the download with its bar; a failure inside it with Try again and Open the release page |
 | About | 440 | the version (copied by the icon at the right, centred on the version line; its tooltip says what it copies), the one line, the licence, the source, the fonts and their licence |
 | Keyboard shortcuts | 560 | every key, grouped by where it works (`keys.rs`), with a field that finds a key or an action; a test keeps it in step with the menus |

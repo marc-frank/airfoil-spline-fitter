@@ -29,8 +29,8 @@ What SplineAirfoilDesigner does, feature by feature. The
 - **Plots**: knots, a curvature comb (κ to d³κ/ds³) and the deviation of every
   point magnified along the normal with the tolerance band, live while a fit
   runs; convergence; and a comparison of the project's runs along any column.
-- **Projects**: every fit is kept as a run in an `.asfproj` file (standard
-  JSON), each refit of a tolerance search too; the explorer filters, sorts
+- **Projects**: every fit is kept as a run in a `.splineairfoil` file
+  (standard JSON; the `.asfproj` files of Airfoil Spline Fitter open too), each refit of a tolerance search too; the explorer filters, sorts
   and lays out the runs as rows, as columns or as a chart, and applies a run's settings. A project holds any
   number of airfoils: each one opened joins it, and the runs of all of them
   compare in one table, which File > Export runs as Parquet writes as a data
