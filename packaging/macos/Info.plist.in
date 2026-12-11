@@ -39,10 +39,12 @@
   <true/>
   <!-- Projects: .splineairfoil, what projects are saved as, and .asfproj, what the versions named
        Airfoil Spline Fitter (0.2.1 and before) saved. The content is the same (JSON), so both are
-       one type, which the app declares and opens. Finder hands the file over as an Apple Event,
-       not on the command line, and the app does not take that event yet (it needs an
-       NSApplicationDelegate with application:openURLs:, set before launching finishes): until it
-       does, opening a project from Finder starts the app without the project. -->
+       one type, which the app declares. It does not claim the type as its documents
+       (CFBundleDocumentTypes) yet: Finder hands a file over as an Apple Event, not on the command
+       line, and the app does not take that event (it needs an NSApplicationDelegate with
+       application:openURLs:, set before launching finishes), so Finder would start it without the
+       project, or with an alert that it cannot open the format. Add the document type together
+       with that handler. -->
   <key>UTExportedTypeDeclarations</key>
   <array>
     <dict>
@@ -67,21 +69,6 @@
           <string>application/x-splineairfoil</string>
         </array>
       </dict>
-    </dict>
-  </array>
-  <key>CFBundleDocumentTypes</key>
-  <array>
-    <dict>
-      <key>CFBundleTypeName</key>
-      <string>SplineAirfoilDesigner project</string>
-      <key>CFBundleTypeRole</key>
-      <string>Editor</string>
-      <key>LSHandlerRank</key>
-      <string>Owner</string>
-      <key>LSItemContentTypes</key>
-      <array>
-        <string>@BUNDLE_ID@.project</string>
-      </array>
     </dict>
   </array>
 </dict>

@@ -108,8 +108,8 @@ hdiutil attach -readonly -nobrowse -mountpoint "$MNT" "$DMG"
 test -L "$MNT/Applications"
 plutil -lint "$MNT/$APP_NAME.app/Contents/Info.plist"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$MNT/$APP_NAME.app/Contents/Info.plist")" = "$BUNDLE_ID"
-# The project file type the app declares and opens.
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes:0:LSItemContentTypes:0' "$MNT/$APP_NAME.app/Contents/Info.plist")" = "$BUNDLE_ID.project"
+# The project file type the app declares (not yet as its documents: see Info.plist.in).
+test "$(/usr/libexec/PlistBuddy -c 'Print :UTExportedTypeDeclarations:0:UTTypeIdentifier' "$MNT/$APP_NAME.app/Contents/Info.plist")" = "$BUNDLE_ID.project"
 test -s "$MNT/$APP_NAME.app/Contents/Resources/AppIcon.icns"
 test -s "$MNT/$APP_NAME.app/Contents/Resources/OFL-B612.txt"
 case "$ARCH" in universal) WANT=(arm64 x86_64) ;; aarch64) WANT=(arm64) ;; *) WANT=(x86_64) ;; esac

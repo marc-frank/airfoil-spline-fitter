@@ -43,8 +43,11 @@ Projects are saved as `.splineairfoil`. Up to 0.2.1, when the app was
 called Airfoil Spline Fitter, they were saved as `.asfproj`: the content is
 the same, and those files open as they are. Save writes a project back to
 the file it was opened from, `.asfproj` included; Save as proposes the same
-name with `.splineairfoil`. The installers register both extensions for
-the app.
+name with `.splineairfoil`. The Windows and Linux installers register both
+extensions for the app, so a project opens from the file manager. The
+macOS app declares the file type but does not yet open a project from
+Finder: open it from the app (File > Open project) or drop it on the
+window.
 
 Release 0.2 and the Python version do not open format 3 files and say to
 update. Saving over a file of format 1 or 2 asks first: Convert, Save as...
