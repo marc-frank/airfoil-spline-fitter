@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The project file type (shared-mime-info), installed to share/mime/packages/ by package.sh
+     (and by AppRun for the AppImage). .splineairfoil is what projects are saved as; .asfproj is
+     what the versions named Airfoil Spline Fitter (0.2.1 and before) saved. The content is the
+     same JSON, so both are one type, which SplineAirfoilDesigner.desktop opens. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-splineairfoil">
+    <comment>SplineAirfoilDesigner project</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.splineairfoil"/>
+    <glob pattern="*.asfproj"/>
+  </mime-type>
+</mime-info>

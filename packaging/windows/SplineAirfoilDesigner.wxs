@@ -7,7 +7,8 @@
 
   Per-machine install with a setup wizard: Welcome, install folder (Program Files\SplineAirfoilDesigner
   by default; an update keeps the installed folder and skips this page), Ready, progress, and a
-  Finish page with a ticked "Launch" box. Installs a Start menu shortcut and the licence.
+  Finish page with a ticked "Launch" box. Installs a Start menu shortcut and the licence, and
+  opens project files (.splineairfoil, and .asfproj of the versions before the rename) in the app.
   `msiexec /qn` installs silently.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
@@ -90,6 +91,18 @@
               Description="B-spline fitting of airfoil coordinates" WorkingDirectory="INSTALLFOLDER" Advertise="no" />
         </File>
         <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\SplineAirfoilDesigner.exe" Value="[#AppExe]" Type="string" />
+        <!-- Projects open in the app from Explorer: .splineairfoil, what projects are saved as, and
+             .asfproj, what the versions named Airfoil Spline Fitter (0.2.1 and before) saved. The
+             content is the same, so both are one file type. The MIME type names one extension in
+             Windows' MIME database, the one projects are saved with. The app opens the file it is
+             started with (main.rs). -->
+        <ProgId Id="SplineAirfoilDesigner.Project" Description="SplineAirfoilDesigner project" Icon="AppExe" IconIndex="0" Advertise="no">
+          <Extension Id="splineairfoil" ContentType="application/x-splineairfoil">
+            <Verb Id="open" Command="Open" TargetFile="AppExe" Argument="&quot;%1&quot;" />
+          </Extension>
+          <!-- Its command is the file type's, written once with the extension above. -->
+          <Extension Id="asfproj" />
+        </ProgId>
         <RegistryValue Root="HKLM" Key="Software\SplineAirfoilDesigner" Name="InstallDir" Value="[INSTALLFOLDER]" Type="string" />
       </Component>
       <Component Id="Licence" Guid="403BEFA8-C4FA-4115-903C-970C10C5679B">

@@ -52,6 +52,8 @@ rm -rf "$WORK"
 install -Dm755 "$BIN/$BIN_NAME" "$STAGE/usr/bin/$BIN_NAME"
 strip "$STAGE/usr/bin/$BIN_NAME" 2>/dev/null || true
 install -Dm644 "$HERE/$APP_ID.desktop" "$STAGE/usr/share/applications/$APP_ID.desktop"
+# The project file type (.splineairfoil, and .asfproj of the versions before the rename).
+install -Dm644 "$HERE/$APP_ID.xml" "$STAGE/usr/share/mime/packages/$APP_ID.xml"
 install -Dm644 "$ICON_PNG" "$STAGE/usr/share/icons/hicolor/512x512/apps/$APP_ID.png"
 CONVERT="$(command -v magick || command -v convert || true)"
 if [ -n "$CONVERT" ]; then

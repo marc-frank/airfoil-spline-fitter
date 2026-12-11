@@ -4,7 +4,8 @@
 # On Wayland the compositor finds a window's icon through its app_id (SplineAirfoilDesigner) and an
 # installed .desktop file of that name. An AppImage installs nothing, so best-effort desktop
 # integration: install the .desktop entry (Exec pointing at this AppImage) and the icons into
-# $XDG_DATA_HOME, then launch. Only an entry this script wrote (marked X-SplineAirfoilDesigner-Generated)
+# $XDG_DATA_HOME, with the project file type (.splineairfoil, .asfproj) so that projects open in
+# it, then launch. Only an entry this script wrote (marked X-SplineAirfoilDesigner-Generated)
 # is ever replaced, so a user-edited entry survives. Every failure here leaves the launch
 # untouched. Opt out with SPLINE_AIRFOIL_DESIGNER_NO_DESKTOP_INTEGRATION=1 (or the variable of the
 # versions named Airfoil Spline Fitter, SPLINE_FITTER_NO_DESKTOP_INTEGRATION, when the new one is
@@ -59,12 +60,21 @@ integrate() {
     command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f "$icons" 2>/dev/null
   fi
 
+  # The project file type: the desktop entry below opens it.
+  src_mime="$APPDIR/usr/share/mime/packages/$DESK_ID.xml"
+  mime="$data/mime"
+  if [ -f "$src_mime" ] && ! cmp -s "$src_mime" "$mime/packages/$DESK_ID.xml"; then
+    if mkdir -p "$mime/packages" 2>/dev/null && cp "$src_mime" "$mime/packages/$DESK_ID.xml" 2>/dev/null; then
+      command -v update-mime-database >/dev/null 2>&1 && update-mime-database "$mime" >/dev/null 2>&1
+    fi
+  fi
+
   mkdir -p "$apps" 2>/dev/null || return 0
   target="$apps/$DESK_ID.desktop"
   if [ ! -f "$target" ] || grep -q "^$DESK_MARKER\$" "$target" 2>/dev/null; then
     tmp="$apps/.$DESK_ID.tmp.$$"
     esc="$(printf '%s' "$appimage" | sed 's/[\\&|]/\\&/g')"
-    if { sed -e "s|^Exec=.*|Exec=\"$esc\"|" -e '/^TryExec=/d' "$src_desktop" 2>/dev/null; printf '%s\n' "$DESK_MARKER"; } >"$tmp"; then
+    if { sed -e "s|^Exec=.*|Exec=\"$esc\" %F|" -e '/^TryExec=/d' "$src_desktop" 2>/dev/null; printf '%s\n' "$DESK_MARKER"; } >"$tmp"; then
       if cmp -s "$tmp" "$target"; then
         rm -f "$tmp"
       elif mv -f "$tmp" "$target" 2>/dev/null; then
