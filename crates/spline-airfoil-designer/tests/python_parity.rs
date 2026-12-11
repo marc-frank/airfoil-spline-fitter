@@ -183,7 +183,7 @@ fn projects_round_trip_with_python() {
     let again = reader.finish().unwrap();
     assert!(again.warnings.is_empty(), "{:?}", again.warnings);
     assert_eq!(again.project, ProjectFile { read_version: Some(FORMAT_VERSION.into()), ..project.clone() });
-    if let Some(path) = std::env::var_os("SPLINE_FITTER_PROJECT_OUT") {
+    if let Some(path) = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_PROJECT_OUT") {
         std::fs::write(path, bytes).unwrap();
     }
 }

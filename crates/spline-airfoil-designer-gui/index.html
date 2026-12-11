@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-  <title>Airfoil Spline Fitter</title>
+  <title>SplineAirfoilDesigner</title>
   <meta name="description" content="B-spline fitting of airfoil coordinates for CAD, in the browser: the fewest control points within a tolerance, exported to STEP, IGES or DXF.">
   <!-- The browser version of the app (packaging/web). Build: trunk build --release (from this folder). -->
-  <link data-trunk rel="rust" data-bin="spline-fitter" data-wasm-opt="s" />
+  <link data-trunk rel="rust" data-bin="SplineAirfoilDesigner" data-wasm-opt="s" />
   <!-- Fits run in this web worker (crates/spline-airfoil-designer-worker), so the page stays responsive. -->
   <link data-trunk rel="rust" href="../spline-airfoil-designer-worker/Cargo.toml" data-bin="fit-worker" data-type="worker" data-loader-shim data-wasm-opt="s" />
   <link data-trunk rel="copy-file" href="web/fs.js" />
@@ -33,11 +33,11 @@
 </head>
 <body>
   <canvas id="app"></canvas>
-  <div id="loading" role="status">Loading Airfoil Spline Fitter&hellip;</div>
+  <div id="loading" role="status">Loading SplineAirfoilDesigner&hellip;</div>
   <script>
     // Leaving with unsaved runs or a running fit: the browser asks first (the app sets the flag).
     addEventListener("beforeunload", (e) => {
-      if (window.splineFitterUnsaved) { e.preventDefault(); e.returnValue = ""; }
+      if (window.splineAirfoilDesignerUnsaved) { e.preventDefault(); e.returnValue = ""; }
     });
     if ("serviceWorker" in navigator) {
       addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));

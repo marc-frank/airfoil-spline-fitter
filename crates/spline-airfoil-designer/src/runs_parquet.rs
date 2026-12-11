@@ -381,20 +381,20 @@ mod tests {
         assert!(write(&measured, &order, Vec::new()).is_err());
     }
 
-    /// The library (`SPLINE_FITTER_LIBRARY`, read only): how long its
+    /// The library (`SPLINE_AIRFOIL_DESIGNER_LIBRARY`, read only): how long its
     /// table takes and how large it is, beside the log's text of the same
     /// cells (tab separated, as Copy writes it). The file goes to
-    /// `SPLINE_FITTER_PARQUET_OUT` (a folder), else a temporary one.
-    /// `SPLINE_FITTER_LIBRARY=<project> cargo test --release -p spline-airfoil-designer -- --ignored the_library_as_parquet --nocapture`.
+    /// `SPLINE_AIRFOIL_DESIGNER_PARQUET_OUT` (a folder), else a temporary one.
+    /// `SPLINE_AIRFOIL_DESIGNER_LIBRARY=<project> cargo test --release -p spline-airfoil-designer -- --ignored the_library_as_parquet --nocapture`.
     #[test]
-    #[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+    #[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
     fn the_library_as_parquet() {
-        let source = std::env::var_os("SPLINE_FITTER_LIBRARY").expect("SPLINE_FITTER_LIBRARY names no project file");
+        let source = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_LIBRARY").expect("SPLINE_AIRFOIL_DESIGNER_LIBRARY names no project file");
         let t = std::time::Instant::now();
         let project = crate::project::v3::open(std::fs::read(&source).unwrap()).unwrap().finish().unwrap().project;
         println!("Read {} runs in {:.2?}", project.runs.len(), t.elapsed());
         let temp = tempfile::tempdir().unwrap();
-        let dir = std::env::var_os("SPLINE_FITTER_PARQUET_OUT").map_or_else(|| temp.path().to_path_buf(), std::path::PathBuf::from);
+        let dir = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_PARQUET_OUT").map_or_else(|| temp.path().to_path_buf(), std::path::PathBuf::from);
         let path = dir.join("library_runs.parquet");
         let order = default_order();
         let t = std::time::Instant::now();

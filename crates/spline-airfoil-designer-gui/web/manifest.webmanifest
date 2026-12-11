@@ -1,6 +1,6 @@
 {
-  "name": "Airfoil Spline Fitter",
-  "short_name": "Spline Fitter",
+  "name": "SplineAirfoilDesigner",
+  "short_name": "SplineAirfoilDesigner",
   "description": "B-spline fitting of airfoil coordinates for CAD",
   "start_url": "./",
   "scope": "./",

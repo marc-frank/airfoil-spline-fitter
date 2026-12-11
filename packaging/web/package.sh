@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Build the browser version and zip it:  $DIST/airfoil-spline-fitter-<version>-web.zip
+# Build the browser version and zip it:  $DIST/SplineAirfoilDesigner-<version>-web.zip
 # Not part of a release (GitHub Pages hosts the site); for hosting it somewhere else.
 #
 # Usage: packaging/web/package.sh [--skip-build]
 #
 # Needs: trunk and the wasm32-unknown-unknown target. The zip holds a self-contained static site
-# in airfoil-spline-fitter-<version>-web/ that works from any URL path (public_url = "./" in Trunk.toml);
+# in SplineAirfoilDesigner-<version>-web/ that works from any URL path (public_url = "./" in Trunk.toml);
 # the Pages workflow (.github/workflows/pages.yml) publishes the same site on GitHub Pages.
 set -euo pipefail
 # shellcheck source=../env.sh

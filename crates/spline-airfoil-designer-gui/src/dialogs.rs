@@ -424,7 +424,7 @@ pub enum Dialog {
     Naca(Naca),
     Cad(CadChoice),
     PointsPerSide { value: usize },
-    /// About Airfoil Spline Fitter: whether its font licence is shown.
+    /// About SplineAirfoilDesigner: whether its font licence is shown.
     About { licence: bool },
     /// A project being read: how far it is, and Cancel.
     Opening(crate::actions::Opening),
@@ -489,7 +489,7 @@ pub const FONT_LICENCE: &str = include_str!("../assets/fonts/OFL-B612.txt");
 /// The app's one line, in the About window.
 pub const ABOUT_LINE: &str = "Fits exact B-splines to airfoil coordinates for CAD.";
 /// Where the source is.
-pub const SOURCE: &str = "https://github.com/marc-frank/airfoil-spline-fitter";
+pub const SOURCE: &str = "https://github.com/marc-frank/SplineAirfoilDesigner";
 
 /// Whether a dialog keeps the main window waiting (a modal one, over the
 /// scrim) or lets it be used (Preferences, Keyboard shortcuts).
@@ -2026,11 +2026,11 @@ fn naca_profile(ui: &mut Ui, p: &Palette, naca: &mut Naca, valid: bool) {
     ui.painter().add(egui::Shape::line(points, egui::Stroke::new(crate::theme::Line::Thin.width(), p.ink)));
 }
 
-/// About Airfoil Spline Fitter: the name, the version, the one line, the
+/// About SplineAirfoilDesigner: the name, the version, the one line, the
 /// licence, the source, and the embedded fonts with their licence; a copy
 /// icon at the right of the version line copies it.
 fn about_content(ui: &mut Ui, p: &Palette, licence: &mut bool) {
-    // Inside the main window the title, "About Airfoil Spline Fitter", is
+    // Inside the main window the title, "About SplineAirfoilDesigner", is
     // the first line and names it; in a window of its own the name is.
     if !ui.ctx().embed_viewports() {
         let name = RichText::new(spline_airfoil_designer::APP_NAME).font(crate::fonts::bold_id(typeface::TITLE)).color(p.ink);

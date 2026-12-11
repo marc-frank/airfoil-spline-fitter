@@ -21,12 +21,12 @@ use crate::widgets;
 
 /// The latest published release (GitHub's API; drafts and pre-releases are
 /// not it).
-const LATEST: &str = "https://api.github.com/repos/marc-frank/airfoil-spline-fitter/releases/latest";
+const LATEST: &str = "https://api.github.com/repos/marc-frank/SplineAirfoilDesigner/releases/latest";
 /// Where the files of a release are: none is downloaded from elsewhere.
-const FILES: &str = "https://github.com/marc-frank/airfoil-spline-fitter/releases/download/";
+const FILES: &str = "https://github.com/marc-frank/SplineAirfoilDesigner/releases/download/";
 /// The latest release as a page, for a copy of the app that no file of a
 /// release is for.
-const PAGE: &str = "https://github.com/marc-frank/airfoil-spline-fitter/releases/latest";
+const PAGE: &str = "https://github.com/marc-frank/SplineAirfoilDesigner/releases/latest";
 
 /// What a file of a release is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +112,7 @@ impl Build {
 /// folder it recorded in the registry is the program's.
 fn installed_on_windows(exe: &Path) -> bool {
     let Some(folder) = exe.parent() else { return false };
-    let asked = quiet("reg").args(["query", r"HKLM\Software\AirfoilSplineFitter", "/v", "InstallDir"]).output();
+    let asked = quiet("reg").args(["query", r"HKLM\Software\SplineAirfoilDesigner", "/v", "InstallDir"]).output();
     let Ok(output) = asked else { return false };
     recorded_folder(&String::from_utf8_lossy(&output.stdout)).is_some_and(|recorded| same_folder(&recorded, &folder.to_string_lossy()))
 }
@@ -735,9 +735,9 @@ mod tests {
             "prerelease": false,
             "body": "Line one.\r\n\r\n## Changes\r\n- **Corners** are joined.",
             "assets": [
-                file("airfoil-spline-fitter-9.9.9-windows-x64.exe", 12),
-                file("airfoil-spline-fitter-9.9.9-windows-x64.msi", 34),
-                file("airfoil-spline-fitter-9.9.9-linux-x86_64.AppImage", 56),
+                file("SplineAirfoilDesigner-9.9.9-windows-x64.exe", 12),
+                file("SplineAirfoilDesigner-9.9.9-windows-x64.msi", 34),
+                file("SplineAirfoilDesigner-9.9.9-linux-x86_64.AppImage", 56),
                 file("SHA256SUMS.txt", 7),
             ],
         })
@@ -769,13 +769,13 @@ mod tests {
         assert_eq!(release.version, "9.9.9");
         assert_eq!(release.notes, "Line one.\n\n## Changes\n- **Corners** are joined.");
         let file = release.file.expect("a file for Windows x64, installed");
-        assert_eq!((file.name.as_str(), file.size, file.kind), ("airfoil-spline-fitter-9.9.9-windows-x64.msi", 34, Kind::Msi));
-        assert_eq!(file.url, format!("{FILES}v9.9.9/airfoil-spline-fitter-9.9.9-windows-x64.msi"));
+        assert_eq!((file.name.as_str(), file.size, file.kind), ("SplineAirfoilDesigner-9.9.9-windows-x64.msi", 34, Kind::Msi));
+        assert_eq!(file.url, format!("{FILES}v9.9.9/SplineAirfoilDesigner-9.9.9-windows-x64.msi"));
         // Each copy its own file; none where the release has none for it.
         let of = |build: Build| newer_release(&answer("v9.9.9"), "0.2.0", Some(build)).unwrap().unwrap().file.map(|f| f.name);
-        assert_eq!(of(Build { kind: Kind::Exe, ..WINDOWS }).as_deref(), Some("airfoil-spline-fitter-9.9.9-windows-x64.exe"));
+        assert_eq!(of(Build { kind: Kind::Exe, ..WINDOWS }).as_deref(), Some("SplineAirfoilDesigner-9.9.9-windows-x64.exe"));
         let linux = Build { kind: Kind::AppImage, system: "linux", arch: "x86_64" };
-        assert_eq!(of(linux).as_deref(), Some("airfoil-spline-fitter-9.9.9-linux-x86_64.AppImage"));
+        assert_eq!(of(linux).as_deref(), Some("SplineAirfoilDesigner-9.9.9-linux-x86_64.AppImage"));
         assert_eq!(of(Build { kind: Kind::Deb, ..linux }), None);
         assert_eq!(of(Build { kind: Kind::Dmg, system: "macos", arch: "universal" }), None);
         assert_eq!(newer_release(&answer("v9.9.9"), "0.2.0", None).unwrap().unwrap().file, None);
@@ -795,17 +795,17 @@ mod tests {
     fn a_file_from_elsewhere_is_not_taken() {
         let elsewhere = answer("v9.9.9").replace(FILES, "https://example.com/releases/download/");
         assert_eq!(newer_release(&elsewhere, "0.2.0", Some(WINDOWS)).unwrap().unwrap().file, None);
-        let path = answer("v9.9.9").replace("\"name\":\"airfoil", "\"name\":\"../airfoil");
+        let path = answer("v9.9.9").replace("\"name\":\"SplineAirfoilDesigner", "\"name\":\"../SplineAirfoilDesigner");
         assert_eq!(newer_release(&path, "0.2.0", Some(WINDOWS)).unwrap().unwrap().file, None);
     }
 
     #[test]
     fn the_installed_folder_is_read_from_the_registry() {
-        let printed = "\r\nHKEY_LOCAL_MACHINE\\Software\\AirfoilSplineFitter\r\n    InstallDir    REG_SZ    C:\\Program Files\\Airfoil Spline Fitter\\\r\n\r\n";
+        let printed = "\r\nHKEY_LOCAL_MACHINE\\Software\\SplineAirfoilDesigner\r\n    InstallDir    REG_SZ    C:\\Program Files\\SplineAirfoilDesigner\\\r\n\r\n";
         let folder = recorded_folder(printed).unwrap();
-        assert_eq!(folder, "C:\\Program Files\\Airfoil Spline Fitter\\");
-        assert!(same_folder(&folder, "c:/program files/Airfoil Spline Fitter"));
-        assert!(same_folder(&folder, r"\\?\C:\Program Files\Airfoil Spline Fitter"));
+        assert_eq!(folder, "C:\\Program Files\\SplineAirfoilDesigner\\");
+        assert!(same_folder(&folder, "c:/program files/SplineAirfoilDesigner"));
+        assert!(same_folder(&folder, r"\\?\C:\Program Files\SplineAirfoilDesigner"));
         assert!(!same_folder(&folder, r"C:\Users\someone\Downloads"));
         assert_eq!(recorded_folder("ERROR: The system was unable to find the specified registry key or value."), None);
     }

@@ -1,7 +1,7 @@
 //! The import of files of formats 1 and 2: the Python app's project, a file
 //! of format 2 with what the import repairs, a corner cut of format 1.2, a
 //! cut the file does not tell, reading in steps, and the user's own files
-//! (ignored: they are named by SPLINE_FITTER_LIBRARY and SPLINE_FITTER_AG25).
+//! (ignored: they are named by SPLINE_AIRFOIL_DESIGNER_LIBRARY and SPLINE_AIRFOIL_DESIGNER_AG25).
 
 use std::time::Instant;
 
@@ -563,24 +563,24 @@ fn numbers_taken_or_too_large_are_given_anew() {
     );
 }
 
-/// The user's airfoil library, the file SPLINE_FITTER_LIBRARY names (or
+/// The user's airfoil library, the file SPLINE_AIRFOIL_DESIGNER_LIBRARY names (or
 /// its tolerance companion), is imported whole ([`imported_whole`]),
 /// without a warning, every run on the cut its airfoil kept.
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
 fn a_real_project_is_imported_whole() {
-    imported_whole("SPLINE_FITTER_LIBRARY", false, |runs| [runs, 0, 0]);
+    imported_whole("SPLINE_AIRFOIL_DESIGNER_LIBRARY", false, |runs| [runs, 0, 0]);
 }
 
-/// The user's AG 25 project, the file SPLINE_FITTER_AG25 names, is imported
+/// The user's AG 25 project, the file SPLINE_AIRFOIL_DESIGNER_AG25 names, is imported
 /// whole ([`imported_whole`]); its runs of retired optimizers are said so by
 /// the reader of before, as they always were, and nothing else is. Its
 /// runs of two sections are on the cut the airfoil kept, its 195 runs of
 /// one section on the cut their settings make.
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_AG25 names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_AG25 names"]
 fn the_ag_25_project_is_imported_whole() {
-    imported_whole("SPLINE_FITTER_AG25", true, |_| [976, 195, 0]);
+    imported_whole("SPLINE_AIRFOIL_DESIGNER_AG25", true, |_| [976, 195, 0]);
 }
 
 /// The one warning of the reader of before that an import of the user's

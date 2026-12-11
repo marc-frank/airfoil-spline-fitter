@@ -8,10 +8,10 @@ use chrono::{DateTime, Local};
 
 use crate::formatting::sanitize_filename;
 
-/// The log folder: `SPLINE_FITTER_LOG_DIR` when set and non-empty; logs
+/// The log folder: `SPLINE_AIRFOIL_DESIGNER_LOG_DIR` when set and non-empty; logs
 /// are opt-in, so without it no file is written.
 pub fn default_log_dir() -> Option<PathBuf> {
-    std::env::var_os("SPLINE_FITTER_LOG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from)
+    std::env::var_os("SPLINE_AIRFOIL_DESIGNER_LOG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from)
 }
 
 #[derive(Debug, Clone, Copy)]

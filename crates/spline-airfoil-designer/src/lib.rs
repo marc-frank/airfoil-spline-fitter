@@ -25,7 +25,7 @@ pub use bspline_varpro::{BSpline, Error, Result, Vec2};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The application's window title and product name.
-pub const APP_NAME: &str = "Airfoil Spline Fitter";
+pub const APP_NAME: &str = "SplineAirfoilDesigner";
 
 /// Return early with an [`Error`] built from a format string.
 macro_rules! bail {

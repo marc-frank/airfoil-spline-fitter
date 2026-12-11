@@ -3,18 +3,18 @@
 //! profile zoomed, and while fits add runs (a single fit's end, a sweep, a
 //! tolerance search, Fit the selected airfoils), with the named spans of
 //! `crate::perf`.
-//! Ignored by default; they read the project that SPLINE_FITTER_LIBRARY
+//! Ignored by default; they read the project that SPLINE_AIRFOIL_DESIGNER_LIBRARY
 //! names (the 12,407-run library) from a temporary copy:
 //!
-//! SPLINE_FITTER_LIBRARY=<project> cargo test -p spline-airfoil-designer-gui --release
-//! --bin spline-fitter perf_ -- --ignored --nocapture --test-threads 1
+//! SPLINE_AIRFOIL_DESIGNER_LIBRARY=<project> cargo test -p spline-airfoil-designer-gui --release
+//! --bin SplineAirfoilDesigner perf_ -- --ignored --nocapture --test-threads 1
 //!
-//! `--bin spline-fitter` builds the tests of the window only. Each frame
+//! `--bin SplineAirfoilDesigner` builds the tests of the window only. Each frame
 //! records the harness step (egui's pass with `App::logic` and `App::ui`),
 //! `App::ui` alone (the "frame" span) and the tessellation of the frame's
 //! shapes, which eframe does on the UI thread after `App::ui`; the GPU's
 //! drawing is not measured. Input comes at about 60 frames a second, as a
-//! wheel keeps a real window busy. SPLINE_FITTER_PERF_OUT names a file the
+//! wheel keeps a real window busy. SPLINE_AIRFOIL_DESIGNER_PERF_OUT names a file the
 //! summaries are appended to.
 
 use std::time::{Duration, Instant};
@@ -181,7 +181,7 @@ fn settle(h: &mut Harness<'static, App>, frames: usize) {
 /// the measuring of what its runs lack, waited for.
 fn open_library(h: &mut Harness<'static, App>, dir: &tempfile::TempDir) -> String {
     use crate::dialogs::Dialog;
-    let source = std::env::var_os("SPLINE_FITTER_LIBRARY").expect("SPLINE_FITTER_LIBRARY names the library project");
+    let source = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_LIBRARY").expect("SPLINE_AIRFOIL_DESIGNER_LIBRARY names the library project");
     let path = dir.path().join(std::path::Path::new(&source).file_name().unwrap());
     std::fs::copy(&source, &path).unwrap();
     h.state_mut().set_theme(Some(crate::theme::ThemeMode::Light), Some(0));
@@ -223,7 +223,7 @@ fn open_library(h: &mut Harness<'static, App>, dir: &tempfile::TempDir) -> Strin
 }
 
 fn report(text: &str) {
-    if let Some(path) = std::env::var_os("SPLINE_FITTER_PERF_OUT") {
+    if let Some(path) = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_PERF_OUT") {
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
         file.write_all(text.as_bytes()).unwrap();
@@ -234,7 +234,7 @@ fn report(text: &str) {
 /// a run added as a single fit's end adds it, five times; the log's own
 /// actions (a filter character typed and cleared, a sort, a run selected).
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
 fn perf_no_fit() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness();
@@ -338,7 +338,7 @@ fn run_to_end(h: &mut Harness<'static, App>, act: fn(&mut Harness<'static, App>,
 /// each live preview setting, the log scrolled all the while (and at
 /// Moderate, the profile zoomed instead).
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
 fn perf_sweep() {
     let mut out = String::new();
     let cases: [(LiveMode, &str, fn(&mut Harness<'static, App>, usize)); 4] = [
@@ -363,7 +363,7 @@ fn perf_sweep() {
 /// A tolerance search (2e-5 from 8 control points) at Minimal and
 /// Detailed, the log scrolled all the while; its end adds every fit.
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
 fn perf_tolerance_search() {
     let mut out = String::new();
     for mode in [LiveMode::Minimal, LiveMode::Detailed] {
@@ -391,7 +391,7 @@ fn perf_tolerance_search() {
 /// Fit the selected airfoils over twelve of the library at Minimal, the
 /// log's rows scrolled all the while; then in its Chart view.
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
 fn perf_fit_selected_airfoils() {
     let mut out = String::new();
     for (view, name) in [(0, "rows, scroll the log"), (2, "chart")] {

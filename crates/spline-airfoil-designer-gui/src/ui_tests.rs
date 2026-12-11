@@ -60,9 +60,9 @@ fn read_project(path: &std::path::Path) -> ProjectFile {
     spline_airfoil_designer::project::v3::open(std::fs::read(path).unwrap()).unwrap().finish().unwrap().project
 }
 
-/// Saves a screenshot when `SPLINE_FITTER_SHOTS` names a folder.
+/// Saves a screenshot when `SPLINE_AIRFOIL_DESIGNER_SHOTS` names a folder.
 fn shot(h: &mut Harness<'static, App>, name: &str) {
-    if let Some(dir) = std::env::var_os("SPLINE_FITTER_SHOTS") {
+    if let Some(dir) = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_SHOTS") {
         let image = h.render().expect("the window renders");
         std::fs::create_dir_all(&dir).unwrap();
         image.save(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
@@ -715,8 +715,8 @@ fn a_newer_release_is_offered_in_the_menu_bar() {
 
     let notes = "The second release.\n\n## Which file\n\n| Your computer | File |\n| --- | --- |\n| Windows | `windows-x64.msi` to install it |\n\n## Changes\n\n- **Corners are joined with G0.** A junction on a corner.\n- Sections can be Bézier curves.";
     let file = ReleaseFile {
-        name: "airfoil-spline-fitter-9.9.9-windows-x64.msi".into(),
-        url: "https://github.com/marc-frank/airfoil-spline-fitter/releases/download/v9.9.9/airfoil-spline-fitter-9.9.9-windows-x64.msi".into(),
+        name: "SplineAirfoilDesigner-9.9.9-windows-x64.msi".into(),
+        url: "https://github.com/marc-frank/SplineAirfoilDesigner/releases/download/v9.9.9/SplineAirfoilDesigner-9.9.9-windows-x64.msi".into(),
         size: 4_700_000,
         kind: Kind::Msi,
     };
@@ -733,7 +733,7 @@ fn a_newer_release_is_offered_in_the_menu_bar() {
     h.get_by_label("Update to 9.9.9").click();
     h.run_steps(3);
     assert!(matches!(h.state().dialog, Some(Dialog::Update(_))));
-    let said = format!("Airfoil Spline Fitter 9.9.9 is available. This is {}.", spline_airfoil_designer::VERSION);
+    let said = format!("SplineAirfoilDesigner 9.9.9 is available. This is {}.", spline_airfoil_designer::VERSION);
     assert!(h.query_by_label(&said).is_some());
     // The notes as a document: paragraphs, a table, list items.
     for text in ["The second release.", "Your computer", "Sections can be Bézier curves."] {
@@ -1515,13 +1515,13 @@ fn the_mistakes_preview_shows_what_loads_and_zooms_to_each_mistake() {
 }
 
 /// The same for every file of a folder of airfoils that holds mistakes:
-/// `SPLINE_FITTER_AIRFOILS=<folder> cargo test -- --ignored every_mistake_of_a_library`.
-/// (SPLINE_FITTER_LIBRARY names the library's project file, which the
+/// `SPLINE_AIRFOIL_DESIGNER_AIRFOILS=<folder> cargo test -- --ignored every_mistake_of_a_library`.
+/// (SPLINE_AIRFOIL_DESIGNER_LIBRARY names the library's project file, which the
 /// tests of projects read.)
 #[test]
 #[ignore = "reads a folder of airfoil files"]
 fn the_zoom_shows_every_mistake_of_a_library() {
-    let Some(dir) = std::env::var_os("SPLINE_FITTER_AIRFOILS") else { panic!("SPLINE_FITTER_AIRFOILS names no folder") };
+    let Some(dir) = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_AIRFOILS") else { panic!("SPLINE_AIRFOIL_DESIGNER_AIRFOILS names no folder") };
     let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "dat")).collect();
     names.sort();
     let mut h = harness();
@@ -4155,8 +4155,8 @@ fn three_airfoils_in(h: &mut Harness<'static, App>) -> Vec<spline_airfoil_design
 
 /// The library, every airfoil closed: the overview ruler ticks the
 /// airfoils with a run inside that needs attention.
-/// `SPLINE_FITTER_LIBRARY=<copy of airfoil_library.asfproj>
-/// SPLINE_FITTER_SHOTS=<folder> cargo test -- --ignored the_library_closed`.
+/// `SPLINE_AIRFOIL_DESIGNER_LIBRARY=<copy of airfoil_library.asfproj>
+/// SPLINE_AIRFOIL_DESIGNER_SHOTS=<folder> cargo test -- --ignored the_library_closed`.
 #[test]
 #[ignore]
 fn the_library_closed() {
@@ -5262,16 +5262,16 @@ fn saving_over_an_older_file_asks_first() {
 /// converted, in steps behind the progress bar (a frame writes 5 ms of it,
 /// so that the bar shows on any machine; at the usual 100 ms a fast one
 /// writes the whole file in the first slice). The file saved is the
-/// project the window holds. The file SPLINE_FITTER_LIBRARY names is only
+/// project the window holds. The file SPLINE_AIRFOIL_DESIGNER_LIBRARY names is only
 /// read: a copy of it in a temporary folder is opened and saved over.
 /// The times are printed.
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
 fn a_real_project_opens_and_is_saved_in_the_window() {
     use crate::dialogs::Dialog;
     use egui_kittest::kittest::Queryable;
     use std::time::Instant;
-    let Some(source) = std::env::var_os("SPLINE_FITTER_LIBRARY") else { panic!("SPLINE_FITTER_LIBRARY names no project file") };
+    let Some(source) = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_LIBRARY") else { panic!("SPLINE_AIRFOIL_DESIGNER_LIBRARY names no project file") };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(std::path::Path::new(&source).file_name().unwrap());
     std::fs::copy(&source, &path).unwrap();
@@ -6773,9 +6773,9 @@ fn load_settings_keeps_the_runs_junctions() {
 }
 
 /// Saves the settings column's head row and state line when
-/// `SPLINE_FITTER_SHOTS` names a folder.
+/// `SPLINE_AIRFOIL_DESIGNER_SHOTS` names a folder.
 fn head_shot(h: &mut Harness<'static, App>, name: &str) {
-    if let Some(dir) = std::env::var_os("SPLINE_FITTER_SHOTS") {
+    if let Some(dir) = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_SHOTS") {
         let image = h.render().expect("the window renders");
         let ppp = h.ctx.pixels_per_point();
         let side = h.state().sidebar_rect;
@@ -7508,13 +7508,13 @@ fn the_frame_at_the_design_sizes() {
 }
 
 /// The library project, opened from a copy in a temporary folder, at
-/// 1500 x 950: `SPLINE_FITTER_LIBRARY=<project> cargo test -- --ignored
+/// 1500 x 950: `SPLINE_AIRFOIL_DESIGNER_LIBRARY=<project> cargo test -- --ignored
 /// the_frame_with_a_library`.
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
 fn the_frame_with_a_library() {
     use crate::dialogs::Dialog;
-    let Some(source) = std::env::var_os("SPLINE_FITTER_LIBRARY") else { panic!("SPLINE_FITTER_LIBRARY names no project file") };
+    let Some(source) = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_LIBRARY") else { panic!("SPLINE_AIRFOIL_DESIGNER_LIBRARY names no project file") };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(std::path::Path::new(&source).file_name().unwrap());
     std::fs::copy(&source, &path).unwrap();
@@ -7539,7 +7539,7 @@ fn the_frame_with_a_library() {
 /// The library opened from a temporary copy, its first row shown.
 fn library_harness() -> (Harness<'static, App>, tempfile::TempDir) {
     use crate::dialogs::Dialog;
-    let Some(source) = std::env::var_os("SPLINE_FITTER_LIBRARY") else { panic!("SPLINE_FITTER_LIBRARY names no project file") };
+    let Some(source) = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_LIBRARY") else { panic!("SPLINE_AIRFOIL_DESIGNER_LIBRARY names no project file") };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(std::path::Path::new(&source).file_name().unwrap());
     std::fs::copy(&source, &path).unwrap();
@@ -7566,13 +7566,13 @@ fn library_harness() -> (Harness<'static, App>, tempfile::TempDir) {
 /// the measuring and the frames that take its measures cost, and how fast
 /// a run's report shows, before and after. The fairness and junction
 /// columns moved next to the airfoil, shot before and after, sorted by
-/// roughness. `SPLINE_FITTER_LIBRARY=<project> SPLINE_FITTER_SHOTS=<folder>
+/// roughness. `SPLINE_AIRFOIL_DESIGNER_LIBRARY=<project> SPLINE_AIRFOIL_DESIGNER_SHOTS=<folder>
 /// cargo test --release -- --ignored the_library_is_measured_in_the_background --nocapture`.
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
 fn the_library_is_measured_in_the_background() {
     use crate::dialogs::Dialog;
-    let Some(source) = std::env::var_os("SPLINE_FITTER_LIBRARY") else { panic!("SPLINE_FITTER_LIBRARY names no project file") };
+    let Some(source) = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_LIBRARY") else { panic!("SPLINE_AIRFOIL_DESIGNER_LIBRARY names no project file") };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(std::path::Path::new(&source).file_name().unwrap());
     std::fs::copy(&source, &path).unwrap();
@@ -7654,10 +7654,10 @@ fn the_library_is_measured_in_the_background() {
 }
 
 /// What a step through the library costs: holding Down in the log, and a
-/// filter typed in the Columns view. `SPLINE_FITTER_LIBRARY=<project> cargo test
+/// filter typed in the Columns view. `SPLINE_AIRFOIL_DESIGNER_LIBRARY=<project> cargo test
 /// --release -- --ignored stepping_through_the_library --nocapture`.
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
 fn stepping_through_the_library() {
     let (mut h, _dir) = library_harness();
     h.ctx.memory_mut(|m| m.request_focus(crate::log::table_focus()));
@@ -9327,7 +9327,7 @@ fn small_project(w: f32, ht: f32) -> Harness<'static, App> {
 }
 
 /// The log of section 7.4 in its views and states, at the design sizes:
-/// `SPLINE_FITTER_SHOTS=<folder>` saves each.
+/// `SPLINE_AIRFOIL_DESIGNER_SHOTS=<folder>` saves each.
 #[test]
 fn the_log_in_its_views_and_states() {
     use egui_kittest::kittest::Queryable;
@@ -10087,13 +10087,13 @@ fn the_chart_rings_the_shown_run_and_says_what_is_there() {
 }
 
 /// The log of the library project, opened from a copy in a temporary
-/// folder, in its three views at 1500 x 950: `SPLINE_FITTER_LIBRARY=<project>
+/// folder, in its three views at 1500 x 950: `SPLINE_AIRFOIL_DESIGNER_LIBRARY=<project>
 /// cargo test -- --ignored the_log_with_a_library`.
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
 fn the_log_with_a_library() {
     use crate::dialogs::Dialog;
-    let Some(source) = std::env::var_os("SPLINE_FITTER_LIBRARY") else { panic!("SPLINE_FITTER_LIBRARY names no project file") };
+    let Some(source) = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_LIBRARY") else { panic!("SPLINE_AIRFOIL_DESIGNER_LIBRARY names no project file") };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(std::path::Path::new(&source).file_name().unwrap());
     std::fs::copy(&source, &path).unwrap();
@@ -10907,7 +10907,7 @@ fn the_temperature_slider_takes_its_keys() {
 }
 
 /// Every dialog in its states (Logbook section 7.7), as screenshots into
-/// SPLINE_FITTER_SHOTS named `p8_{prefix}_{state}`; `only` picks states.
+/// SPLINE_AIRFOIL_DESIGNER_SHOTS named `p8_{prefix}_{state}`; `only` picks states.
 fn dialog_states(width: f32, height: f32, mode: crate::theme::ThemeMode, prefix: &str, only: Option<&[&str]>) {
     use crate::dialogs::{Confirm, Dialog, Section};
     use crate::update::{Failure, Kind, Release, ReleaseFile, UpdateDialog};
@@ -10929,7 +10929,7 @@ fn dialog_states(width: f32, height: f32, mode: crate::theme::ThemeMode, prefix:
     let release = Release {
         version: "9.9.9".into(),
         notes: notes.into(),
-        file: Some(ReleaseFile { name: "airfoil-spline-fitter-9.9.9-windows-x64.msi".into(), url: "https://example.invalid/9.9.9.msi".into(), size: 4_700_000, kind: Kind::Msi }),
+        file: Some(ReleaseFile { name: "SplineAirfoilDesigner-9.9.9-windows-x64.msi".into(), url: "https://example.invalid/9.9.9.msi".into(), size: 4_700_000, kind: Kind::Msi }),
     };
     let mistakes = "e387 typed by hand\n1 0\n0.75 0.03\n0.5 0.05\n0.25 0.055\n0.1 0.04\n0 0\n0 0\n0.1 -0.04\n0.25 -0.055\n0.5 -0.05\n0.75 -0.03\n1 0\n0 0\n";
     type Setup = Box<dyn Fn(&mut Harness<'static, App>)>;
@@ -11061,7 +11061,7 @@ fn every_dialog_in_its_states() {
 /// The dialogs light, and in the smaller windows: the largest ones at the
 /// least window.
 #[test]
-#[ignore = "screenshots only: run with SPLINE_FITTER_SHOTS"]
+#[ignore = "screenshots only: run with SPLINE_AIRFOIL_DESIGNER_SHOTS"]
 fn every_dialog_light_and_small() {
     use crate::theme::ThemeMode;
     dialog_states(1500.0, 950.0, ThemeMode::Light, "1500_light", None);
@@ -11070,10 +11070,10 @@ fn every_dialog_light_and_small() {
     dialog_states(911.0, 512.0, ThemeMode::Light, "911_light", Some(&largest));
 }
 
-/// A dialog over a real project (a copy of the one SPLINE_FITTER_LIBRARY
+/// A dialog over a real project (a copy of the one SPLINE_AIRFOIL_DESIGNER_LIBRARY
 /// names): Preferences beside the log, at the reference window.
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
 fn a_dialog_over_a_library() {
     let (mut h, _dir) = library_harness();
     h.state_mut().open_preferences(crate::dialogs::Section::Appearance);
@@ -11990,10 +11990,10 @@ fn the_fit_area_grows_with_its_plan_line_at_once() {
 
 /// Phase 9 on the library project, opened from a copy in a temporary
 /// folder, at 1500 x 950: F8, Z, compared runs, the Chart view and a
-/// pinned probe. `SPLINE_FITTER_LIBRARY=<project> SPLINE_FITTER_SHOTS=<folder>
+/// pinned probe. `SPLINE_AIRFOIL_DESIGNER_LIBRARY=<project> SPLINE_AIRFOIL_DESIGNER_SHOTS=<folder>
 /// cargo test -- --ignored phase_9_with_a_library`.
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
 fn phase_9_with_a_library() {
     let (mut h, _dir) = library_harness();
     h.state_mut().set_motion(0, 0);
@@ -12033,10 +12033,10 @@ fn phase_9_with_a_library() {
 /// Phase 10 on the library project, opened from a copy in a temporary
 /// folder, at 1500 x 950: the airfoils' rows with the shown run's airfoil
 /// open and closed, and the time the rows take to build.
-/// `SPLINE_FITTER_LIBRARY=<project> SPLINE_FITTER_SHOTS=<folder> cargo test
+/// `SPLINE_AIRFOIL_DESIGNER_LIBRARY=<project> SPLINE_AIRFOIL_DESIGNER_SHOTS=<folder> cargo test
 /// --release -- --ignored phase_10_with_a_library --nocapture`.
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
 fn phase_10_with_a_library() {
     let (mut h, _dir) = library_harness();
     h.state_mut().set_motion(0, 0);
@@ -12466,10 +12466,10 @@ fn a_display_choice_is_written_once() {
 /// temporary folder, light and dark: the main window showing a run, the
 /// Rows with every airfoil closed, the Chart, the report column with every group
 /// open, Preferences, and the 911 x 512 window.
-/// `SPLINE_FITTER_LIBRARY=<project> SPLINE_FITTER_SHOTS=<folder> cargo test
+/// `SPLINE_AIRFOIL_DESIGNER_LIBRARY=<project> SPLINE_AIRFOIL_DESIGNER_SHOTS=<folder> cargo test
 /// --release -- --ignored final_shots_with_a_library --nocapture`.
 #[test]
-#[ignore = "reads the project file that SPLINE_FITTER_LIBRARY names"]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
 fn final_shots_with_a_library() {
     let (mut h, _dir) = library_harness();
     h.state_mut().set_motion(0, 0);
@@ -12505,10 +12505,10 @@ fn final_shots_with_a_library() {
 /// The runs' profiles of thin, thick and cambered sections, each as large
 /// as its box holds, in the rows, in the Columns view (centred over the name)
 /// and in the Airfoil column's popup, at 1500 x 950 and 1366 x 768, for
-/// the eye: `SPLINE_FITTER_SHOTS=<folder> cargo test -- --ignored
+/// the eye: `SPLINE_AIRFOIL_DESIGNER_SHOTS=<folder> cargo test -- --ignored
 /// the_profiles_of_thin_thick_and_cambered_sections`.
 #[test]
-#[ignore = "screenshots only: run with SPLINE_FITTER_SHOTS"]
+#[ignore = "screenshots only: run with SPLINE_AIRFOIL_DESIGNER_SHOTS"]
 fn the_profiles_of_thin_thick_and_cambered_sections() {
     for (w, ht) in [(1500.0, 950.0), (1366.0, 768.0)] {
         let mut h = harness_of(w, ht);
@@ -12537,10 +12537,10 @@ fn the_profiles_of_thin_thick_and_cambered_sections() {
 /// bottom on its arrow's top, at 1500 x 950, 1366 x 768 and 880 x 420,
 /// with the trace shown and folded; Live preview plain and with the keys;
 /// the log's Columns view; the report scrolled until the run title has
-/// gone. `SPLINE_FITTER_SHOTS=<folder> cargo test -- --ignored
+/// gone. `SPLINE_AIRFOIL_DESIGNER_SHOTS=<folder> cargo test -- --ignored
 /// the_requests_of_2026_12_09`.
 #[test]
-#[ignore = "screenshots only: run with SPLINE_FITTER_SHOTS"]
+#[ignore = "screenshots only: run with SPLINE_AIRFOIL_DESIGNER_SHOTS"]
 fn the_requests_of_2026_12_09() {
     use egui_kittest::kittest::Queryable;
     let arrows = [
@@ -12683,13 +12683,13 @@ fn the_legend_arrows_point_the_way_their_popovers_open() {
 
 /// Screenshots of every Tab stop of the window, the column popup and
 /// Preferences > Appearance, with the place of each in `focus_index.txt`,
-/// to look at how each shows the keys. `SPLINE_FITTER_SHOTS=<folder>
+/// to look at how each shows the keys. `SPLINE_AIRFOIL_DESIGNER_SHOTS=<folder>
 /// cargo test -- --ignored every_tab_stop_on_screen`.
 #[test]
-#[ignore = "screenshots only: run with SPLINE_FITTER_SHOTS"]
+#[ignore = "screenshots only: run with SPLINE_AIRFOIL_DESIGNER_SHOTS"]
 fn every_tab_stop_on_screen() {
     use egui_kittest::kittest::Queryable;
-    let Some(dir) = std::env::var_os("SPLINE_FITTER_SHOTS") else { return };
+    let Some(dir) = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_SHOTS") else { return };
     let dir = std::path::PathBuf::from(dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut index = String::new();
@@ -12754,10 +12754,10 @@ fn every_tab_stop_on_screen() {
 
 /// Screenshots of the log following a real sweep of tolerance searches:
 /// followed, scrolled away with the round button, and back.
-/// `SPLINE_FITTER_SHOTS=<folder> cargo test -- --ignored
+/// `SPLINE_AIRFOIL_DESIGNER_SHOTS=<folder> cargo test -- --ignored
 /// a_sweep_of_searches_on_screen`.
 #[test]
-#[ignore = "screenshots only: run with SPLINE_FITTER_SHOTS"]
+#[ignore = "screenshots only: run with SPLINE_AIRFOIL_DESIGNER_SHOTS"]
 fn a_sweep_of_searches_on_screen() {
     use crate::log::Following;
     let mut h = small_project(1500.0, 950.0);
@@ -13244,7 +13244,7 @@ fn a_searched_lists_chevron_points_by_the_whole_list() {
 }
 
 /// The README's pictures and the frames of its video, made again by
-/// `SPLINE_FITTER_SHOTS=docs/media cargo test --release -p spline-airfoil-designer-gui
+/// `SPLINE_AIRFOIL_DESIGNER_SHOTS=docs/media cargo test --release -p spline-airfoil-designer-gui
 /// -- --ignored readme_media --nocapture` (docs/media/README.md has the
 /// rest). At 1500 x 950, motion off, the neutral temperature and fixed
 /// panel sizes: NACA 2412 of 81 points a side after a tolerance search of
@@ -13257,10 +13257,10 @@ fn a_searched_lists_chevron_points_by_the_whole_list() {
 /// cambered section (whose curve's nose is not quite on (0, 0)), so the
 /// pictures end on a run that asks nothing more of the user.
 #[test]
-#[ignore = "screenshots only: run with SPLINE_FITTER_SHOTS=docs/media"]
+#[ignore = "screenshots only: run with SPLINE_AIRFOIL_DESIGNER_SHOTS=docs/media"]
 fn readme_media() {
     use crate::theme::{size, ThemeMode};
-    let Some(dir) = std::env::var_os("SPLINE_FITTER_SHOTS") else { return };
+    let Some(dir) = std::env::var_os("SPLINE_AIRFOIL_DESIGNER_SHOTS") else { return };
     // A relative folder is of the workspace's root, where the command runs
     // (cargo runs the test in the crate's folder).
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(dir);

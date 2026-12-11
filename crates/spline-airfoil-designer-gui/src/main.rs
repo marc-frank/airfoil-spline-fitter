@@ -1,4 +1,4 @@
-//! Airfoil Spline Fitter: fit B-spline chains to airfoil coordinates.
+//! SplineAirfoilDesigner: fit B-spline chains to airfoil coordinates.
 //!
 //! A desktop application, and a web page built from the same code
 //! (packaging/web: Trunk builds it to WebAssembly for GitHub Pages).
@@ -59,7 +59,7 @@ fn icon() -> Option<egui::IconData> {
 fn main() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(spline_airfoil_designer::APP_NAME)
-        .with_app_id("AirfoilSplineFitter")
+        .with_app_id("SplineAirfoilDesigner")
         .with_maximized(true)
         .with_min_inner_size(theme::size::MIN_WINDOW)
         .with_drag_and_drop(true);

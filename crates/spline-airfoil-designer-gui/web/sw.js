@@ -4,12 +4,12 @@
 // release shows at the next load and the app's files always match each
 // other); each answer is kept, and offline the kept copies serve the app.
 // The app's files are kept at install, so it works offline after one visit.
-const CACHE = "airfoil-spline-fitter";
+const CACHE = "SplineAirfoilDesigner";
 const FILES = [
   "./",
   "index.html",
-  "spline-fitter.js",
-  "spline-fitter_bg.wasm",
+  "SplineAirfoilDesigner.js",
+  "SplineAirfoilDesigner_bg.wasm",
   "fit-worker.js",
   "fit-worker_bg.wasm",
   "fit-worker_loader.js",

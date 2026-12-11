@@ -1,13 +1,13 @@
 [package]
 name = "spline-airfoil-designer-gui"
 version = "0.2.1"
-description = "Airfoil Spline Fitter desktop application"
+description = "SplineAirfoilDesigner desktop application"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "spline-fitter"
+name = "SplineAirfoilDesigner"
 path = "src/main.rs"
 
 [dependencies]

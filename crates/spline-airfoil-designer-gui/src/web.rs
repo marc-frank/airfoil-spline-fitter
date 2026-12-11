@@ -59,7 +59,7 @@ pub fn files_supported() -> bool {
 }
 
 fn files() -> Option<JsValue> {
-    js_sys::Reflect::get(&web_sys::window()?.into(), &"splineFitterFiles".into()).ok().filter(|v| v.is_object())
+    js_sys::Reflect::get(&web_sys::window()?.into(), &"splineAirfoilDesignerFiles".into()).ok().filter(|v| v.is_object())
 }
 
 fn call_sync(name: &str, args: &[JsValue]) -> Option<JsValue> {
@@ -575,6 +575,6 @@ pub fn set_unsaved(unsaved: bool) {
         return;
     }
     if let Some(window) = web_sys::window() {
-        let _ = js_sys::Reflect::set(&window, &"splineFitterUnsaved".into(), &unsaved.into());
+        let _ = js_sys::Reflect::set(&window, &"splineAirfoilDesignerUnsaved".into(), &unsaved.into());
     }
 }

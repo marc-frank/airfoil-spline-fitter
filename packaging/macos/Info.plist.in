@@ -7,11 +7,11 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>Airfoil Spline Fitter</string>
+  <string>SplineAirfoilDesigner</string>
   <key>CFBundleName</key>
-  <string>Airfoil Spline Fitter</string>
+  <string>SplineAirfoilDesigner</string>
   <key>CFBundleExecutable</key>
-  <string>spline-fitter</string>
+  <string>SplineAirfoilDesigner</string>
   <key>CFBundleIdentifier</key>
   <string>@BUNDLE_ID@</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -24,7 +24,7 @@
   <string>@SHORT_VERSION@</string>
   <key>CFBundleVersion</key>
   <string>@SHORT_VERSION@</string>
-  <key>SplineFitterVersion</key>
+  <key>SplineAirfoilDesignerVersion</key>
   <string>@VERSION@</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>

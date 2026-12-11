@@ -239,7 +239,7 @@ impl FitJob {
         let (c, o, a) = (config.clone(), options.clone(), airfoil);
         #[cfg(not(target_arch = "wasm32"))]
         let handle = std::thread::Builder::new()
-            .name("spline-fitter-work".into())
+            .name("spline-airfoil-designer-work".into())
             .spawn(move || work(c, o, a, monitor))
             .expect("the worker thread starts");
         #[cfg(target_arch = "wasm32")]

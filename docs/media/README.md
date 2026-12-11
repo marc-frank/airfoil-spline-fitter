@@ -20,7 +20,7 @@ that asks nothing more of the user.
 From the repository's root (Git Bash):
 
 ```bash
-SPLINE_FITTER_SHOTS=docs/media cargo test --release -p spline-airfoil-designer-gui -- --ignored readme_media --nocapture
+SPLINE_AIRFOIL_DESIGNER_SHOTS=docs/media cargo test --release -p spline-airfoil-designer-gui -- --ignored readme_media --nocapture
 ```
 
 The test prints how long the search took and how many frames it wrote.

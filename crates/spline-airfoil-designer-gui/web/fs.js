@@ -32,7 +32,7 @@
     { capture: true },
   );
 
-  const DB = "airfoil-spline-fitter";
+  const DB = "SplineAirfoilDesigner";
   const STORE = "handles";
 
   function db() {
@@ -195,7 +195,7 @@
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
-  window.splineFitterFiles = {
+  window.splineAirfoilDesignerFiles = {
     supported,
 
     // Begins a save: over the file `id` (picked before), else to the place

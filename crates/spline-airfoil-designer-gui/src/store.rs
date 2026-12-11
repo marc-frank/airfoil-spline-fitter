@@ -8,7 +8,7 @@ use serde_json::{json, Map, Value};
 
 /// The local storage key of the browser version's settings.
 #[cfg(target_arch = "wasm32")]
-const WEB_KEY: &str = "AirfoilSplineFitter.settings";
+const WEB_KEY: &str = "SplineAirfoilDesigner.settings";
 
 /// A small JSON file in the user's configuration folder (the page's local
 /// storage in the browser).
@@ -38,7 +38,7 @@ impl Store {
         }
         #[cfg(not(target_arch = "wasm32"))]
         let (path, text) = {
-            let path = dirs::config_dir().map(|d| d.join("AirfoilSplineFitter").join("settings.json"));
+            let path = dirs::config_dir().map(|d| d.join("SplineAirfoilDesigner").join("settings.json"));
             let text = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
             (path, text)
         };

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build and package Airfoil Spline Fitter for macOS:
+# Build and package SplineAirfoilDesigner for macOS:
 #
-#   $DIST/airfoil-spline-fitter-<version>-macos-<arch>.dmg   "Airfoil Spline Fitter.app" on a
+#   $DIST/SplineAirfoilDesigner-<version>-macos-<arch>.dmg   "SplineAirfoilDesigner.app" on a
 #                                                    drag-to-Applications disk image
 #
 # Usage: packaging/macos/package.sh [--arch universal|aarch64|x86_64] [--skip-build]
@@ -17,7 +17,7 @@
 set -euo pipefail
 # shellcheck source=../env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
-BUNDLE_ID="${MACOS_BUNDLE_ID:-io.github.splinefitter.AirfoilSplineFitter}"
+BUNDLE_ID="${MACOS_BUNDLE_ID:-io.github.marc-frank.SplineAirfoilDesigner}"
 
 ARCH=universal
 SKIP_BUILD=0

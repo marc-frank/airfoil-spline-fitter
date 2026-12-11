@@ -12,7 +12,7 @@ Requires a Rust toolchain (1.80 or later).
 cargo run --release
 ```
 
-The binary is `target/release/spline-fitter`. Tests:
+The binary is `target/release/SplineAirfoilDesigner` (`SplineAirfoilDesigner.exe` on Windows). Tests:
 
 ```bash
 cargo test --workspace
@@ -27,13 +27,13 @@ cargo test --release -p bspline-varpro -- --ignored
 
 Projects of your own are imported, saved and opened again by ignored tests
 named by environment variables (the files are only read):
-`SPLINE_FITTER_LIBRARY` names a project of format 1 or 2 (also opened and
-saved, as a copy, in the window) and `SPLINE_FITTER_AG25` one whose runs
-used retired optimizers; `SPLINE_FITTER_AIRFOILS` names a folder of `.dat`
+`SPLINE_AIRFOIL_DESIGNER_LIBRARY` names a project of format 1 or 2 (also opened and
+saved, as a copy, in the window) and `SPLINE_AIRFOIL_DESIGNER_AG25` one whose runs
+used retired optimizers; `SPLINE_AIRFOIL_DESIGNER_AIRFOILS` names a folder of `.dat`
 files for the zoom to every mistake in them.
 
 ```bash
-SPLINE_FITTER_LIBRARY=library.asfproj cargo test --release -p spline-airfoil-designer -p spline-airfoil-designer-gui -- --ignored real_project --nocapture
+SPLINE_AIRFOIL_DESIGNER_LIBRARY=library.asfproj cargo test --release -p spline-airfoil-designer -p spline-airfoil-designer-gui -- --ignored real_project --nocapture
 ```
 
 Building the workspace needs Python 3.9 or later installed, for the Python
@@ -41,7 +41,7 @@ module's crate.
 
 The window's tests drive the real window headlessly
 (`crates/spline-airfoil-designer-gui/src/ui_tests.rs`, egui_kittest). Set
-`SPLINE_FITTER_SHOTS` to a folder to save a screenshot of each step; the
+`SPLINE_AIRFOIL_DESIGNER_SHOTS` to a folder to save a screenshot of each step; the
 ignored test `readme_media` makes the README's pictures and video frames
 ([media/README.md](media/README.md)). The Python module's tests are run
 with pytest ([its README](../crates/bspline-varpro-py/README.md)).
@@ -68,7 +68,7 @@ The release workflow ([`.github/workflows/release.yml`](../.github/workflows/rel
 builds every package when the `release` branch is pushed and attaches them
 to a draft GitHub release:
 
-| Platform | Files, each `airfoil-spline-fitter-<version>-<system>-<arch>` |
+| Platform | Files, each `SplineAirfoilDesigner-<version>-<system>-<arch>` |
 | --- | --- |
 | Windows x64, x86, arm64 | `.msi` installer and `.exe` that runs as it is |
 | macOS (universal) | `.dmg` (ad-hoc signed: first launch with right-click > Open) |

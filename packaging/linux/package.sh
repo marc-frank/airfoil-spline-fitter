@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Build and package Airfoil Spline Fitter for Linux (<arch> is x86_64 or aarch64):
+# Build and package SplineAirfoilDesigner for Linux (<arch> is x86_64 or aarch64):
 #
-#   $DIST/airfoil-spline-fitter-<version>-linux-<arch>.AppImage   any distro with glibc >= the build host's
-#   $DIST/airfoil-spline-fitter-<version>-linux-<arch>.deb        Debian, Ubuntu, Mint, ...
+#   $DIST/SplineAirfoilDesigner-<version>-linux-<arch>.AppImage   any distro with glibc >= the build host's
+#   $DIST/SplineAirfoilDesigner-<version>-linux-<arch>.deb        Debian, Ubuntu, Mint, ...
 #
 # A release holds these two. On request also:
-#   $DIST/airfoil-spline-fitter-<version>-linux-<arch>.rpm        Fedora, openSUSE, RHEL, ...
-#   $DIST/airfoil-spline-fitter-<version>-linux-<arch>.tar.gz     plain FHS-style tree (bin/, share/)
+#   $DIST/SplineAirfoilDesigner-<version>-linux-<arch>.rpm        Fedora, openSUSE, RHEL, ...
+#   $DIST/SplineAirfoilDesigner-<version>-linux-<arch>.tar.gz     plain FHS-style tree (bin/, share/)
 #
 # Usage: packaging/linux/package.sh [--skip-build] [--formats "appimage deb rpm tar"]
 #
@@ -62,8 +62,8 @@ if [ -n "$CONVERT" ]; then
 else
   warn "ImageMagick not found: only the 512x512 icon is packaged"
 fi
-mkdir -p "$STAGE/usr/share/doc/spline-fitter"
-copy_docs "$STAGE/usr/share/doc/spline-fitter"
+mkdir -p "$STAGE/usr/share/doc/$PACKAGE_NAME"
+copy_docs "$STAGE/usr/share/doc/$PACKAGE_NAME"
 
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$STAGE/usr/share/applications/$APP_ID.desktop"
@@ -93,13 +93,13 @@ fi
 
 # ---- AppImage -----------------------------------------------------------------------------------
 if has appimage; then
-  APPDIR="$WORK/AirfoilSplineFitter.AppDir"
+  APPDIR="$WORK/$APP_ID.AppDir"
   cp -R "$STAGE" "$APPDIR"
   rm -rf "$APPDIR/usr/share/doc"
   # The licences travel inside the AppImage: the app's and that of the B612 typeface it carries.
-  mkdir -p "$APPDIR/usr/share/licenses/spline-fitter"
-  copy_docs "$APPDIR/usr/share/licenses/spline-fitter"
-  test -s "$APPDIR/usr/share/licenses/spline-fitter/OFL-B612.txt"
+  mkdir -p "$APPDIR/usr/share/licenses/$PACKAGE_NAME"
+  copy_docs "$APPDIR/usr/share/licenses/$PACKAGE_NAME"
+  test -s "$APPDIR/usr/share/licenses/$PACKAGE_NAME/OFL-B612.txt"
   # AppRun installs the .desktop entry and icon into $XDG_DATA_HOME before launching, so Wayland
   # compositors can resolve the window's app_id to the icon.
   install -Dm755 "$HERE/AppRun" "$APPDIR/AppRun"

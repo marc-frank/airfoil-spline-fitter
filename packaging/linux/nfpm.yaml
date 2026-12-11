@@ -1,7 +1,7 @@
 # .deb and .rpm packages (nfpm: https://nfpm.goreleaser.com). Run by package.sh, which stages
 # the file tree, substitutes its path for ${STAGE} (nfpm doesn't expand env vars in `src`) and
-# exports VERSION and NFPM_ARCH.
-name: spline-fitter
+# exports VERSION and NFPM_ARCH. The package name is the app's in lowercase (PACKAGE_NAME in env.sh).
+name: spline-airfoil-designer
 arch: ${NFPM_ARCH}
 platform: linux
 version: ${VERSION}
@@ -10,7 +10,7 @@ version_schema: semver
 release: 1
 section: graphics
 priority: optional
-maintainer: Airfoil Spline Fitter contributors
+maintainer: SplineAirfoilDesigner contributors
 license: GPL-3.0-or-later
 description: |-
   B-spline fitting of airfoil coordinates for CAD
@@ -57,8 +57,8 @@ overrides:
       - xdg-desktop-portal
 
 contents:
-  - src: ${STAGE}/usr/bin/spline-fitter
-    dst: /usr/bin/spline-fitter
+  - src: ${STAGE}/usr/bin/SplineAirfoilDesigner
+    dst: /usr/bin/SplineAirfoilDesigner
     file_info: { mode: 0755 }
   - src: ${STAGE}/usr/share/
     dst: /usr/share/

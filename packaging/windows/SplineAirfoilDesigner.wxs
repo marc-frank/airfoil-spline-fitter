@@ -1,32 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Airfoil Spline Fitter MSI (WiX Toolset v5, plus the UI and Util extensions). Built by package.ps1:
+  SplineAirfoilDesigner MSI (WiX Toolset v5, plus the UI and Util extensions). Built by package.ps1:
 
-    wix build spline-fitter.wxs -arch x64 -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext
+    wix build SplineAirfoilDesigner.wxs -arch x64 -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext
       -d Version=2.0.0 -d DisplayVersion=2.0.0-rc.1 -d BinDir=... -d IconPath=... -o out.msi
 
-  Per-machine install with a setup wizard: Welcome, install folder (Program Files\Airfoil Spline
-  Fitter by default; an update keeps the installed folder and skips this page), Ready, progress,
-  and a Finish page with a ticked "Launch" box. Installs a Start menu shortcut and the licence.
+  Per-machine install with a setup wizard: Welcome, install folder (Program Files\SplineAirfoilDesigner
+  by default; an update keeps the installed folder and skips this page), Ready, progress, and a
+  Finish page with a ticked "Launch" box. Installs a Start menu shortcut and the licence.
   `msiexec /qn` installs silently.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <!-- Never change the UpgradeCode: it is what lets a new MSI replace every earlier install. -->
   <Package
-      Name="Airfoil Spline Fitter"
-      Manufacturer="Airfoil Spline Fitter contributors"
+      Name="SplineAirfoilDesigner"
+      Manufacturer="SplineAirfoilDesigner contributors"
       Version="$(var.Version)"
       UpgradeCode="0902E67E-B3E9-4947-80A8-6C3BC4D36886"
       Scope="perMachine"
       Compressed="yes"
       Language="1033">
-    <SummaryInformation Description="Airfoil Spline Fitter" Manufacturer="Airfoil Spline Fitter contributors" />
+    <SummaryInformation Description="SplineAirfoilDesigner" Manufacturer="SplineAirfoilDesigner contributors" />
     <!-- Same-version upgrades let successive pre-releases of one X.Y.Z replace each other. The new
          version is installed first and the old one removed afterwards (afterInstallExecute), so
          the executable and the Start menu shortcut keep their path and Windows keeps a pin. -->
     <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallExecute"
-        DowngradeErrorMessage="A newer version of Airfoil Spline Fitter is already installed." />
+        DowngradeErrorMessage="A newer version of SplineAirfoilDesigner is already installed." />
     <!-- Replace every file, also one of the same file version (pre-releases of one X.Y.Z). -->
     <Property Id="REINSTALLMODE" Value="amus" />
     <!-- Never restart the computer at the end of an install or update. -->
@@ -38,16 +38,16 @@
     <Property Id="ARPPRODUCTICON" Value="AppIcon.exe" />
 
     <StandardDirectory Id="ProgramFiles6432Folder">
-      <Directory Id="INSTALLFOLDER" Name="Airfoil Spline Fitter" />
+      <Directory Id="INSTALLFOLDER" Name="SplineAirfoilDesigner" />
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
 
     <!-- An upgrade installs where the user put the previous version. -->
     <Property Id="INSTALLFOLDER">
-      <RegistrySearch Id="PreviousInstallFolder" Root="HKLM" Key="Software\AirfoilSplineFitter" Name="InstallDir" Type="raw" />
+      <RegistrySearch Id="PreviousInstallFolder" Root="HKLM" Key="Software\SplineAirfoilDesigner" Name="InstallDir" Type="raw" />
     </Property>
 
-    <Feature Id="Main" Title="Airfoil Spline Fitter" Level="1">
+    <Feature Id="Main" Title="SplineAirfoilDesigner" Level="1">
       <ComponentGroupRef Id="AppFiles" />
     </Feature>
 
@@ -63,8 +63,8 @@
           Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
     </UI>
 
-    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Airfoil Spline Fitter $(var.DisplayVersion) is installed. You can start it any time from the Start menu." />
-    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Airfoil Spline Fitter" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="SplineAirfoilDesigner $(var.DisplayVersion) is installed. You can start it any time from the Start menu." />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch SplineAirfoilDesigner" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
     <Property Id="WixShellExecTarget" Value="[#AppExe]" />
     <!-- Runs in the wizard's own (unelevated) process, so the app starts as the user. -->
@@ -72,20 +72,24 @@
   </Package>
 
   <Fragment>
+    <!-- A component GUID stands for one file at one path. The rename to SplineAirfoilDesigner moved
+         every file (the executable's name, the install folder), so each component has a new GUID:
+         an update from a version before the rename then removes the old files instead of keeping them
+         as files of the new version. -->
     <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
-      <Component Id="App" Guid="C38AC922-B408-4BEB-890F-AEA8937A1124">
-        <File Id="AppExe" Source="$(var.BinDir)\spline-fitter.exe" KeyPath="yes">
-          <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Airfoil Spline Fitter"
+      <Component Id="App" Guid="E899E384-4FA3-4426-92A7-F9BC0AB889F6">
+        <File Id="AppExe" Source="$(var.BinDir)\SplineAirfoilDesigner.exe" KeyPath="yes">
+          <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="SplineAirfoilDesigner"
               Description="B-spline fitting of airfoil coordinates" WorkingDirectory="INSTALLFOLDER" Advertise="no" />
         </File>
-        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\spline-fitter.exe" Value="[#AppExe]" Type="string" />
-        <RegistryValue Root="HKLM" Key="Software\AirfoilSplineFitter" Name="InstallDir" Value="[INSTALLFOLDER]" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\SplineAirfoilDesigner.exe" Value="[#AppExe]" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\SplineAirfoilDesigner" Name="InstallDir" Value="[INSTALLFOLDER]" Type="string" />
       </Component>
-      <Component Id="Licence" Guid="FC8EE04E-9431-4093-8B94-10AC4DCF7DD1">
+      <Component Id="Licence" Guid="403BEFA8-C4FA-4115-903C-970C10C5679B">
         <File Id="LicenseFile" Source="$(var.BinDir)\LICENSE" KeyPath="yes" />
       </Component>
       <!-- The licence of the fonts the app carries (B612), which travels with them. -->
-      <Component Id="FontLicence" Guid="6D0B2E57-3C1A-4F7E-9B8D-2A4C61E0F935">
+      <Component Id="FontLicence" Guid="1D4603D2-99E5-4AEB-92E0-873F4F8374E5">
         <File Id="FontLicenseFile" Source="$(var.BinDir)\OFL-B612.txt" KeyPath="yes" />
       </Component>
     </ComponentGroup>

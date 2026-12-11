@@ -9,7 +9,7 @@
 #   macOS universal         .dmg (both archs built in parallel)          packaging/macos
 #   Linux x86_64, aarch64   AppImage and .deb                            packaging/linux
 #
-# Twelve files with SHA256SUMS.txt, each named airfoil-spline-fitter-<version>-<system>-<arch>
+# Twelve files with SHA256SUMS.txt, each named SplineAirfoilDesigner-<version>-<system>-<arch>
 # and attached once. The browser version is not a file of the release: GitHub Pages publishes
 # the site after this workflow (pages.yml).
 #
@@ -63,7 +63,7 @@ jobs:
           fi
           case "$VERSION" in *-*) pre=true ;; *) pre=false ;; esac
           { echo "version=$VERSION"; echo "date=$(date -u +%Y-%m-%d)"; echo "prerelease=$pre"; } >>"$GITHUB_OUTPUT"
-          echo "### Airfoil Spline Fitter v$VERSION (\`${GITHUB_SHA::9}\`)" >>"$GITHUB_STEP_SUMMARY"
+          echo "### SplineAirfoilDesigner v$VERSION (\`${GITHUB_SHA::9}\`)" >>"$GITHUB_STEP_SUMMARY"
 
   linux:
     name: Linux ${{ matrix.arch }}
@@ -77,7 +77,7 @@ jobs:
           - { arch: x86_64, runner: ubuntu-22.04, deb: amd64 }
           - { arch: aarch64, runner: ubuntu-22.04-arm, deb: arm64 }
     env:
-      SPLINE_FITTER_VERSION: ${{ needs.version.outputs.version }}
+      SPLINE_AIRFOIL_DESIGNER_VERSION: ${{ needs.version.outputs.version }}
       BUILD_DATE: ${{ needs.version.outputs.date }}
       NFPM_VERSION: 2.47.0
     steps:
@@ -99,13 +99,13 @@ jobs:
       - name: Check the packages
         run: |
           dpkg-deb --info dist/release/*.deb
-          dpkg-deb --contents dist/release/*.deb | grep -E 'usr/bin/spline-fitter$|applications/AirfoilSplineFitter.desktop'
-          ldd target/release/spline-fitter
+          dpkg-deb --contents dist/release/*.deb | grep -E 'usr/bin/SplineAirfoilDesigner$|applications/SplineAirfoilDesigner.desktop'
+          ldd target/release/SplineAirfoilDesigner
           # Exactly the two files of a release, under their names.
           ls dist/release
           test "$(ls dist/release | wc -l)" = 2
-          test -s "dist/release/airfoil-spline-fitter-$SPLINE_FITTER_VERSION-linux-${{ matrix.arch }}.AppImage"
-          test -s "dist/release/airfoil-spline-fitter-$SPLINE_FITTER_VERSION-linux-${{ matrix.arch }}.deb"
+          test -s "dist/release/SplineAirfoilDesigner-$SPLINE_AIRFOIL_DESIGNER_VERSION-linux-${{ matrix.arch }}.AppImage"
+          test -s "dist/release/SplineAirfoilDesigner-$SPLINE_AIRFOIL_DESIGNER_VERSION-linux-${{ matrix.arch }}.deb"
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux-${{ matrix.arch }}
@@ -124,7 +124,7 @@ jobs:
           - { arch: aarch64, target: aarch64-apple-darwin }
           - { arch: x86_64, target: x86_64-apple-darwin }
     env:
-      SPLINE_FITTER_VERSION: ${{ needs.version.outputs.version }}
+      SPLINE_AIRFOIL_DESIGNER_VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -139,7 +139,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: macos-bin-${{ matrix.arch }}
-          path: target/${{ matrix.target }}/release/spline-fitter
+          path: target/${{ matrix.target }}/release/SplineAirfoilDesigner
           if-no-files-found: error
 
   macos:
@@ -147,7 +147,7 @@ jobs:
     needs: [version, macos-build]
     runs-on: macos-15
     env:
-      SPLINE_FITTER_VERSION: ${{ needs.version.outputs.version }}
+      SPLINE_AIRFOIL_DESIGNER_VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -161,7 +161,7 @@ jobs:
       - name: Join, sign ad hoc, package and check (the dmg is mounted and checked)
         run: |
           # Artifacts don't keep the executable bit.
-          chmod +x target/*-apple-darwin/release/spline-fitter
+          chmod +x target/*-apple-darwin/release/SplineAirfoilDesigner
           packaging/macos/package.sh --arch universal --skip-build
       - uses: actions/upload-artifact@v4
         with:
@@ -182,7 +182,7 @@ jobs:
           # Windows on ARM: cross-compiled on the x64 runner.
           - { arch: arm64, target: aarch64-pc-windows-msvc }
     env:
-      SPLINE_FITTER_VERSION: ${{ needs.version.outputs.version }}
+      SPLINE_AIRFOIL_DESIGNER_VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -229,7 +229,7 @@ jobs:
           ls -l
           for f in windows-x64.msi windows-x64.exe windows-x86.msi windows-x86.exe windows-arm64.msi windows-arm64.exe \
             macos-universal.dmg linux-x86_64.AppImage linux-x86_64.deb linux-aarch64.AppImage linux-aarch64.deb; do
-            test -s "airfoil-spline-fitter-$VERSION-$f" || { echo "::error::missing airfoil-spline-fitter-$VERSION-$f"; exit 1; }
+            test -s "SplineAirfoilDesigner-$VERSION-$f" || { echo "::error::missing SplineAirfoilDesigner-$VERSION-$f"; exit 1; }
           done
           test "$(ls | wc -l)" = 11 || { echo "::error::expected 11 files"; exit 1; }
       - name: Checksums
@@ -257,15 +257,15 @@ jobs:
             while IFS= read -r asset; do
               if [ -n "$asset" ]; then gh release delete-asset "$tag" "$asset" --yes; fi
             done <<<"$assets"
-            gh release edit "$tag" --draft --title "Airfoil Spline Fitter v$VERSION" \
+            gh release edit "$tag" --draft --title "SplineAirfoilDesigner v$VERSION" \
               --target "$GITHUB_SHA" --prerelease="$PRERELEASE"
             gh release upload "$tag" --clobber -- *
           else
-            gh release create "$tag" --draft --title "Airfoil Spline Fitter v$VERSION" \
+            gh release create "$tag" --draft --title "SplineAirfoilDesigner v$VERSION" \
               --target "$GITHUB_SHA" --generate-notes "${pre[@]}" -- *
           fi
           {
-            echo "Draft **Airfoil Spline Fitter v$VERSION** at \`${GITHUB_SHA::9}\`:"
+            echo "Draft **SplineAirfoilDesigner v$VERSION** at \`${GITHUB_SHA::9}\`:"
             echo
             sed 's/^/    /' SHA256SUMS.txt
           } >>"$GITHUB_STEP_SUMMARY"
