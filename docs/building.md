@@ -9,7 +9,7 @@ the browser version. The app itself is described in the
 Requires a Rust toolchain (1.80 or later).
 
 ```bash
-cargo run --release
+cargo run --release -p spline-airfoil-designer-gui
 ```
 
 The binary is `target/release/SplineAirfoilDesigner` (`SplineAirfoilDesigner.exe` on Windows). Tests:

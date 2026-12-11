@@ -98,7 +98,7 @@ Every function and its arguments: [the module's README](https://github.com/marc-
 ## Build from source
 
 ```bash
-cargo run --release
+cargo run --release -p spline-airfoil-designer-gui
 cargo test --workspace
 ```
 

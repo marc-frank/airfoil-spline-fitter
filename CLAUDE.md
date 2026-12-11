@@ -45,7 +45,7 @@ anything in `crates/spline-airfoil-designer-gui/src/`.
 
 ```bash
 cargo test --workspace
-cargo run --release
+cargo run --release -p spline-airfoil-designer-gui
 ```
 
 GUI tests drive the real window headlessly (`src/ui_tests.rs`, egui_kittest);
