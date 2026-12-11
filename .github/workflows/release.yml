@@ -99,6 +99,9 @@ jobs:
       - name: Check the packages
         run: |
           dpkg-deb --info dist/release/*.deb
+          # Installing it removes the package of the versions named Airfoil Spline Fitter.
+          test "$(dpkg-deb --field dist/release/*.deb Conflicts)" = spline-fitter
+          test "$(dpkg-deb --field dist/release/*.deb Replaces)" = spline-fitter
           dpkg-deb --contents dist/release/*.deb | grep -E 'usr/bin/SplineAirfoilDesigner$|applications/SplineAirfoilDesigner.desktop'
           ldd target/release/SplineAirfoilDesigner
           # Exactly the two files of a release, under their names.

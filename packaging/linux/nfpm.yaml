@@ -18,6 +18,16 @@ description: |-
   geometric G1-G3 continuity where sections meet, written exactly to STEP,
   IGES or DXF.
 
+# Up to 0.2.1 the package was spline-fitter (the app was named Airfoil Spline Fitter). Installing
+# this one removes it: deb Conflicts + Replaces (apt, dpkg -i and the graphical installers remove
+# the old package in favour of this one), rpm Obsoletes (nfpm writes `replaces` as Obsoletes) and
+# Conflicts. The two share no file, so without this both would stay installed, each with its own
+# menu entry.
+conflicts:
+  - spline-fitter
+replaces:
+  - spline-fitter
+
 # The binary links glibc, libgcc_s and ALSA directly. Windowing (X11/Wayland, xkbcommon) and
 # OpenGL are loaded at runtime with dlopen, so they aren't ELF NEEDED entries: list them here.
 overrides:

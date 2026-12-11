@@ -16,6 +16,9 @@ set -u
 APPDIR="$(dirname "$(readlink -f "$0")")"
 DESK_ID=SplineAirfoilDesigner
 DESK_MARKER="X-SplineAirfoilDesigner-Generated=true"
+# The entry the AppImages of the versions named Airfoil Spline Fitter (0.2.1 and before) wrote.
+EARLIER_DESK_ID=AirfoilSplineFitter
+EARLIER_DESK_MARKER="X-SplineFitter-Generated=true"
 
 integrate() {
   case "${SPLINE_AIRFOIL_DESIGNER_NO_DESKTOP_INTEGRATION:-${SPLINE_FITTER_NO_DESKTOP_INTEGRATION:-}}" in
@@ -35,9 +38,19 @@ integrate() {
   data="${XDG_DATA_HOME:-$home/.local/share}"
   src_desktop="$APPDIR/usr/share/applications/$DESK_ID.desktop"
   [ -f "$src_desktop" ] || return 0
+  apps="$data/applications"
+  icons="$data/icons/hicolor"
+
+  # This app replaces Airfoil Spline Fitter: the menu entry an AppImage of it wrote goes, with
+  # its icons, so the menu doesn't offer both. Only an entry with that version's mark: one the
+  # user edited, and the icons it names, stay.
+  earlier="$apps/$EARLIER_DESK_ID.desktop"
+  if grep -q "^$EARLIER_DESK_MARKER\$" "$earlier" 2>/dev/null && rm -f "$earlier" 2>/dev/null; then
+    rm -f "$icons"/*/apps/"$EARLIER_DESK_ID".png 2>/dev/null
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1
+  fi
 
   src_icons="$APPDIR/usr/share/icons/hicolor"
-  icons="$data/icons/hicolor"
   if [ -d "$src_icons" ]; then
     (cd "$src_icons" && find . -type f) | while IFS= read -r rel; do
       mkdir -p "$icons/$(dirname "$rel")" 2>/dev/null || continue
@@ -46,7 +59,6 @@ integrate() {
     command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f "$icons" 2>/dev/null
   fi
 
-  apps="$data/applications"
   mkdir -p "$apps" 2>/dev/null || return 0
   target="$apps/$DESK_ID.desktop"
   if [ ! -f "$target" ] || grep -q "^$DESK_MARKER\$" "$target" 2>/dev/null; then
