@@ -95,6 +95,12 @@ impl<T: Send + 'static, R: Send + 'static> Batch<T, R> {
         self.threaded
     }
 
+    /// Whether threads of its own do the tasks: the caller need not wait
+    /// for them, only look how far they are.
+    pub fn threaded(&self) -> bool {
+        self.threaded
+    }
+
     /// Does the next task on this thread; false when none is left to take.
     pub fn step(&self) -> bool {
         self.shared.step()

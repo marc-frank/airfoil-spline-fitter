@@ -383,6 +383,78 @@ impl ReadingAirfoils {
     pub fn count(&self) -> usize {
         self.batch.len()
     }
+
+    /// Whether threads read them (the desktop): the window need not wait.
+    pub fn in_background(&self) -> bool {
+        self.batch.threaded()
+    }
+}
+
+/// A spline file of Save splines of the selected runs to write: what it is
+/// of, and on the desktop where it goes.
+struct SplineTask {
+    file: PlannedSpline,
+    #[cfg(not(target_arch = "wasm32"))]
+    path: PathBuf,
+}
+
+/// What became of a spline file: written (on the desktop), its name and
+/// text to write (the browser writes them all together), or its name and
+/// why it could not be.
+#[cfg(not(target_arch = "wasm32"))]
+type SplineWritten = std::result::Result<(), (String, String)>;
+#[cfg(target_arch = "wasm32")]
+type SplineWritten = std::result::Result<(String, String), (String, String)>;
+
+impl SplineTask {
+    fn write(self) -> SplineWritten {
+        let name = self.file.name.clone();
+        let text = self.file.text().map_err(|e| (name.clone(), e.0))?;
+        #[cfg(not(target_arch = "wasm32"))]
+        return std::fs::write(&self.path, text).map_err(|e| (name, e.to_string()));
+        #[cfg(target_arch = "wasm32")]
+        Ok((name, text))
+    }
+}
+
+/// The splines of the selected runs being saved, in the dialog that shows
+/// how far it is: on the desktop each file made and written by threads of
+/// their own, in the browser each made a slice of time a frame and then
+/// written together. A file is whole once written: Cancel keeps those
+/// written (the browser has written none yet).
+pub struct SavingSplines {
+    batch: Batch<SplineTask, SplineWritten>,
+    folder: SplineFolder,
+    /// Files there already that were skipped.
+    skipped: usize,
+}
+
+impl SavingSplines {
+    /// Writes on for `slice` (on the desktop, waits that long for the
+    /// threads); false when every file is done.
+    pub fn write(&mut self, slice: Duration) -> bool {
+        self.batch.run_for(slice)
+    }
+
+    /// The share of the files that are done, 0 to 1.
+    pub fn progress(&self) -> f32 {
+        self.batch.progress()
+    }
+
+    /// How many files it writes.
+    pub fn count(&self) -> usize {
+        self.batch.len()
+    }
+
+    /// The folder, as the status line names it.
+    pub fn folder(&self) -> &str {
+        &self.folder.shown
+    }
+
+    /// Whether threads write them (the desktop): the window need not wait.
+    pub fn in_background(&self) -> bool {
+        self.batch.threaded()
+    }
 }
 
 /// An airfoil file read, for the load window; why not, as the window or
@@ -1196,9 +1268,16 @@ impl App {
 
     /// Saves the planned splines into `folder` (the desktop), asking
     /// first where files of their names are there already.
+    /// What is in the folder is listed once: a file of a name is there
+    /// where the listing has the name, or has it in other case and the
+    /// folder takes it for the name (Windows and macOS tell names apart
+    /// whatever their case).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn save_splines_to(&mut self, plan: SplinePlan, folder: PathBuf) {
-        let there = plan.names().map(|n| folder.join(n).exists()).collect();
+        let listed: Vec<String> = std::fs::read_dir(&folder).map_or_else(|_| Vec::new(), |entries| entries.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect());
+        let exact: std::collections::HashSet<&str> = listed.iter().map(String::as_str).collect();
+        let lower: std::collections::HashSet<String> = listed.iter().map(|n| n.to_lowercase()).collect();
+        let there = plan.names().map(|n| exact.contains(n) || (lower.contains(&n.to_lowercase()) && folder.join(n).exists())).collect();
         let folder = SplineFolder { shown: folder.display().to_string(), path: folder };
         self.ask_and_save_splines(plan, folder, there);
     }
@@ -1255,43 +1334,82 @@ impl App {
 
     /// Writes each planned spline, as Save spline writes the shown run,
     /// over a file of its name where `replace`, else skipping those
-    /// `there` says are there already.
+    /// `there` says are there already: at once where they are written
+    /// within a second, else in a dialog that shows how far the writing is
+    /// and can cancel it.
     fn write_splines(&mut self, plan: SplinePlan, folder: SplineFolder, there: &[bool], replace: bool) {
         let mut skipped = 0;
-        let mut failed: Vec<(String, String)> = Vec::new();
-        let mut texts: Vec<(String, String)> = Vec::new();
-        for (file, &is_there) in plan.files.iter().zip(there) {
+        let mut tasks = Vec::new();
+        for (file, &is_there) in plan.files.into_iter().zip(there) {
             if is_there && !replace {
                 skipped += 1;
                 continue;
             }
-            match file.text() {
-                Ok(text) => texts.push((file.name.clone(), text)),
-                Err(e) => failed.push((file.name.clone(), e.0)),
+            #[cfg(not(target_arch = "wasm32"))]
+            tasks.push(SplineTask { path: folder.path.join(&file.name), file });
+            #[cfg(target_arch = "wasm32")]
+            tasks.push(SplineTask { file });
+        }
+        let mut batch = Batch::new(tasks, SplineTask::write);
+        batch.spawn(self.work_threads);
+        let mut saving = SavingSplines { batch, folder, skipped };
+        if behind_bar(saving.write(self.file_slice), saving.progress()) {
+            self.show_progress(format!("Saving {} to {}", format_count(saving.count(), "spline"), saving.folder()));
+            self.dialog = Some(Dialog::SavingSplines(saving));
+            return;
+        }
+        self.finish_saving_splines(saving);
+    }
+
+    /// Writes what is left of the splines being saved and says what was
+    /// saved (the browser writes them now, and says so later).
+    pub fn finish_saving_splines(&mut self, saving: SavingSplines) {
+        let SavingSplines { batch, folder, skipped } = saving;
+        let (mut done, mut failed) = (Vec::new(), Vec::new());
+        for written in batch.finish() {
+            match written {
+                Ok(file) => done.push(file),
+                Err(failure) => failed.push(failure),
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            let mut saved = 0;
-            for (name, text) in texts {
-                match std::fs::write(folder.path.join(&name), text) {
-                    Ok(()) => saved += 1,
-                    Err(e) => failed.push((name, e.to_string())),
-                }
-            }
-            self.splines_saved(&folder.shown, saved, skipped, failed);
-        }
+        self.splines_saved(&folder.shown, done.len(), skipped, failed, 0);
         #[cfg(target_arch = "wasm32")]
-        crate::web::write_files(&folder.id, &folder.shown, texts, skipped, failed);
+        crate::web::write_files(&folder.id, &folder.shown, done, skipped, failed);
+    }
+
+    /// Cancel of the splines being saved: those written are kept, and the
+    /// status line says how many, and how many were not saved. The browser
+    /// writes them all together at the end, so none is.
+    pub fn cancel_saving_splines(&mut self, saving: SavingSplines) {
+        let count = saving.count();
+        let SavingSplines { batch, folder, skipped } = saving;
+        let written = batch.stop();
+        if cfg!(target_arch = "wasm32") {
+            return self.set_status("Save cancelled");
+        }
+        let (mut saved, mut failed) = (0, Vec::new());
+        for (_, w) in written {
+            match w {
+                Ok(_) => saved += 1,
+                Err(failure) => failed.push(failure),
+            }
+        }
+        let left = count - saved - failed.len();
+        self.splines_saved(&folder.shown, saved, skipped, failed, left);
     }
 
     /// Says what was saved: "Saved 12 splines to C:\splines | skipped 3
-    /// already there | 1 failed: naca0012.deg5.spline.dat: access is
-    /// denied", each failure in the message log.
-    pub(crate) fn splines_saved(&mut self, folder: &str, saved: usize, skipped: usize, failed: Vec<(String, String)>) {
+    /// already there | cancelled, 40 not saved | 1 failed:
+    /// naca0012.deg5.spline.dat: access is denied", each failure in the
+    /// message log.
+    pub(crate) fn splines_saved(&mut self, folder: &str, saved: usize, skipped: usize, failed: Vec<(String, String)>, cancelled: usize) {
         let mut status = format!("Saved {} to {folder}", format_count(saved, "spline"));
         if skipped > 0 {
             status += &format!(" | skipped {} already there", format_count_with(skipped, "", "").trim_end());
+        }
+        if cancelled > 0 {
+            status += &format!(" | cancelled, {} not saved", format_count_with(cancelled, "", "").trim_end());
         }
         let Some((name, why)) = failed.first() else {
             return self.set_status(status);

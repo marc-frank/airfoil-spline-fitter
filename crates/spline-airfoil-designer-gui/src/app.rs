@@ -927,7 +927,7 @@ impl App {
                 let there = plan.names().map(|n| names.contains(&n.to_lowercase())).collect();
                 self.ask_and_save_splines(plan, crate::actions::SplineFolder { shown: name, id }, there);
             }
-            Incoming::SplinesWritten { folder, saved, skipped, failed } => self.splines_saved(&folder, saved, skipped, failed),
+            Incoming::SplinesWritten { folder, saved, skipped, failed } => self.splines_saved(&folder, saved, skipped, failed, 0),
             Incoming::Emptied(note) => {
                 // Said after what the status line says of the save (it was
                 // cancelled, or why it failed), which stays.

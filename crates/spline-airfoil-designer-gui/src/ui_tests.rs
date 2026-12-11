@@ -13665,6 +13665,104 @@ fn saving_splines_asks_before_replacing_files() {
     assert_ne!(std::fs::read_to_string(&old).unwrap(), "old", "replaced");
 }
 
+/// Many spline files are written behind a progress bar, as a project is
+/// saved (the dialog "Save splines": "Writing 30 spline files to ...",
+/// the bar, what Cancel leaves, Cancel); written within a second they are
+/// saved at once. A file is whole once written: Cancel keeps those
+/// written and says how many were not saved. The desktop's threads write
+/// them while the frames go on.
+#[test]
+fn many_splines_are_saved_behind_a_progress_bar() {
+    use crate::dialogs::Dialog;
+    use egui_kittest::kittest::Queryable;
+    // One fitted airfoil, its run copied to 30 runs: 30 files of one name,
+    // numbered.
+    let (mut h, _) = naca_airfoils(&["2412"]);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    {
+        let file = h.state_mut().projects.file.as_mut().unwrap();
+        let run = file.runs[0].as_ref().clone();
+        for _ in 1..30 {
+            let number = file.take_run_number().unwrap();
+            file.runs.push(std::sync::Arc::new(spline_airfoil_designer::project::Run { number, ..run.clone() }));
+        }
+    }
+    h.state_mut().projects.touch();
+    h.state_mut().projects.selected = h.state().projects.runs().iter().map(|r| Row::Run(r.number)).collect();
+    h.run_steps(2);
+    let written = |dir: &std::path::Path| std::fs::read_dir(dir).unwrap().count();
+    let share = |h: &Harness<'static, App>| match &h.state().dialog {
+        Some(Dialog::SavingSplines(saving)) => Some(saving.progress()),
+        _ => None,
+    };
+
+    // Written within the first slice: saved at once.
+    let dir = tempfile::tempdir().unwrap();
+    let plan = h.state_mut().spline_plan();
+    assert_eq!(plan.files.len(), 30);
+    h.state_mut().save_splines_to(plan, dir.path().to_path_buf());
+    assert!(h.state().dialog.is_none());
+    assert_eq!(h.state().status, format!("Saved 30 splines to {}", dir.path().display()));
+    assert_eq!(written(dir.path()), 30);
+
+    // A file a frame, on the window's thread: the dialog shows how far.
+    h.state_mut().work_threads = 0;
+    h.state_mut().file_slice = std::time::Duration::ZERO;
+    let slow = tempfile::tempdir().unwrap();
+    let plan = h.state_mut().spline_plan();
+    h.state_mut().save_splines_to(plan, slow.path().to_path_buf());
+    assert_eq!(share(&h), Some(1.0 / 30.0), "one file written");
+    assert_eq!(h.state().status, format!("Saving 30 splines to {}", slow.path().display()));
+    h.run_steps(3);
+    assert!(h.query_by_label("Save splines").is_some());
+    assert!(h.query_by_label_contains("Writing 30 spline files to ").is_some());
+    assert!(h.query_by_label("Cancel keeps the files written so far.").is_some());
+    shot(&mut h, "save_splines_writing");
+    let done = (share(&h).unwrap() * 30.0).round() as usize;
+    assert_eq!(done, 4, "a file a frame");
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    assert!(h.state().dialog.is_none());
+    // The frames until the click wrote on.
+    let kept = written(slow.path());
+    assert!(kept >= done && kept < 30, "{kept} after {done}");
+    assert_eq!(h.state().status, format!("Saved {kept} splines to {} | cancelled, {} not saved", slow.path().display(), 30 - kept));
+    // Written to the end, frame by frame.
+    let all = tempfile::tempdir().unwrap();
+    let plan = h.state_mut().spline_plan();
+    h.state_mut().save_splines_to(plan, all.path().to_path_buf());
+    for _ in 0..100 {
+        if share(&h).is_none() {
+            break;
+        }
+        h.step();
+    }
+    assert_eq!(h.state().status, format!("Saved 30 splines to {}", all.path().display()));
+    assert_eq!(written(all.path()), 30);
+
+    // Threads of their own (the desktop).
+    h.state_mut().work_threads = 2;
+    let threads = tempfile::tempdir().unwrap();
+    let plan = h.state_mut().spline_plan();
+    h.state_mut().save_splines_to(plan, threads.path().to_path_buf());
+    let start = std::time::Instant::now();
+    while share(&h).is_some() {
+        h.step();
+        assert!(start.elapsed() < std::time::Duration::from_secs(30), "the saving ends");
+    }
+    assert_eq!(h.state().status, format!("Saved 30 splines to {}", threads.path().display()));
+    let names = |dir: &std::path::Path| {
+        let mut n: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        n.sort();
+        n
+    };
+    assert_eq!(names(threads.path()), names(dir.path()));
+    for name in names(dir.path()) {
+        assert_eq!(std::fs::read(threads.path().join(&name)).unwrap(), std::fs::read(dir.path().join(&name)).unwrap(), "{name}");
+    }
+}
+
 /// The owner's request of 2026-12-10: every drop-down's chevron points by
 /// where its menu really stands (`Glyph::drop_down`): closed, the way the
 /// menu will open; open, back toward the control, the way it folds away.

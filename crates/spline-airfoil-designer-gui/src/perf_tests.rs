@@ -471,3 +471,45 @@ fn perf_open_a_folder_of_airfoils() {
     println!("{out}");
     report(&out);
 }
+
+/// File > Save splines of the selected runs with every run of the library
+/// selected, into an empty folder: how long the call holds the window, the
+/// frames until the files are written, and how long that takes.
+#[test]
+#[ignore = "reads the project file that SPLINE_AIRFOIL_DESIGNER_LIBRARY names"]
+fn perf_save_the_splines_of_every_run() {
+    use crate::dialogs::Dialog;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness();
+    let mut out = open_library(&mut h, &dir);
+    let rows: std::collections::BTreeSet<crate::explorer::Row> = h.state().projects.runs().iter().map(|r| crate::explorer::Row::Run(r.number)).collect();
+    h.state_mut().projects.selected = rows;
+    settle(&mut h, 3);
+    let folder = tempfile::tempdir().unwrap();
+    let start = Instant::now();
+    let plan = h.state_mut().spline_plan();
+    let planned = start.elapsed();
+    let files = plan.files.len();
+    h.state_mut().save_splines_to(plan, folder.path().to_path_buf());
+    let held = start.elapsed();
+    let mut writing = Vec::new();
+    while matches!(h.state().dialog, Some(Dialog::SavingSplines(_))) {
+        writing.push(frame(&mut h));
+        assert!(writing.len() < 100_000, "the writing ends");
+    }
+    let written = start.elapsed();
+    out += &format!(
+        "\n### {files} spline files: planned in {:.3} s, the call held the window {:.3} s, written after {:.3} s ({} frames between, slowest {:.1} ms); {}\n",
+        planned.as_secs_f64(),
+        held.as_secs_f64(),
+        written.as_secs_f64(),
+        writing.len(),
+        writing.iter().map(FrameRec::total).fold(0.0, f64::max),
+        h.state().status
+    );
+    if !writing.is_empty() {
+        out += &summary("the frames while the splines are written", &writing);
+    }
+    println!("{out}");
+    report(&out);
+}

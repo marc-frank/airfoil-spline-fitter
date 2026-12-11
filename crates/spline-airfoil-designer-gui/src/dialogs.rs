@@ -481,6 +481,9 @@ pub enum Dialog {
     /// Airfoil files being read for the load window: how far it is, and
     /// Cancel.
     ReadingAirfoils(crate::actions::ReadingAirfoils),
+    /// The splines of the selected runs being saved: how far it is, and
+    /// Cancel.
+    SavingSplines(crate::actions::SavingSplines),
     /// A newer release: what changed, and its download.
     #[cfg(not(target_arch = "wasm32"))]
     Update(crate::update::UpdateDialog),
@@ -1190,6 +1193,17 @@ fn cut_name(ui: &Ui, before: &str, name: &str, after: &str, font: &egui::FontId,
     with(lo)
 }
 
+/// The next frame of a dialog of work not done: at once where the window
+/// does the work, a slice of time a frame; where threads do it, in a
+/// slice's time, so the bar moves as often while the window waits idle.
+fn repaint_while_working(ctx: &egui::Context, background: bool, slice: Duration) {
+    if background {
+        ctx.request_repaint_after(slice);
+    } else {
+        ctx.request_repaint();
+    }
+}
+
 /// The dialog of work that shows how far it is (opening and saving a
 /// project, reading airfoil files, saving spline files): what it is doing,
 /// `doing` (the text before the object, and the object, a file name cut
@@ -1620,10 +1634,11 @@ impl App {
                 }
             }
             Dialog::ReadingAirfoils(reading) => {
-                // Reads on (on the desktop, waits for the threads that read),
-                // then shows how far it is; read, the load window takes its
-                // place.
-                let more = reading.read(self.file_slice);
+                // Reads on, then shows how far it is; read, the load window
+                // takes its place. Threads that read (the desktop) are not
+                // waited for: the window looks again in a slice's time.
+                let background = reading.in_background();
+                let more = reading.read(if background { Duration::ZERO } else { self.file_slice });
                 let files = format_count(reading.count(), "file");
                 let leaves = ("Cancel leaves the project as it was.", "", "");
                 match progress_dialog(ctx, &p, READING_AIRFOILS, ("Reading ", &files), leaves, reading.progress()) {
@@ -1632,12 +1647,37 @@ impl App {
                         false
                     }
                     _ if more => {
-                        ctx.request_repaint();
+                        repaint_while_working(ctx, background, self.file_slice);
                         true
                     }
                     _ => {
                         let Dialog::ReadingAirfoils(reading) = dialog else { unreachable!() };
                         self.finish_reading(reading);
+                        return;
+                    }
+                }
+            }
+            Dialog::SavingSplines(saving) => {
+                // Writes on, then shows how far it is; threads that write
+                // (the desktop) are not waited for.
+                let background = saving.in_background();
+                let more = saving.write(if background { Duration::ZERO } else { self.file_slice });
+                let doing = format!("Writing {} to ", format_count(saving.count(), "spline file"));
+                // The browser writes them all at the end.
+                let leaves = if cfg!(target_arch = "wasm32") { "Cancel saves none of them." } else { "Cancel keeps the files written so far." };
+                match progress_dialog(ctx, &p, "Save splines", (&doing, saving.folder()), (leaves, "", ""), saving.progress()) {
+                    Answer::Reject => {
+                        let Dialog::SavingSplines(saving) = dialog else { unreachable!() };
+                        self.cancel_saving_splines(saving);
+                        return;
+                    }
+                    _ if more => {
+                        repaint_while_working(ctx, background, self.file_slice);
+                        true
+                    }
+                    _ => {
+                        let Dialog::SavingSplines(saving) = dialog else { unreachable!() };
+                        self.finish_saving_splines(saving);
                         return;
                     }
                 }
