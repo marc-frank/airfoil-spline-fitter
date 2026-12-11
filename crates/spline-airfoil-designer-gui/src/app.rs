@@ -153,8 +153,15 @@ pub struct App {
     pub adjusted: Vec<(&'static str, String)>,
     /// The user chose to lose the unsaved runs for the action now repeated.
     pub discard_confirmed: bool,
-    /// How long a frame reads on in a project being opened.
+    /// How long a frame reads on in a project being opened (or writes on
+    /// in one being saved, and waits for airfoil files being read or spline
+    /// files being written).
     pub file_slice: std::time::Duration,
+    /// How many threads read airfoil files, and write spline files, many
+    /// at a time: those that measure runs (`crate::measuring`); none in
+    /// the browser, where the window does it between its frames (and the
+    /// tests that count the frames).
+    pub work_threads: usize,
     /// The user answered the unsaved-runs question of closing: close.
     pub close_now: bool,
     /// What a dialog's answer does once its window is gone: a native file
@@ -291,6 +298,10 @@ impl App {
             adjusted: Vec::new(),
             discard_confirmed: false,
             file_slice: crate::actions::FILE_SLICE,
+            #[cfg(not(target_arch = "wasm32"))]
+            work_threads: crate::measuring::threads(),
+            #[cfg(target_arch = "wasm32")]
+            work_threads: 0,
             close_now: false,
             after_dialog: None,
             title_set: None,
@@ -1809,6 +1820,15 @@ impl eframe::App for App {
         }
         #[cfg(target_arch = "wasm32")]
         for item in crate::web::take() {
+            // Files that arrive while a dialog is open (picked before it
+            // opened: the browser reads them in its own time) wait until it
+            // closes, as one being read or written, or a question, is not
+            // to be replaced by them.
+            if self.modal_open() && matches!(item, crate::web::Incoming::File { .. } | crate::web::Incoming::Files { .. }) {
+                crate::web::put_back(item);
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                continue;
+            }
             self.incoming(item);
         }
         let title = self.title();

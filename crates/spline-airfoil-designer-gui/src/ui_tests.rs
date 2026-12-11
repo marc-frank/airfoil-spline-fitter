@@ -3551,6 +3551,151 @@ fn files_read_together_wait_in_one_load_window() {
     assert_eq!(load_window(&h).title(), "Open airfoil");
 }
 
+/// A folder of `n` airfoil files (NACA 2412 drawn at chords 1 to `n`,
+/// a.dat on), and a text file beside them, which is listed as not read.
+#[cfg(test)]
+fn many_airfoils(n: usize) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let naca = spline_airfoil_designer::bspline_varpro::airfoil::Naca4::new("2412", true).unwrap().points(41);
+    for i in 0..n {
+        let name = format!("a{i:03}");
+        std::fs::write(dir.path().join(format!("{name}.dat")), drawn(&name, &naca, 1.0 + i as f64, 0.0, (0.0, 0.0), 5)).unwrap();
+    }
+    dir
+}
+
+/// Airfoil files that take long to read are read behind a progress bar,
+/// as a project is opened (the dialog "Opening airfoils": "Reading 25
+/// files", the bar, what Cancel leaves, Cancel); read within a second
+/// they go to the load window at once. The window is drawn meanwhile: the
+/// browser reads them a slice of time a frame, the desktop's threads read
+/// them while the frames go on. Read, the dialog turns into the load
+/// window with every file in its place; Cancel (or Esc) loads none.
+#[test]
+fn airfoils_long_to_read_are_read_behind_a_progress_bar() {
+    use crate::dialogs::Dialog;
+    use egui_kittest::kittest::Queryable;
+    let dir = many_airfoils(24);
+    std::fs::write(dir.path().join("notes.dat"), "notes\nno numbers\n").unwrap();
+    let names: Vec<String> = (0..24).map(|i| format!("a{i:03}.dat")).chain(["notes.dat".to_string()]).collect();
+    // A frame reads one file, on the window's thread (as the browser does).
+    let slow = || {
+        let mut h = harness();
+        h.state_mut().work_threads = 0;
+        h.state_mut().file_slice = std::time::Duration::ZERO;
+        h.run_steps(2);
+        h
+    };
+    let share = |h: &Harness<'static, App>| match &h.state().dialog {
+        Some(Dialog::ReadingAirfoils(reading)) => Some(reading.progress()),
+        _ => None,
+    };
+    let listed = |h: &Harness<'static, App>| match &h.state().dialog {
+        Some(Dialog::LoadMany(m)) => m.files.iter().map(|f| f.as_ref().map_or_else(|u| u.source.clone(), |r| r.source.clone())).collect::<Vec<_>>(),
+        _ => panic!("the load window for several files is not open"),
+    };
+
+    // Read within the first slice: the load window at once.
+    let mut at_once = harness();
+    at_once.state_mut().open_airfoil_paths(&[dir.path().to_path_buf()]);
+    assert_eq!(listed(&at_once), names);
+
+    let mut h = slow();
+    h.state_mut().open_airfoil_paths(&[dir.path().to_path_buf()]);
+    let mut last = share(&h).expect("the dialog is open");
+    assert_eq!(last, 1.0 / 25.0, "one file read");
+    assert_eq!(h.state().status, "Opening 25 files", "the status line says what goes on");
+    let mut frames = 0;
+    while share(&h).is_some() {
+        h.step();
+        frames += 1;
+        assert!(frames < 100, "the reading ends");
+        let Some(now) = share(&h) else { break };
+        assert!(now > last, "frame {frames}: {now} after {last}");
+        last = now;
+        // A window inside the main one is laid out a frame before it shows.
+        if frames >= 2 {
+            assert!(h.query_by_label("Opening airfoils").is_some(), "frame {frames}");
+            assert!(h.query_by_label("Reading 25 files").is_some(), "frame {frames}");
+            assert!(h.query_by_label("Cancel leaves the project as it was.").is_some(), "frame {frames}");
+            assert!(h.query_by_label("Cancel").is_some(), "frame {frames}");
+        }
+        if frames == 6 {
+            shot(&mut h, "l_reading_airfoils");
+        }
+    }
+    // A file a frame, the first as the reading began.
+    assert_eq!(frames, 24);
+    assert_eq!(listed(&h), names);
+    let reason = match &h.state().dialog {
+        Some(Dialog::LoadMany(m)) => m.files[24].as_ref().err().map(|u| u.reason.clone()),
+        _ => None,
+    };
+    assert_eq!(reason.as_deref(), Some("No coordinates in notes.dat: the file needs x y pairs, one point per line."));
+    h.run_steps(3);
+    assert!(h.query_by_label("Load 24 airfoils").is_some(), "the load window shows");
+    shot(&mut h, "l_reading_airfoils_read");
+    h.get_by_label("Load 24 airfoils").click();
+    h.run_steps(3);
+    assert_eq!(h.state().status, "Loaded 24 airfoils | 1 could not be read");
+    let airfoils = h.state().projects.airfoils();
+    assert_eq!(airfoils.len(), 24);
+    assert_eq!(airfoils[23].outline.name, "a023");
+    assert_eq!(airfoils[23].outline.precision, 5);
+
+    // Cancel gives the reading up: the project is as it was.
+    let mut cancelled = slow();
+    cancelled.state_mut().new_naca_airfoil("0012", 41, true);
+    cancelled.run_steps(2);
+    cancelled.state_mut().open_airfoil_paths(&[dir.path().to_path_buf()]);
+    cancelled.run_steps(2);
+    assert!(share(&cancelled).is_some_and(|s| s < 1.0));
+    cancelled.get_by_label("Cancel").click();
+    cancelled.run_steps(3);
+    assert!(cancelled.state().dialog.is_none());
+    assert_eq!(cancelled.state().status, "Cancelled: the airfoils were not loaded");
+    assert_eq!(cancelled.state().projects.label(), "Unsaved project*\n1 airfoil, 0 optimization runs");
+    // So does Esc.
+    cancelled.state_mut().open_airfoil_paths(&[dir.path().to_path_buf()]);
+    cancelled.run_steps(2);
+    key(&mut cancelled, egui::Key::Escape, egui::Modifiers::NONE);
+    cancelled.run_steps(2);
+    assert!(cancelled.state().dialog.is_none());
+    assert_eq!(cancelled.state().status, "Cancelled: the airfoils were not loaded");
+
+    // Files the browser read: the same.
+    let mut read = slow();
+    let files = names.iter().map(|n| crate::actions::ReadFile { name: n.clone(), bytes: Ok(std::fs::read(dir.path().join(n)).unwrap()), path: None, folder: false }).collect();
+    read.state_mut().open_read_files(files, &[]);
+    assert!(share(&read).is_some());
+    for _ in 0..100 {
+        if share(&read).is_none() {
+            break;
+        }
+        read.step();
+    }
+    assert_eq!(listed(&read), names);
+
+    // Threads of their own (the desktop): the frames go on while they
+    // read, and every file is in its place.
+    let mut threads = harness();
+    threads.state_mut().file_slice = std::time::Duration::ZERO;
+    threads.run_steps(2);
+    assert!(threads.state().work_threads >= 1);
+    threads.state_mut().open_airfoil_paths(&[dir.path().to_path_buf()]);
+    let start = std::time::Instant::now();
+    while share(&threads).is_some() {
+        threads.step();
+        assert!(start.elapsed() < std::time::Duration::from_secs(30), "the reading ends");
+    }
+    assert_eq!(listed(&threads), names);
+    let points = |h: &Harness<'static, App>| match &h.state().dialog {
+        Some(Dialog::LoadMany(m)) => m.files.iter().filter_map(|f| f.as_ref().ok()).map(|r| r.loads().to_vec()).collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    assert_eq!(points(&threads), points(&at_once), "read as on one thread");
+}
+
 /// Dropping several airfoil files, or a folder, opens them in the load
 /// window for several files.
 #[test]
@@ -5213,6 +5358,7 @@ fn a_project_long_to_read_opens_behind_a_progress_bar() {
     assert!(reading.state_mut().open_project(&path));
     let mut last = share(&reading).expect("the dialog is open");
     assert!(last > 0.0 && last < 0.1, "{last}");
+    assert_eq!(reading.state().status, "Opening long.asfproj");
     assert!(reading.state().projects.file.is_none(), "nothing is open yet");
     let (mut frames, mut shown) = (0, 0);
     while reading.state().dialog.is_some() {
@@ -5359,6 +5505,7 @@ fn a_project_long_to_write_is_saved_behind_a_progress_bar() {
     // The head is written with the first slice.
     let mut last = share(&writing).expect("the dialog is open");
     assert!(last > 0.0 && last < 0.1, "{last}");
+    assert_eq!(writing.state().status, "Saving long.asfproj");
     let (mut frames, mut shown) = (0, 0);
     while writing.state().dialog.is_some() {
         assert!(!path.exists(), "the file is in place at the end");

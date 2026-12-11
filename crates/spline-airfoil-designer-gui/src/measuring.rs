@@ -306,7 +306,7 @@ impl Drop for Measuring {
 /// How many threads measure: as many as the processor has cores less one
 /// (a core is two hardware threads where it has two), one at least.
 #[cfg(not(target_arch = "wasm32"))]
-fn threads() -> usize {
+pub(crate) fn threads() -> usize {
     let logical = std::thread::available_parallelism().map_or(1, |n| n.get());
     (physical_cores().unwrap_or(logical).min(logical)).saturating_sub(1).max(1)
 }

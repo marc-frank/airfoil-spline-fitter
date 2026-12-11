@@ -154,6 +154,11 @@ pub fn repaint() {
     });
 }
 
+/// Puts what arrived back, for a later frame to take.
+pub fn put_back(item: Incoming) {
+    INBOX.with(|i| i.borrow_mut().push(item));
+}
+
 /// Everything that arrived since the last call.
 pub fn take() -> Vec<Incoming> {
     INBOX.with(|i| std::mem::take(&mut *i.borrow_mut()))

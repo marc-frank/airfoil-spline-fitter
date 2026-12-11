@@ -9,6 +9,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 use spline_airfoil_designer::analysis::default_tolerance_and_source;
+use spline_airfoil_designer::batch::Batch;
 use spline_airfoil_designer::bspline_varpro::airfoil::{resample, trailing_edge_segment, Naca4};
 use spline_airfoil_designer::bspline_varpro::export::{self, merge_curves, Units};
 use spline_airfoil_designer::formatting::{file_stem, format_count, format_count_with};
@@ -21,7 +22,7 @@ use spline_airfoil_designer::project::{self, AirfoilKey, LoadedProject, ProjectA
 use spline_airfoil_designer::{Result, Vec2};
 
 use crate::app::App;
-use crate::dialogs::{CadChoice, Dialog, ReadReport};
+use crate::dialogs::{CadChoice, Dialog, ReadReport, Unread};
 use crate::explorer::Row;
 use crate::messages::lower_first;
 
@@ -88,8 +89,16 @@ const MIN_PASTED_POINTS: usize = 5;
 pub const FILE_SLICE: Duration = Duration::from_millis(100);
 /// The share of a project the first slice has to read or write for the
 /// project to open or be saved without the dialog: such a project is open,
-/// or saved, within a second.
+/// or saved, within a second. So too for airfoil files read and spline
+/// files written together.
 const AT_ONCE: f32 = 0.1;
+
+/// Whether work given its first slice of time goes on behind the dialog
+/// that shows how far it is: it is not done (`more`), and did less than a
+/// tenth of it (`done`, the share done); else what is left is done at once.
+fn behind_bar(more: bool, done: f32) -> bool {
+    more && done < AT_ONCE
+}
 
 /// A project being read, a slice of time a frame, in the dialog that shows
 /// how far the reading is.
@@ -261,6 +270,12 @@ fn not_an_airfoil(source: &str) -> String {
     format!("Cannot open {source}: it is not an airfoil file (.dat).")
 }
 
+/// Why an outline is not added: "Cannot open e387: ..." with why the
+/// settings cannot cut it.
+fn cannot_cut(outline: &Outline, why: &str) -> String {
+    format!("Cannot open {}: {}", outline.display_name(), lower_first(why))
+}
+
 /// What a folder without airfoil files says: "No airfoils in uiuc: the
 /// folder holds no .dat files."
 fn no_airfoils_in(folder: &str) -> String {
@@ -302,10 +317,79 @@ impl ReadFile {
     }
 }
 
+/// A file of several to read for the load window: a file on disk (the
+/// desktop), one the browser read, or one known already not to be read.
+pub(crate) enum ToRead {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Path(PathBuf),
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    Read(ReadFile),
+    Unread(Unread),
+}
+
+impl ToRead {
+    /// The file read and placed in `frame`, for the load window; why not.
+    fn read(self, frame: LoadFrame) -> std::result::Result<ReadReport, Unread> {
+        let (source, stem, parsed, path) = match self {
+            ToRead::Unread(unread) => return Err(unread),
+            ToRead::Path(path) => {
+                let source = file_name(&path);
+                if extension(&path) != ".dat" {
+                    return Err(Unread { reason: not_an_airfoil(&source), source });
+                }
+                let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let parsed = spline_airfoil_designer::io::read_text(&path).map(|text| parse_airfoil_text(&text, Some(&stem)));
+                (source, stem, parsed, path.to_string_lossy().into_owned())
+            }
+            ToRead::Read(f) => {
+                let source = f.name.clone();
+                // Not read at all (a folder that could not be), or not an airfoil.
+                let bytes = match &f.bytes {
+                    Err(e) => return Err(Unread { reason: f.unread(e), source }),
+                    Ok(_) if extension(Path::new(&f.name)) != ".dat" => return Err(Unread { reason: not_an_airfoil(&source), source }),
+                    Ok(bytes) => bytes,
+                };
+                let stem = Path::new(&f.name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                (source, stem.clone(), Ok(parse_airfoil_text(&decode(bytes), Some(&stem))), f.path.clone().unwrap_or_default())
+            }
+        };
+        read_report(parsed, &stem, &path, "Loaded", frame).map_err(|reason| Unread { source, reason })
+    }
+}
+
+/// Airfoil files read together (Open, Open folder of airfoils, a drop, the
+/// browser's picker) on their way to the load window: on the desktop by
+/// threads of their own, in the browser a slice of time a frame, in the
+/// dialog that shows how far the reading is. Cancel gives the reading up:
+/// nothing is loaded, as the load window's Cancel loads nothing.
+pub struct ReadingAirfoils {
+    batch: Batch<ToRead, std::result::Result<ReadReport, Unread>>,
+    frame: LoadFrame,
+}
+
+impl ReadingAirfoils {
+    /// Reads on for `slice` (on the desktop, waits that long for the
+    /// threads); false when every file is read.
+    pub fn read(&mut self, slice: Duration) -> bool {
+        self.batch.run_for(slice)
+    }
+
+    /// The share of the files that are read, 0 to 1.
+    pub fn progress(&self) -> f32 {
+        self.batch.progress()
+    }
+
+    /// How many files are read.
+    pub fn count(&self) -> usize {
+        self.batch.len()
+    }
+}
+
 /// An airfoil file read, for the load window; why not, as the window or
 /// the status line says it, where it could not be read or holds no
-/// coordinates. `path` is empty for a file the browser read.
-fn read_report(parsed: Result<Option<ParsedAirfoil>>, filename: &str, path: &str, verb: &str) -> std::result::Result<ReadReport, String> {
+/// coordinates. `path` is empty for a file the browser read. Placed in
+/// `frame`.
+fn read_report(parsed: Result<Option<ParsedAirfoil>>, filename: &str, path: &str, verb: &str, frame: LoadFrame) -> std::result::Result<ReadReport, String> {
     let source = Path::new(path).file_name().map_or_else(|| format!("{filename}.dat"), |f| f.to_string_lossy().into_owned());
     // A browser's path (fsa/<id>/<name>) ends in the name too.
     match parsed {
@@ -313,7 +397,7 @@ fn read_report(parsed: Result<Option<ParsedAirfoil>>, filename: &str, path: &str
         Ok(None) => Err(format!("No coordinates in {source}: the file needs x y pairs, one point per line.")),
         Ok(Some(parsed)) => {
             let name = parsed.name.clone().unwrap_or_else(|| filename.to_string());
-            Ok(ReadReport::new(parsed, &source, filename, &name, path, verb))
+            Ok(ReadReport::placed_in(parsed, &source, filename, &name, path, verb, frame))
         }
     }
 }
@@ -444,13 +528,13 @@ impl App {
         // The files chosen by name, then each folder's.
         let (folders, mut files): (Vec<&PathBuf>, Vec<&PathBuf>) = paths.iter().partition(|p| p.is_dir());
         files.sort_by_key(|p| file_name(p));
-        let mut listed: Vec<std::result::Result<PathBuf, crate::dialogs::Unread>> = files.into_iter().map(|p| Ok(p.clone())).collect();
+        let mut listed: Vec<std::result::Result<PathBuf, Unread>> = files.into_iter().map(|p| Ok(p.clone())).collect();
         for folder in &folders {
             match spline_airfoil_designer::naming::airfoil_files(folder) {
                 Ok(names) => listed.extend(names.into_iter().map(|n| Ok(folder.join(n)))),
                 Err(e) => {
                     let source = file_name(folder);
-                    listed.push(Err(crate::dialogs::Unread { reason: folder_unread(&source, &e.0), source }));
+                    listed.push(Err(Unread { reason: folder_unread(&source, &e.0), source }));
                 }
             }
         }
@@ -461,24 +545,7 @@ impl App {
             },
             [Ok(path)] => self.open_path(path),
             [Err(u)] => self.fail(u.reason.clone()),
-            _ => {
-                let frame = self.load_frame();
-                let reports = listed
-                    .into_iter()
-                    .map(|l| {
-                        l.and_then(|path| {
-                            let source = file_name(&path);
-                            if extension(&path) != ".dat" {
-                                return Err(crate::dialogs::Unread { reason: not_an_airfoil(&source), source });
-                            }
-                            let filename = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                            let parsed = spline_airfoil_designer::io::read_text(&path).map(|text| parse_airfoil_text(&text, Some(&filename)));
-                            read_report(parsed, &filename, &path.to_string_lossy(), "Loaded").map_err(|reason| crate::dialogs::Unread { source, reason })
-                        })
-                    })
-                    .collect();
-                self.dialog = Some(Dialog::LoadMany(crate::dialogs::LoadMany::new(reports, frame)));
-            }
+            _ => self.begin_reading(listed.into_iter().map(|l| l.map_or_else(ToRead::Unread, ToRead::Path)).collect()),
         }
     }
 
@@ -515,23 +582,31 @@ impl App {
 
     /// The load window for several files the browser read.
     fn load_read_files(&mut self, files: Vec<ReadFile>) {
+        self.begin_reading(files.into_iter().map(ToRead::Read).collect());
+    }
+
+    /// Reads several airfoil files for the load window: at once where they
+    /// are read within a second (as a project is opened), else in a dialog
+    /// that shows how far the reading is and can cancel it. On the desktop
+    /// threads read them, so the window is drawn meanwhile; the browser
+    /// reads them between its frames.
+    fn begin_reading(&mut self, files: Vec<ToRead>) {
         let frame = self.load_frame();
-        let reports = files
-            .into_iter()
-            .map(|f| {
-                let source = f.name.clone();
-                // Not read at all (a folder that could not be), or not an airfoil.
-                let bytes = match &f.bytes {
-                    Err(e) => return Err(crate::dialogs::Unread { reason: f.unread(e), source }),
-                    Ok(_) if extension(Path::new(&f.name)) != ".dat" => return Err(crate::dialogs::Unread { reason: not_an_airfoil(&source), source }),
-                    Ok(bytes) => bytes,
-                };
-                let stem = Path::new(&f.name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                let parsed = Ok(parse_airfoil_text(&decode(bytes), Some(&stem)));
-                read_report(parsed, &stem, f.path.as_deref().unwrap_or(""), "Loaded").map_err(|reason| crate::dialogs::Unread { source, reason })
-            })
-            .collect();
-        self.dialog = Some(Dialog::LoadMany(crate::dialogs::LoadMany::new(reports, frame)));
+        let mut batch = Batch::new(files, move |file: ToRead| file.read(frame));
+        batch.spawn(self.work_threads);
+        let mut reading = ReadingAirfoils { batch, frame };
+        if behind_bar(reading.read(self.file_slice), reading.progress()) {
+            self.show_progress(format!("Opening {}", format_count(reading.count(), "file")));
+            self.dialog = Some(Dialog::ReadingAirfoils(reading));
+            return;
+        }
+        self.finish_reading(reading);
+    }
+
+    /// The load window for the files read (what is left of them is read now).
+    pub fn finish_reading(&mut self, reading: ReadingAirfoils) {
+        let ReadingAirfoils { batch, frame } = reading;
+        self.dialog = Some(Dialog::LoadMany(crate::dialogs::LoadMany::new(batch.finish(), frame)));
     }
 
     /// Where the load window places airfoils at first: the user's last
@@ -545,11 +620,11 @@ impl App {
     /// the project (one it holds already is not added twice), and the
     /// first is shown with its latest fit. "Loaded 3 airfoils, normalized |
     /// 1 could not be read"; the message log says why of each.
-    pub fn load_many(&mut self, files: Vec<std::result::Result<ReadReport, crate::dialogs::Unread>>, frame: LoadFrame) {
-        let (mut first, mut loaded, mut failed) = (None, 0, 0);
-        let mut recent = Vec::new();
+    pub fn load_many(&mut self, files: Vec<std::result::Result<ReadReport, Unread>>, frame: LoadFrame) {
+        let mut failed = 0;
+        let (mut outlines, mut paths) = (Vec::new(), Vec::new());
         for file in files {
-            let r = match file {
+            let mut r = match file {
                 Ok(r) => r,
                 Err(unread) => {
                     failed += 1;
@@ -557,22 +632,22 @@ impl App {
                     continue;
                 }
             };
-            let (coords, precision) = r.parsed.with_corrections(&r.accept, frame);
-            let outline = Outline { coordinates: coords, filename: r.filename.clone(), name: r.name.clone(), precision };
-            match self.add_outline(outline, &r.path) {
-                Ok(key) => {
-                    loaded += 1;
-                    first.get_or_insert(key);
-                    if !r.path.is_empty() {
-                        recent.push(r.path.clone());
-                    }
+            // The points as the preview placed them.
+            let (coords, precision) = r.take_loads(frame);
+            let outline = Outline { coordinates: coords, filename: std::mem::take(&mut r.filename), name: std::mem::take(&mut r.name), precision };
+            match self.cut_by_settings(&outline) {
+                Ok(_) => {
+                    outlines.push(outline);
+                    paths.push(std::mem::take(&mut r.path));
                 }
                 Err(e) => {
                     failed += 1;
-                    self.log_error(e);
+                    self.log_error(cannot_cut(&outline, &e.0));
                 }
             }
         }
+        let keys = self.add_outlines(outlines, &paths);
+        let (first, loaded) = (keys.first().copied(), keys.len());
         // The boxes keep their last choice, the first file loaded tops the
         // recent files: one write of the settings.
         self.store.set_many(|store| {
@@ -581,9 +656,7 @@ impl App {
                     store.set_bool(key, on);
                 }
             }
-            for path in recent.iter().rev() {
-                store.add_recent(Path::new(path));
-            }
+            store.add_recents(paths.iter().filter(|p| !p.is_empty()).map(Path::new));
         });
         if let Some(key) = first {
             self.show_airfoil(key);
@@ -665,7 +738,7 @@ impl App {
     /// Makes a read airfoil file the airfoil; `path` is empty for one the
     /// browser read.
     fn set_parsed_airfoil(&mut self, parsed: Result<Option<ParsedAirfoil>>, filename: &str, path: &str) {
-        match read_report(parsed, filename, path, "Loaded") {
+        match read_report(parsed, filename, path, "Loaded", self.load_frame()) {
             Ok(report) => self.offer(report),
             Err(e) => self.fail(e),
         }
@@ -677,8 +750,7 @@ impl App {
     /// decimals are those the values use: a text without decimals (pasted,
     /// or a file) is of whole numbers, as in millimetres.
     fn offer(&mut self, report: ReadReport) {
-        let frame = self.load_frame();
-        self.dialog = Some(Dialog::ReadReport(report.in_frame(frame)));
+        self.dialog = Some(Dialog::ReadReport(report));
     }
 
     /// Puts `coords` on screen as an airfoil of the project: added to it,
@@ -718,7 +790,7 @@ impl App {
     /// changes, so a failure leaves the window as it was.
     fn add_outline(&mut self, outline: Outline, path: &str) -> std::result::Result<AirfoilKey, String> {
         if let Err(e) = self.cut_by_settings(&outline) {
-            return Err(format!("Cannot open {}: {}", outline.display_name(), lower_first(&e.0)));
+            return Err(cannot_cut(&outline, &e.0));
         }
         let project = self.projects.file.get_or_insert_with(ProjectFile::default);
         let airfoils = project.airfoils.len();
@@ -733,6 +805,29 @@ impl App {
         }
         self.toggle_airfoil(key, true);
         Ok(key)
+    }
+
+    /// Adds outlines the settings cut to the project as [`Self::add_outline`]
+    /// adds one, each with its file's path (empty for none), looked up at
+    /// once among those it holds; their keys.
+    fn add_outlines(&mut self, outlines: Vec<Outline>, paths: &[String]) -> Vec<AirfoilKey> {
+        if outlines.is_empty() {
+            return Vec::new();
+        }
+        let project = self.projects.file.get_or_insert_with(ProjectFile::default);
+        let airfoils = project.airfoils.len();
+        let keys = project.add_airfoils(outlines);
+        if project.airfoils.len() != airfoils {
+            self.projects.modified = true;
+        }
+        self.projects.touch();
+        for (&key, path) in keys.iter().zip(paths) {
+            if !path.is_empty() {
+                self.projects.sources.insert(key, path.clone());
+            }
+            self.toggle_airfoil(key, true);
+        }
+        keys
     }
 
     /// An outline cut as the next fit will cut it: for the sidebar's
@@ -923,7 +1018,7 @@ impl App {
         match parse_airfoil_text(text, None) {
             Some(parsed) if parsed.coords.len() >= MIN_PASTED_POINTS => {
                 let name = parsed.name.clone().unwrap_or_else(|| "Pasted airfoil".into());
-                self.offer(ReadReport::new(parsed, "The pasted airfoil", "", &name, "", "Pasted"));
+                self.offer(ReadReport::placed_in(parsed, "The pasted airfoil", "", &name, "", "Pasted", self.load_frame()));
             }
             _ => self.fail("No airfoil coordinates on the clipboard: copy x y pairs, one point per line"),
         }
@@ -1401,7 +1496,8 @@ impl App {
             }
         };
         let mut opening = Opening { opened, path, recent };
-        if opening.read(self.file_slice) && opening.progress() < AT_ONCE {
+        if behind_bar(opening.read(self.file_slice), opening.progress()) {
+            self.show_progress(format!("Opening {}", opening.name()));
             self.dialog = Some(Dialog::Opening(opening));
             return true;
         }
@@ -1673,6 +1769,7 @@ impl App {
         // now, but no faster than the file takes it: one the browser has
         // to catch up with goes on in the dialog.
         if saving.write(self.file_slice) && (saving.progress() < AT_ONCE || saving.write(Duration::MAX)) {
+            self.show_progress(format!("Saving {}", saving.name()));
             self.dialog = Some(Dialog::Saving(saving));
             return;
         }

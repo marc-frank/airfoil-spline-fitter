@@ -6,6 +6,7 @@
 //! project and log files the application writes.
 
 pub mod analysis;
+pub mod batch;
 pub mod formatting;
 pub mod geometry;
 pub mod io;

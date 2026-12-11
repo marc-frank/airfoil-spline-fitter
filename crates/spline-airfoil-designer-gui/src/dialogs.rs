@@ -135,17 +135,27 @@ struct PlacedPoints {
     of: Option<(Vec<bool>, LoadFrame)>,
     /// Every point read, placed; the findings' indices point into it.
     points: Vec<Vec2>,
-    /// The points that load.
+    /// The points that load, and their decimals.
     loads: Vec<Vec2>,
+    precision: i32,
 }
 
 impl ReadReport {
+    /// The load window's report of `parsed`, read from `source`, placed as
+    /// it was read.
+    #[cfg(test)]
     pub fn new(parsed: ParsedAirfoil, source: &str, filename: &str, name: &str, path: &str, verb: &str) -> Self {
+        Self::placed_in(parsed, source, filename, name, path, verb, LoadFrame::default())
+    }
+
+    /// The load window's report of `parsed`, read from `source`, placed
+    /// in `frame`.
+    pub fn placed_in(parsed: ParsedAirfoil, source: &str, filename: &str, name: &str, path: &str, verb: &str, frame: LoadFrame) -> Self {
         let mut report = ReadReport {
             source: source.to_string(),
             accept: vec![true; parsed.cleanup.findings.len()],
             parsed,
-            frame: LoadFrame::default(),
+            frame,
             selected: None,
             view: View::default(),
             filename: filename.to_string(),
@@ -196,6 +206,17 @@ impl ReadReport {
         &self.placed.loads
     }
 
+    /// The points that load placed in `frame`, with the corrections
+    /// checked, and their decimals: those of the preview where it shows
+    /// them so already, else worked out now.
+    pub fn take_loads(&mut self, frame: LoadFrame) -> (Vec<Vec2>, i32) {
+        self.frame = frame;
+        self.place();
+        // Taken: worked out again where they are asked for again.
+        self.placed.of = None;
+        (std::mem::take(&mut self.placed.loads), self.placed.precision)
+    }
+
     /// Places the points again where the corrections or the frame chosen
     /// changed. Where that moves them, the preview follows: zoomed to the
     /// mistake it shows, else the whole airfoil.
@@ -204,10 +225,10 @@ impl ReadReport {
         if self.placed.of.as_ref() == Some(&of) {
             return;
         }
-        let placement = self.parsed.placement(&self.accept, self.frame);
+        let (loads, placement, precision) = self.parsed.placed(&self.accept, self.frame);
         let points: Vec<Vec2> = self.parsed.read_points.iter().map(|&q| placement.apply(q)).collect();
         let moved = self.placed.of.is_some() && points != self.placed.points;
-        self.placed = PlacedPoints { loads: self.parsed.with_corrections(&self.accept, self.frame).0, points, of: Some(of) };
+        self.placed = PlacedPoints { loads, precision, points, of: Some(of) };
         if moved {
             match self.selected {
                 Some(i) => self.zoom_to(i),
@@ -297,6 +318,11 @@ pub fn placed_words(frame: LoadFrame) -> &'static str {
 /// The load window's title for several files.
 pub const LOAD_MANY: &str = "Open airfoils";
 
+/// The title of the dialog that shows how far the files for it are read.
+/// Not the load window's: a dialog keeps its place by its title, and the
+/// load window opens anew, centred at its own size.
+pub const READING_AIRFOILS: &str = "Opening airfoils";
+
 /// A file of several that could not be read at all: listed with why, and
 /// not loaded.
 pub struct Unread {
@@ -327,13 +353,34 @@ pub struct LoadMany {
     offset: f32,
     /// The check boxes of the last frame: Enter on one loads.
     checks: Vec<egui::Id>,
+    /// The list's rows and the widths of its columns, made once: the
+    /// files do not change while the window is open.
+    list: Option<FileList>,
+}
+
+/// The rows of the load window's list, and the widths of its points and
+/// mistakes columns (as wide as their widest text).
+struct FileList {
+    lines: Vec<FileLine>,
+    points_width: f32,
+    mistakes_width: f32,
+}
+
+/// A row of the load window's list: the file's name, its points, the count
+/// of its mistakes, its tooltip, and whether it was read.
+struct FileLine {
+    name: String,
+    points: String,
+    mistakes: String,
+    tip: String,
+    read: bool,
 }
 
 impl LoadMany {
     /// The window for `files`, every one placed in `frame`.
     pub fn new(files: Vec<Result<ReadReport, Unread>>, frame: LoadFrame) -> Self {
         let files = files.into_iter().map(|f| f.map(|r| r.in_frame(frame))).collect();
-        LoadMany { files, selected: 0, frame, column: 0.0, focus_row: None, offset: 0.0, checks: Vec::new() }
+        LoadMany { files, selected: 0, frame, column: 0.0, focus_row: None, offset: 0.0, checks: Vec::new(), list: None }
     }
 
     /// How many of the files were read: the airfoils Load loads.
@@ -431,6 +478,9 @@ pub enum Dialog {
     Opening(crate::actions::Opening),
     /// A project being saved: how far it is, and Cancel.
     Saving(crate::actions::Saving),
+    /// Airfoil files being read for the load window: how far it is, and
+    /// Cancel.
+    ReadingAirfoils(crate::actions::ReadingAirfoils),
     /// A newer release: what changed, and its download.
     #[cfg(not(target_arch = "wasm32"))]
     Update(crate::update::UpdateDialog),
@@ -1140,6 +1190,30 @@ fn cut_name(ui: &Ui, before: &str, name: &str, after: &str, font: &egui::FontId,
     with(lo)
 }
 
+/// The dialog of work that shows how far it is (opening and saving a
+/// project, reading airfoil files, saving spline files): what it is doing,
+/// `doing` (the text before the object, and the object, a file name cut
+/// in the middle where it is long), the bar at the share done, what Cancel
+/// leaves (`leaves`, the text around a file name), and Cancel. The work
+/// goes on while it is open.
+fn progress_dialog(ctx: &egui::Context, p: &Palette, title: &str, doing: (&str, &str), leaves: (&str, &str, &str), share: f32) -> Answer {
+    open_dialog(ctx, p, Spec::modal(title, size::DIALOG_CONFIRM).focus_later(), |ui| {
+        let reading = egui::FontId::proportional(typeface::READING);
+        let line = cut_name(ui, doing.0, doing.1, "", &reading, ui.available_width());
+        ui.add(egui::Label::new(RichText::new(line).size(typeface::READING).color(p.ink)).truncate()).on_hover_text(doing.1);
+        ui.add_space(size::LABEL_GAP - ui.spacing().item_spacing.y);
+        progress_row(ui, p, share);
+        let base = egui::FontId::proportional(typeface::BASE);
+        let line = cut_name(ui, leaves.0, leaves.1, leaves.2, &base, ui.available_width());
+        ui.add(egui::Label::new(RichText::new(line).color(p.pencil)).truncate());
+        group_gap(ui);
+        match buttons(ui, p, &[Button::new("Cancel")], Some(0), Some(title)) {
+            Some(_) => Answer::Reject,
+            None => Answer::Open,
+        }
+    })
+}
+
 /// A determinate bar with its percentage at the right (Logbook section
 /// 8.10): whole percent, 99% at most while the work is not done.
 fn progress_row(ui: &mut Ui, p: &Palette, share: f32) {
@@ -1508,20 +1582,8 @@ impl App {
             Dialog::Opening(opening) => {
                 // Reads on, then shows how far it is.
                 let more = opening.read(self.file_slice);
-                let answer = open_dialog(ctx, &p, Spec::modal("Open project", size::DIALOG_CONFIRM).focus_later(), |ui| {
-                    let reading = egui::FontId::proportional(typeface::READING);
-                    let line = cut_name(ui, "Reading ", &opening.name(), "", &reading, ui.available_width());
-                    ui.add(egui::Label::new(RichText::new(line).size(typeface::READING).color(p.ink)).truncate()).on_hover_text(opening.name());
-                    ui.add_space(size::LABEL_GAP - ui.spacing().item_spacing.y);
-                    progress_row(ui, &p, opening.progress());
-                    ui.label(RichText::new("Cancel leaves the open project as it was.").color(p.pencil));
-                    group_gap(ui);
-                    match buttons(ui, &p, &[Button::new("Cancel")], Some(0), Some("Open project")) {
-                        Some(_) => Answer::Reject,
-                        None => Answer::Open,
-                    }
-                });
-                match answer {
+                let leaves = ("Cancel leaves the open project as it was.", "", "");
+                match progress_dialog(ctx, &p, "Open project", ("Reading ", &opening.name()), leaves, opening.progress()) {
                     Answer::Reject => {
                         self.set_status("Open cancelled");
                         false
@@ -1540,23 +1602,8 @@ impl App {
             Dialog::Saving(saving) => {
                 // Writes on, then shows how far it is.
                 let more = saving.write(self.file_slice);
-                let answer = open_dialog(ctx, &p, Spec::modal("Save project", size::DIALOG_CONFIRM).focus_later(), |ui| {
-                    let name = saving.name();
-                    let reading = egui::FontId::proportional(typeface::READING);
-                    let line = cut_name(ui, "Writing ", &name, "", &reading, ui.available_width());
-                    ui.add(egui::Label::new(RichText::new(line).size(typeface::READING).color(p.ink)).truncate()).on_hover_text(&name);
-                    ui.add_space(size::LABEL_GAP - ui.spacing().item_spacing.y);
-                    progress_row(ui, &p, saving.progress());
-                    let base = egui::FontId::proportional(typeface::BASE);
-                    let line = cut_name(ui, "Cancel leaves ", &name, " as it was.", &base, ui.available_width());
-                    ui.add(egui::Label::new(RichText::new(line).color(p.pencil)).truncate());
-                    group_gap(ui);
-                    match buttons(ui, &p, &[Button::new("Cancel")], Some(0), Some("Save project")) {
-                        Some(_) => Answer::Reject,
-                        None => Answer::Open,
-                    }
-                });
-                match answer {
+                let name = saving.name();
+                match progress_dialog(ctx, &p, "Save project", ("Writing ", &name), ("Cancel leaves ", &name, " as it was."), saving.progress()) {
                     Answer::Reject => {
                         self.set_status("Save cancelled");
                         false
@@ -1568,6 +1615,29 @@ impl App {
                     _ => {
                         let Dialog::Saving(saving) = dialog else { unreachable!() };
                         self.finish_saving(saving);
+                        return;
+                    }
+                }
+            }
+            Dialog::ReadingAirfoils(reading) => {
+                // Reads on (on the desktop, waits for the threads that read),
+                // then shows how far it is; read, the load window takes its
+                // place.
+                let more = reading.read(self.file_slice);
+                let files = format_count(reading.count(), "file");
+                let leaves = ("Cancel leaves the project as it was.", "", "");
+                match progress_dialog(ctx, &p, READING_AIRFOILS, ("Reading ", &files), leaves, reading.progress()) {
+                    Answer::Reject => {
+                        self.set_status("Cancelled: the airfoils were not loaded");
+                        false
+                    }
+                    _ if more => {
+                        ctx.request_repaint();
+                        true
+                    }
+                    _ => {
+                        let Dialog::ReadingAirfoils(reading) = dialog else { unreachable!() };
+                        self.finish_reading(reading);
                         return;
                     }
                 }
@@ -2265,36 +2335,35 @@ fn files_list(ui: &mut Ui, p: &Palette, many: &mut LoadMany, height: f32) {
     let font = egui::FontId::proportional(typeface::BASE);
     let header = crate::fonts::bold_id(typeface::BASE);
     let heads = ["File", "Points", "Mistakes"];
-    struct Line {
-        name: String,
-        points: String,
-        mistakes: String,
-        tip: String,
-        read: bool,
+    if many.list.is_none() {
+        let lines: Vec<FileLine> = many
+            .files
+            .iter()
+            .map(|f| match f {
+                Ok(r) => {
+                    let (points, mistakes) = (r.parsed.read_points.len(), r.findings().len());
+                    let tip = match mistakes {
+                        0 => format!("{} holds {}", r.source, format_count(points, "point")),
+                        m => format!("{} holds {} and has {}", r.source, format_count(points, "point"), format_count(m, "mistake")),
+                    };
+                    let mistakes = if mistakes == 0 { String::new() } else { format_count_with(mistakes, "", "").trim_end().to_string() };
+                    FileLine { name: r.source.clone(), points: format_count_with(points, "", "").trim_end().to_string(), mistakes, tip, read: true }
+                }
+                Err(u) => FileLine { name: u.source.clone(), points: String::new(), mistakes: String::new(), tip: u.reason.clone(), read: false },
+            })
+            .collect();
+        let painter = ui.painter();
+        let width = |text: &str, font: &egui::FontId| painter.layout_no_wrap(text.to_string(), font.clone(), p.ink).size().x;
+        // The digits are tabular: the longest text is the widest.
+        let widest = |text: fn(&FileLine) -> &str| lines.iter().map(text).max_by_key(|t| t.chars().count()).map_or(0.0, |t| width(t, &font));
+        let points_width = widest(|l| &l.points).max(width(heads[1], &header)) + size::INSET;
+        let mistakes_width = widest(|l| &l.mistakes).max(width(heads[2], &header)) + size::INSET;
+        many.list = Some(FileList { lines, points_width, mistakes_width });
     }
-    let lines: Vec<Line> = many
-        .files
-        .iter()
-        .map(|f| match f {
-            Ok(r) => {
-                let (points, mistakes) = (r.parsed.read_points.len(), r.findings().len());
-                let tip = match mistakes {
-                    0 => format!("{} holds {}", r.source, format_count(points, "point")),
-                    m => format!("{} holds {} and has {}", r.source, format_count(points, "point"), format_count(m, "mistake")),
-                };
-                let mistakes = if mistakes == 0 { String::new() } else { format_count_with(mistakes, "", "").trim_end().to_string() };
-                Line { name: r.source.clone(), points: format_count_with(points, "", "").trim_end().to_string(), mistakes, tip, read: true }
-            }
-            Err(u) => Line { name: u.source.clone(), points: String::new(), mistakes: String::new(), tip: u.reason.clone(), read: false },
-        })
-        .collect();
-    let painter = ui.painter().clone();
-    let width = |text: &str, font: &egui::FontId| painter.layout_no_wrap(text.to_string(), font.clone(), p.ink).size().x;
-    // Points and mistakes as wide as their widest text; the name takes the rest.
-    let points_w = lines.iter().map(|l| width(&l.points, &font)).fold(width(heads[1], &header), f32::max) + size::INSET;
-    let mistakes_w = lines.iter().map(|l| width(&l.mistakes, &font)).fold(width(heads[2], &header), f32::max) + size::INSET;
+    let list = many.list.take().expect("made above");
+    let (lines, points_w, mistakes_w) = (&list.lines, list.points_width, list.mistakes_width);
     const NOT_READ: &str = "Not read";
-    let cells = |ui: &Ui, r: egui::Rect, line: Option<&Line>| {
+    let cells = |ui: &Ui, r: egui::Rect, line: Option<&FileLine>| {
         let name_room = r.width() - points_w - mistakes_w - 2.0 * size::CELL_PADDING;
         let right = |x: f32, text: &str, font: egui::FontId, color: egui::Color32| {
             ui.painter().text(egui::pos2(x - size::CELL_PADDING, r.center().y), egui::Align2::RIGHT_CENTER, text, font, color);
@@ -2329,8 +2398,9 @@ fn files_list(ui: &mut Ui, p: &Palette, many: &mut LoadMany, height: f32) {
     // The keys move the selection while a row has them.
     let rows = many.files.len();
     let mut moved = None;
-    let row_ids: Vec<egui::Id> = (0..rows).map(|i| ui.scope_id().with(("load_many_row", i))).collect();
-    if ui.memory(|m| m.focused()).is_some_and(|f| row_ids.contains(&f)) {
+    let scope = ui.scope_id();
+    let row_id = move |i: usize| scope.with(("load_many_row", i));
+    if ui.memory(|m| m.focused()).is_some_and(|f| (0..rows).any(|i| row_id(i) == f)) {
         let page = ((height - HEAD) / ROW).floor().max(1.0) as usize;
         ui.input_mut(|i| {
             let s = many.selected;
@@ -2370,7 +2440,7 @@ fn files_list(ui: &mut Ui, p: &Palette, many: &mut LoadMany, height: f32) {
         for i in range {
             let line = &lines[i];
             let rect = ui.allocate_space(egui::vec2(ui.available_width(), ROW)).1;
-            let row = ui.interact(rect, row_ids[i], egui::Sense::click());
+            let row = ui.interact(rect, row_id(i), egui::Sense::click());
             let fill = if many.selected == i {
                 Some(p.selected)
             } else if row.hovered() {
@@ -2401,6 +2471,7 @@ fn files_list(ui: &mut Ui, p: &Palette, many: &mut LoadMany, height: f32) {
         }
     });
     many.offset = shown.state.clamped_offset().y;
+    many.list = Some(list);
     if focused {
         many.focus_row = None;
     }

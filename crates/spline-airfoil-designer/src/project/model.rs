@@ -192,6 +192,46 @@ impl ProjectFile {
         if let Some(kept) = self.airfoils.iter().find(|a| same(&a.outline)) {
             return kept.key;
         }
+        self.push_airfoil(outline)
+    }
+
+    /// Adds outlines as [`Self::add_airfoil`] adds each, in their order,
+    /// and returns their keys: one the project holds already, or one given
+    /// before it among them, is not added again. Each is looked up by its
+    /// points and names at once, not compared with every airfoil.
+    pub fn add_airfoils(&mut self, outlines: impl IntoIterator<Item = Outline>) -> Vec<AirfoilKey> {
+        use std::collections::HashMap;
+        // Equal points have equal bits, but for the sign of a zero.
+        let hash = |o: &Outline| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (&o.filename, &o.name, o.coordinates.len()).hash(&mut h);
+            for p in &o.coordinates {
+                ((p.x + 0.0).to_bits(), (p.y + 0.0).to_bits()).hash(&mut h);
+            }
+            h.finish()
+        };
+        let mut held: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (i, a) in self.airfoils.iter().enumerate() {
+            held.entry(hash(&a.outline)).or_default().push(i);
+        }
+        let same = |a: &Outline, b: &Outline| a.coordinates == b.coordinates && a.filename == b.filename && a.name == b.name;
+        outlines
+            .into_iter()
+            .map(|outline| {
+                let h = hash(&outline);
+                let found = held.get(&h).and_then(|at| at.iter().find(|&&i| same(&self.airfoils[i].outline, &outline)));
+                if let Some(&i) = found {
+                    return self.airfoils[i].key;
+                }
+                held.entry(h).or_default().push(self.airfoils.len());
+                self.push_airfoil(outline)
+            })
+            .collect()
+    }
+
+    /// Adds an outline under a new key.
+    fn push_airfoil(&mut self, outline: Outline) -> AirfoilKey {
         let key = AirfoilKey(self.next_key);
         self.next_key += 1;
         self.airfoils.push(Arc::new(ProjectAirfoil { key, outline }));
@@ -533,13 +573,23 @@ pub(crate) mod tests {
         assert_eq!(p.add_airfoil(naca0012()), first, "the same outline");
         // Read again with other decimals: the same airfoil, which keeps its own.
         let recounted = Outline { precision: naca0012().precision - 2, ..naca0012() };
-        assert_eq!(p.add_airfoil(recounted), first, "the same points and names");
+        assert_eq!(p.add_airfoil(recounted.clone()), first, "the same points and names");
         assert_eq!(p.airfoil(first).unwrap().outline, naca0012());
         let other = Outline { name: "NACA 0012 again".into(), ..naca0012() };
         let second = p.add_airfoil(other.clone());
         assert_eq!(second, AirfoilKey(2));
         assert_eq!(p.airfoil(second).unwrap().outline, other);
         assert!(p.airfoil(AirfoilKey(3)).is_none());
+        // Several at once: each as alone, one given twice among them once.
+        // The nose at (-0, 0): the same points.
+        let mut zero = naca0012();
+        let nose = zero.coordinates.iter().position(|q| q.x == 0.0 && q.y == 0.0).expect("the nose is (0, 0)");
+        zero.coordinates[nose].x = -0.0;
+        let third = Outline { filename: "third".into(), ..naca0012() };
+        let keys = p.add_airfoils([naca0012(), third.clone(), other.clone(), third.clone(), recounted.clone(), zero]);
+        assert_eq!(keys, [first, AirfoilKey(3), second, AirfoilKey(3), first, first]);
+        assert_eq!(p.airfoils.len(), 3);
+        assert_eq!(p.airfoil(AirfoilKey(3)).unwrap().outline, third);
         // A deleted run's number is not given again.
         p.runs.pop();
         assert_eq!(p.take_run_number().unwrap(), 3);

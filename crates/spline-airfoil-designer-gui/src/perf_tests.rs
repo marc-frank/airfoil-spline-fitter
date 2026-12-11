@@ -416,3 +416,58 @@ fn perf_fit_selected_airfoils() {
     }
     report(&out);
 }
+
+/// A folder of airfoil files opened (File > Open folder of airfoils), as
+/// SPLINE_AIRFOIL_DESIGNER_AIRFOILS names it (the library's 12,407 files):
+/// how long the window is held by the call that opens it, the frames until
+/// the load window shows, the load window's own frames, how long Load
+/// holds it, and the frame after; into an empty window, then once more
+/// into the window that holds them all, then read on the window's thread
+/// a slice of time a frame, as the browser reads them.
+#[test]
+#[ignore = "reads the folder of airfoil files that SPLINE_AIRFOIL_DESIGNER_AIRFOILS names"]
+fn perf_open_a_folder_of_airfoils() {
+    use crate::dialogs::Dialog;
+    let folder = std::path::PathBuf::from(std::env::var_os("SPLINE_AIRFOIL_DESIGNER_AIRFOILS").expect("SPLINE_AIRFOIL_DESIGNER_AIRFOILS names a folder of airfoil files"));
+    let mut h = harness();
+    h.state_mut().set_theme(Some(crate::theme::ThemeMode::Light), Some(0));
+    settle(&mut h, 3);
+    let mut out = String::new();
+    for pass in ["into an empty window", "again, every airfoil held already", "on the window's thread, as the browser reads them"] {
+        if pass.starts_with("on the window's thread") {
+            h.state_mut().work_threads = 0;
+        }
+        let start = Instant::now();
+        h.state_mut().open_airfoil_paths(std::slice::from_ref(&folder));
+        let held = start.elapsed();
+        let mut reading = Vec::new();
+        while !matches!(h.state().dialog, Some(Dialog::LoadMany(_))) {
+            reading.push(frame(&mut h));
+            assert!(reading.len() < 100_000, "the reading ends");
+        }
+        let read = start.elapsed();
+        let window = paced(&mut h, 20, no_input, |_| false);
+        let Some(Dialog::LoadMany(mut many)) = h.state_mut().dialog.take() else { unreachable!() };
+        let files = std::mem::take(&mut many.files);
+        let start = Instant::now();
+        h.state_mut().load_many(files, many.frame);
+        let load = start.elapsed();
+        let after = paced(&mut h, 6, no_input, |_| false);
+        out += &format!(
+            "\n### {pass}: the call held the window {:.3} s; the load window after {:.3} s ({} frames between, slowest {:.1} ms); Load held it {:.3} s, the frame after {:.1} ms; {}\n",
+            held.as_secs_f64(),
+            read.as_secs_f64(),
+            reading.len(),
+            reading.iter().map(FrameRec::total).fold(0.0, f64::max),
+            load.as_secs_f64(),
+            after.first().map_or(0.0, FrameRec::total),
+            h.state().status
+        );
+        if !reading.is_empty() {
+            out += &summary(&format!("{pass}: the frames while the files are read"), &reading);
+        }
+        out += &summary(&format!("{pass}: the load window's frames"), &window);
+    }
+    println!("{out}");
+    report(&out);
+}

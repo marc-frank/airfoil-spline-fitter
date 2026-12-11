@@ -27,6 +27,9 @@ pub fn settings_file(app_id: &str) -> Option<PathBuf> {
 #[cfg(target_arch = "wasm32")]
 const WEB_KEY: &str = "AirfoilSplineFitter.settings";
 
+/// How many recent files are kept.
+const RECENT_FILES: usize = 10;
+
 /// A small JSON file in the user's configuration folder (the page's local
 /// storage in the browser).
 pub struct Store {
@@ -144,7 +147,7 @@ impl Store {
         }
     }
 
-    /// The recent files, newest first.
+    /// The recent files, newest first ([`RECENT_FILES`] at most).
     pub fn recent_files(&self) -> Vec<String> {
         match self.values.get("recent_files") {
             Some(Value::Array(items)) => items.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
@@ -159,15 +162,30 @@ impl Store {
 
     /// Puts a path at the top of the recent files (at most ten).
     pub fn add_recent(&mut self, path: &std::path::Path) {
+        self.add_recents([path]);
+    }
+
+    /// Puts files at the top of the recent files, the first on top, as
+    /// [`Self::add_recent`] of each from the last to the first would: the
+    /// ten files listed are worked out once.
+    pub fn add_recents<'a>(&mut self, paths: impl IntoIterator<Item = &'a std::path::Path>) {
+        let mut files: Vec<String> = Vec::new();
+        let mut keys = std::collections::HashSet::new();
         // The browser can reopen only files it was allowed to keep.
-        if cfg!(target_arch = "wasm32") && !path.starts_with("fsa/") {
+        let kept = paths.into_iter().filter(|path| !cfg!(target_arch = "wasm32") || path.starts_with("fsa/"));
+        let new = kept.map(|path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned());
+        let mut new = new.peekable();
+        if new.peek().is_none() {
             return;
         }
-        let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned();
-        let key = full.to_lowercase();
-        let mut files: Vec<String> = self.recent_files().into_iter().filter(|f| f.to_lowercase() != key).collect();
-        files.insert(0, full);
-        files.truncate(10);
+        for full in new.chain(self.recent_files()) {
+            if files.len() == RECENT_FILES {
+                break;
+            }
+            if keys.insert(full.to_lowercase()) {
+                files.push(full);
+            }
+        }
         self.set_recent_files(&files);
     }
 

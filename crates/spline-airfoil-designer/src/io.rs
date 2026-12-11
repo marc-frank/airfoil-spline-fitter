@@ -80,6 +80,9 @@ pub fn split_lines(text: &str) -> Vec<&str> {
 /// A number as written: digits with `_` only between digits are accepted
 /// (Python's float syntax); only finite values count.
 fn parse_number(text: &str) -> Option<f64> {
+    if !text.contains('_') {
+        return text.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    }
     let bytes = text.as_bytes();
     let underscores_ok = bytes
         .iter()
@@ -149,27 +152,58 @@ pub fn get_precision(text: &str) -> i32 {
     exponent.trim().parse::<i32>().map_or(decimals, |e| decimals - e)
 }
 
-/// Decimal places a number uses: those written, less its trailing zeros,
-/// which a writer pads with (`0.99956000` uses 5, `1.0000` none,
-/// `1.2300e-01` 3).
-fn used_decimals(text: &str) -> i32 {
-    let lower = text.to_lowercase().replace('d', "e");
-    let (mantissa, exponent) = lower.split_once('e').unwrap_or((&lower, ""));
-    let decimals = mantissa.split_once('.').map_or(0, |(_, frac)| frac.trim_end_matches('0').chars().count() as i32);
-    decimals - exponent.trim().parse::<i32>().unwrap_or(0)
-}
-
 /// Decimal places of a file's coordinates: the most any number uses,
 /// without trailing zeros. A zero at a decimal place that another number
 /// fills is a digit of the data; one at a place no number fills is padding.
 /// Numbers in e-notation are written to a number of significant digits, so
 /// their grid is the coarser the larger they are: the file has at most the
 /// fewest decimals any of them writes.
+#[cfg(test)]
 fn file_precision(texts: &[&str]) -> i32 {
-    let scientific = |t: &str| t.to_lowercase().replace('d', "e").contains('e');
-    let used = texts.iter().map(|t| used_decimals(t)).max();
-    let sci = texts.iter().filter(|t| scientific(t)).map(|t| get_precision(t)).min();
+    precision_of(texts.iter().map(|t| Written::of(t)))
+}
+
+/// [`file_precision`] of the numbers written as `written` says.
+fn precision_of(written: impl Iterator<Item = Written>) -> i32 {
+    let (mut used, mut sci) = (None::<i32>, None::<i32>);
+    for w in written {
+        used = Some(used.map_or(w.used, |u| u.max(w.used)));
+        if let Some(p) = w.scientific {
+            sci = Some(sci.map_or(p, |s| s.min(p)));
+        }
+    }
     used.into_iter().chain(sci).min().map_or(0, |p| p.max(0))
+}
+
+/// How a number is written, as far as its decimals go. Worked out once,
+/// as the number is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Written {
+    /// The decimal places it uses: those written, less its trailing zeros,
+    /// which a writer pads with (`0.99956000` uses 5, `1.0000` none,
+    /// `1.2300e-01` 3).
+    used: i32,
+    /// In e-notation, the decimal places written ([`get_precision`]).
+    scientific: Option<i32>,
+}
+
+impl Written {
+    fn of(text: &str) -> Self {
+        // As `get_precision` reads it, without copies of the text.
+        let exponent_at = text.bytes().position(|b| matches!(b, b'e' | b'E' | b'd' | b'D'));
+        let (mantissa, exponent) = match exponent_at {
+            Some(at) => (&text[..at], &text[at + 1..]),
+            None => (text, ""),
+        };
+        let fraction = mantissa.split_once('.').map(|(_, f)| f);
+        let written = fraction.map_or(0, |f| f.chars().count() as i32);
+        let used = fraction.map_or(0, |f| f.trim_end_matches('0').chars().count() as i32);
+        let power = exponent.trim().parse::<i32>().ok();
+        Written {
+            used: used - power.unwrap_or(0),
+            scientific: exponent_at.map(|_| if exponent.is_empty() { written } else { power.map_or(written, |e| written - e) }),
+        }
+    }
 }
 
 /// Points without the outliers far from the median point (unless that would
@@ -515,10 +549,10 @@ pub fn scaled_precision(precision: i32, scale: f64) -> i32 {
     (result as i32).max(0)
 }
 
-/// A coordinate line read as numbers, with the texts as written.
+/// A coordinate line read as numbers, with how they are written.
 struct Row {
     point: Vec2,
-    texts: [String; 2],
+    written: [Written; 2],
     /// Line in the text, from 1.
     line: usize,
 }
@@ -610,8 +644,8 @@ pub struct ParsedAirfoil {
     /// The points as the file has them (in Selig order, every point read);
     /// the findings' indices point into it.
     pub read_points: Vec<Vec2>,
-    /// The x and y texts of each of `read_points`.
-    read_texts: Vec<[String; 2]>,
+    /// How the x and y of each of `read_points` are written.
+    read_written: Vec<[Written; 2]>,
     /// Decimal places the file's values use.
     read_precision: i32,
 }
@@ -624,9 +658,18 @@ impl ParsedAirfoil {
     /// mistyped point that is removed is no digit of the data), scaled with
     /// them where they are normalized; turning leaves them as they are.
     pub fn with_corrections(&self, accept: &[bool], frame: LoadFrame) -> (Vec<Vec2>, i32) {
-        let (points, decimals) = self.kept(accept);
+        let (points, _, decimals) = self.placed(accept, frame);
+        (points, decimals)
+    }
+
+    /// [`Self::with_corrections`] with the placement that places them, in
+    /// one go: the points that load, where they go, their decimals.
+    pub fn placed(&self, accept: &[bool], frame: LoadFrame) -> (Vec<Vec2>, Placement, i32) {
+        let removed = self.removed(accept);
+        let points = self.kept_points(&removed);
         let placement = Placement::of(&points, frame);
-        (points.iter().map(|&p| placement.apply(p)).collect(), scaled_precision(decimals, placement.scale()))
+        let decimals = scaled_precision(self.kept_precision(&removed), placement.scale());
+        (points.iter().map(|&p| placement.apply(p)).collect(), placement, decimals)
     }
 
     /// Every correction taken, in `frame`.
@@ -643,7 +686,7 @@ impl ParsedAirfoil {
     /// computed from the points [`Self::with_corrections`] keeps, it maps
     /// every one of `read_points`, those removed too, to where it loads.
     pub fn placement(&self, accept: &[bool], frame: LoadFrame) -> Placement {
-        Placement::of(&self.kept(accept).0, frame)
+        Placement::of(&self.kept_points(&self.removed(accept)), frame)
     }
 
     /// The decimal places the file's values use (of all `read_points`).
@@ -651,15 +694,21 @@ impl ParsedAirfoil {
         self.read_precision
     }
 
-    /// The points the corrections `accept` picks keep, without outliers,
-    /// and the decimals of the values they keep as written.
-    fn kept(&self, accept: &[bool]) -> (Vec<Vec2>, i32) {
-        let removed: std::collections::HashSet<usize> =
-            self.cleanup.findings.iter().zip(accept).filter(|(_, &a)| a).flat_map(|(f, _)| f.removes.iter().copied()).collect();
-        let kept = |i: &usize| !removed.contains(i);
-        let points = (0..self.read_points.len()).filter(kept).map(|i| self.read_points[i]).collect();
-        let texts: Vec<&str> = (0..self.read_texts.len()).filter(kept).flat_map(|i| self.read_texts[i].iter().map(String::as_str)).collect();
-        (filter_coordinate_outliers(points), file_precision(&texts))
+    /// The points the corrections `accept` picks remove.
+    fn removed(&self, accept: &[bool]) -> std::collections::HashSet<usize> {
+        self.cleanup.findings.iter().zip(accept).filter(|(_, &a)| a).flat_map(|(f, _)| f.removes.iter().copied()).collect()
+    }
+
+    /// The points kept where `removed` are removed, without outliers.
+    fn kept_points(&self, removed: &std::collections::HashSet<usize>) -> Vec<Vec2> {
+        let points = (0..self.read_points.len()).filter(|i| !removed.contains(i)).map(|i| self.read_points[i]).collect();
+        filter_coordinate_outliers(points)
+    }
+
+    /// The decimals of the values kept where `removed` are removed, as
+    /// written.
+    fn kept_precision(&self, removed: &std::collections::HashSet<usize>) -> i32 {
+        precision_of((0..self.read_written.len()).filter(|i| !removed.contains(i)).flat_map(|i| self.read_written[i]))
     }
 }
 
@@ -667,6 +716,33 @@ impl ParsedAirfoil {
 pub fn parse_airfoil_file(path: &Path) -> Result<Option<ParsedAirfoil>> {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
     Ok(parse_airfoil_text(&read_text(path)?, stem.as_deref()))
+}
+
+/// The point a coordinate line gives, its first two fields
+/// ([`number_fields`]) where both are numbers, with how they are written.
+/// A line of plain numbers between spaces, as most files are, is split
+/// where it stands, without copying it.
+fn coordinate_pair(content: &str) -> Option<(Vec2, [Written; 2])> {
+    let pair = |x: &str, y: &str| Some((Vec2::new(parse_number(x)?, parse_number(y)?), [Written::of(x), Written::of(y)]));
+    if is_plain(content) {
+        let mut fields = content.split_whitespace();
+        return pair(fields.next()?, fields.next()?);
+    }
+    let fields = number_fields(content);
+    pair(fields.first()?, fields.get(1)?)
+}
+
+/// Whether [`number_fields`] would only split `line` at its spaces: it
+/// holds digits, points, signs, `e` and spaces only, and no sign between
+/// two numbers without a space (`0.95000-0.01200`).
+fn is_plain(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let numeric = |b: u8| b.is_ascii_digit() || b == b'.';
+    bytes.iter().enumerate().all(|(i, &b)| match b {
+        b'0'..=b'9' | b'.' | b'e' | b'E' | b' ' | b'\t' => true,
+        b'+' | b'-' => !(i > 0 && numeric(bytes[i - 1]) && bytes.get(i + 1).is_some_and(|&n| numeric(n))),
+        _ => false,
+    })
 }
 
 /// Reads airfoil coordinates from text (for example copied from a web
@@ -686,14 +762,13 @@ pub fn parse_airfoil_text(text: &str, file_name: Option<&str>) -> Option<ParsedA
     let mut rows: Vec<Row> = Vec::new();
     let mut first_is_row = false;
     for (i, (content, _, line)) in lines.iter().enumerate() {
-        let fields = number_fields(content);
-        match (fields.first().and_then(|f| parse_number(f)), fields.get(1).and_then(|f| parse_number(f))) {
-            (Some(x), Some(y)) => {
-                rows.push(Row { point: Vec2::new(x, y), texts: [fields[0].clone(), fields[1].clone()], line: *line });
+        match coordinate_pair(content) {
+            Some((point, written)) => {
+                rows.push(Row { point, written, line: *line });
                 first_is_row |= i == 0;
             }
-            _ if i == 0 => name = Some(name_of_line(first_line)),
-            _ => {}
+            None if i == 0 => name = Some(name_of_line(first_line)),
+            None => {}
         }
     }
     if first_is_row && !is_lednicer(&rows) && (is_lednicer(&rows[1..]) || is_stray_first_row(&rows)) {
@@ -711,13 +786,13 @@ pub fn parse_airfoil_text(text: &str, file_name: Option<&str>) -> Option<ParsedA
         return None;
     }
     let coords: Vec<Vec2> = order.iter().map(|&i| rows[i].point).collect();
-    let read_texts: Vec<[String; 2]> = order.iter().map(|&i| rows[i].texts.clone()).collect();
-    let read_precision = file_precision(&read_texts.iter().flat_map(|t| t.iter().map(String::as_str)).collect::<Vec<_>>());
+    let read_written: Vec<[Written; 2]> = order.iter().map(|&i| rows[i].written).collect();
+    let read_precision = precision_of(read_written.iter().flatten().copied());
     let (_, mut cleanup) = clean_outline(coords.clone());
     for f in &mut cleanup.findings {
         f.line = Some(rows[order[f.index]].line);
     }
-    let mut parsed = ParsedAirfoil { name, coords: vec![], precision: 0, cleanup, read_points: coords, read_texts, read_precision };
+    let mut parsed = ParsedAirfoil { name, coords: vec![], precision: 0, cleanup, read_points: coords, read_written, read_precision };
     // Every correction: the points the cleanup keeps, with their decimals,
     // where the file has them.
     (parsed.coords, parsed.precision) = parsed.corrected(LoadFrame::default());
@@ -931,6 +1006,38 @@ mod tests {
         assert_eq!(scaled_precision(4, 0.01), 6);
         assert_eq!(scaled_precision(5, 0.5), 5);
         assert_eq!(scaled_precision(6, 1.0 / 0.98), 6);
+    }
+
+    /// A line of plain numbers between spaces is read as `number_fields`
+    /// reads any line: the same point, written the same way.
+    #[test]
+    fn plain_lines_read_as_any_line() {
+        let slow = |line: &str| {
+            let fields = number_fields(line);
+            let (x, y) = (fields.first().and_then(|f| parse_number(f))?, fields.get(1).and_then(|f| parse_number(f))?);
+            Some((Vec2::new(x, y), [Written::of(&fields[0]), Written::of(&fields[1])]))
+        };
+        for line in [
+            "1.00000 0.00126",
+            "  0.5\t-0.0500  ",
+            "1.2346E-01 -4.1e+2 7",
+            "0.95000-0.01200",
+            "1.0 -0.5",
+            "+.5 -.25",
+            "1.0 e",
+            "-",
+            "1e5 2",
+            "1.0D-03 2.5d+00",
+            "0,5 0,01",
+            "x y",
+            "1.0",
+        ] {
+            assert_eq!(coordinate_pair(line), slow(line), "{line:?}");
+            assert_eq!(is_plain(line), !["0.95000-0.01200", "1.0D-03 2.5d+00", "0,5 0,01", "x y"].contains(&line), "{line:?}");
+        }
+        assert_eq!(Written::of("1.2300e-01"), Written { used: 3, scientific: Some(5) });
+        assert_eq!(Written::of("0.99956000"), Written { used: 5, scientific: None });
+        assert_eq!(Written::of("1.0D-03"), Written { used: 3, scientific: Some(4) });
     }
 
     /// Trailing zeros are padding unless another number fills that place:
