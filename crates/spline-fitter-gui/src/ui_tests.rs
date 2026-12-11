@@ -79,9 +79,13 @@ fn reference_session() {
         let s = &app.settings;
         assert_eq!(s.optimizer, OptimizerType::VarPro);
         assert!(!s.tolerance_goal && s.auto_tolerance && s.geometric);
-        assert_eq!((s.degree.value.value, s.control_points.value.value, s.sections.value.value, s.continuity), (5, 25, 2, 3));
+        assert_eq!((s.degree.value.value, s.control_points.value.value, s.sections.value.value, s.continuity), (5, 10, 2, 3));
     }
     shot(&mut h, "1_start");
+    // The reference fits are of 25 control points a section (specification
+    // 21, items 11 and 17).
+    h.state_mut().settings.control_points.value.set(25);
+    h.run_steps(2);
 
     h.state_mut().new_naca_airfoil("2412", 81, true);
     h.run_steps(3);
@@ -2069,7 +2073,7 @@ fn settings_and_panels_behave_as_in_python() {
     assert!(h.ctx.memory(|m| m.focused()).is_some(), "the control points field has the focus");
     key(&mut h, egui::Key::Z, egui::Modifiers::COMMAND);
     h.run_steps(2);
-    assert_eq!(h.state().settings.control_points.value.value, 25);
+    assert_eq!(h.state().settings.control_points.value.value, 10);
 
     // Dragging the sidebar wider, then double-clicking its edge.
     let edge = h.state().sidebar_rect.right();
@@ -4766,7 +4770,7 @@ fn the_log_fills_its_band_and_the_report_has_the_info() {
         assert_eq!(labels[..5], ["Optimizer", "Degree", "Control points", "Continuity", "G0 at corners"]);
         assert_eq!(info.pairs[0].1, "VarPro LM");
         assert!(!labels.contains(&"Airfoil"));
-        assert_eq!(info.pairs[2..5], [("Control points".to_string(), "2 × 25".to_string()), ("Continuity".to_string(), "G3".to_string()), ("G0 at corners".to_string(), "yes".to_string())]);
+        assert_eq!(info.pairs[2..5], [("Control points".to_string(), "2 × 10".to_string()), ("Continuity".to_string(), "G3".to_string()), ("G0 at corners".to_string(), "yes".to_string())]);
         assert!(labels.contains(&"RMS deviation") && !labels.contains(&"RMS error") && !labels.contains(&"Corners"));
     }
     // An airfoil without a file has no description.
@@ -6658,7 +6662,7 @@ fn the_settings_column_in_its_states() {
             s.degree.toggle(true);
         }
         h.run_steps(3);
-        assert!(h.query_by_label_contains(" fits: 2 × 25 control points, degree 5 to ").is_some(), "the plan line of the sweep");
+        assert!(h.query_by_label_contains(" fits: 2 × 10 control points, degree 5 to ").is_some(), "the plan line of the sweep");
         // The fields sweep the degree: they differ from the run in it.
         assert!(h.query_by_label("Differs from run 1 in degree").is_some(), "a sweep differs from the run");
         shot(&mut h, &format!("column_{size}_degree_sweep"));
@@ -7875,7 +7879,7 @@ fn a_click_on_the_profile_leaves_the_window_keys() {
     assert!(h.ctx.memory(|m| m.has_focus(id)));
     key(&mut h, egui::Key::Z, egui::Modifiers::COMMAND);
     h.run_steps(2);
-    assert_eq!(h.state().settings.control_points.value.value, 25, "Ctrl+Z after a click on the profile");
+    assert_eq!(h.state().settings.control_points.value.value, 10, "Ctrl+Z after a click on the profile");
 }
 
 /// Within 6 points of a data point the pointer reads it out ("Point 37: x
@@ -8664,12 +8668,16 @@ fn the_traces_side_names_stand_at_mid_chord_and_the_nose() {
         assert!((upper - u).abs() < 1.0 && (lower - l).abs() < 1.0, "{code} before a fit: {upper} {lower}, x/c 0.5 at {u} {l}");
         shot(&mut h, &format!("side_names_{code}_data"));
         // While the fit runs (a tolerance search, many steps), each live
-        // step: the names stay put.
+        // step: the names stay put. From 25 control points a section, whose
+        // steps all follow the outline closely: a step of far fewer (from
+        // 10, the default) is a curve of other lengths, whose x/c 0.5 is
+        // at another station.
         {
             let app = h.state_mut();
             app.settings.tolerance_goal = true;
             app.settings.auto_tolerance = false;
             app.settings.tolerance = 1e-6;
+            app.settings.control_points.value.set(25);
         }
         h.run_steps(2);
         h.state_mut().on_fit();
@@ -10162,7 +10170,7 @@ fn the_menus_name_their_steps_and_say_why_not() {
     }
     key(&mut h, egui::Key::E, egui::Modifiers::ALT);
     h.run_steps(2);
-    assert!(h.query_by_label("Undo control points 25 to 30").is_some(), "Undo names its step");
+    assert!(h.query_by_label("Undo control points 10 to 30").is_some(), "Undo names its step");
     assert!(h.query_by_label("Restore deleted runs").is_some());
     // Not available: the reason is the tooltip.
     let copy = h.get_by_label("Copy selected runs");
@@ -10179,7 +10187,7 @@ fn the_menus_name_their_steps_and_say_why_not() {
     h.run_steps(2);
     key(&mut h, egui::Key::E, egui::Modifiers::ALT);
     h.run_steps(2);
-    assert!(h.query_by_label("Redo control points 25 to 30").is_some(), "Redo names its step");
+    assert!(h.query_by_label("Redo control points 10 to 30").is_some(), "Redo names its step");
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
     // Fit > Fit spline fits; the Fit menu while it runs.
@@ -10256,7 +10264,7 @@ fn a_notice_says_what_to_do_next() {
         let s = &h.state().settings;
         assert_eq!((s.tolerance, s.auto_tolerance), (next, false));
         assert!(s.optimizer == OptimizerType::VarPro && s.tolerance_mode(), "the search's settings: a tolerance search again");
-        assert_eq!(s.control_points.value.value, 25, "from the search's start count");
+        assert_eq!(s.control_points.value.value, 10, "from the search's start count");
     }
     assert!(h.state().status.starts_with("The tolerance is "), "{}", h.state().status);
     h.state_mut().undo();
@@ -13005,7 +13013,7 @@ fn the_selected_runs_save_their_splines_to_a_folder() {
     let plan = h.state_mut().spline_plan();
     let mut names: Vec<String> = plan.names().map(String::from).collect();
     names.sort();
-    assert_eq!(names, ["naca0012.deg5.n10 (2).spline.dat", "naca0012.deg5.n10.spline.dat", "naca2412.deg5.n10.spline.dat"]);
+    assert_eq!(names, ["naca0012.deg5 (2).spline.dat", "naca0012.deg5.spline.dat", "naca2412.deg5.spline.dat"]);
     h.state_mut().save_splines_to(plan, dir.path().to_path_buf());
     h.run_steps(2);
     assert!(h.state().dialog.is_none(), "nothing there to replace: no question");
@@ -13018,7 +13026,7 @@ fn the_selected_runs_save_their_splines_to_a_folder() {
         let of_run = written.iter().filter(|n| same_points(&spline_points(&dir.path().join(n)), &run.result.section_control_points)).count();
         assert_eq!(of_run, 1, "run {}", run.number);
     }
-    let text = std::fs::read_to_string(dir.path().join("naca2412.deg5.n10.spline.dat")).unwrap();
+    let text = std::fs::read_to_string(dir.path().join("naca2412.deg5.spline.dat")).unwrap();
     assert!(text.contains("NACA 2412"), "named after its airfoil: {text}");
 
     // An airfoil's row writes its best run: of the second airfoil, now fitted
@@ -13035,7 +13043,7 @@ fn the_selected_runs_save_their_splines_to_a_folder() {
     h.state_mut().projects.selected = [Row::Airfoil(ids[1])].into_iter().collect();
     let plan = h.state_mut().spline_plan();
     assert_eq!(plan.files.len(), 1);
-    let name = format!("naca0012.deg5{}.spline.dat", if best.number == first { ".n10" } else { ".n20" });
+    let name = format!("naca0012.deg5{}.spline.dat", if best.number == first { "" } else { ".n20" });
     assert_eq!(plan.names().collect::<Vec<_>>(), [name.as_str()]);
     let best_dir = tempfile::tempdir().unwrap();
     h.state_mut().save_splines_to(plan, best_dir.path().to_path_buf());
@@ -13051,7 +13059,7 @@ fn the_selected_runs_save_their_splines_to_a_folder() {
     assert!(transformed.transform.is_some());
     h.state_mut().projects.selected = [Row::Run(number)].into_iter().collect();
     let plan = h.state_mut().spline_plan();
-    let name = "naca2412.deg5.n10.normalized.aligned.spline.dat";
+    let name = "naca2412.deg5.normalized.aligned.spline.dat";
     assert_eq!(plan.names().collect::<Vec<_>>(), [name]);
     let shown_dir = tempfile::tempdir().unwrap();
     h.state_mut().save_splines_to(plan, shown_dir.path().to_path_buf());
@@ -13082,7 +13090,7 @@ fn saving_splines_asks_before_replacing_files() {
     };
     save(&mut h);
     assert_eq!(h.state().status, format!("Saved 3 splines to {}", dir.path().display()));
-    let (old, gone) = (dir.path().join("naca2412.deg5.n10.spline.dat"), dir.path().join("naca4415.deg5.n10.spline.dat"));
+    let (old, gone) = (dir.path().join("naca2412.deg5.spline.dat"), dir.path().join("naca4415.deg5.spline.dat"));
     std::fs::write(&old, "old").unwrap();
     std::fs::remove_file(&gone).unwrap();
 

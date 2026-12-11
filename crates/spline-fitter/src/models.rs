@@ -143,7 +143,7 @@ impl Default for SplineConfig {
     fn default() -> Self {
         SplineConfig {
             degree: 5,
-            num_control_points: 25,
+            num_control_points: 10,
             num_sections: 2,
             continuity: ContinuityMode::G3,
             geometric_continuity: true,

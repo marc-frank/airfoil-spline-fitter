@@ -26,7 +26,7 @@ fn main() {
         ("NACA0012 G1 20", "0012", 80, benchmark.clone()),
         ("NACA2412 G1 20", "2412", 80, benchmark.clone()),
         ("NACA4415 G1 20", "4415", 100, benchmark),
-        ("NACA2412 G3 25 (app default)", "2412", 81, SplineConfig::default()),
+        ("NACA2412 G3 10 (app default)", "2412", 81, SplineConfig::default()),
     ];
     for (name, code, per_side, config) in cases {
         let data = airfoil(code, per_side);

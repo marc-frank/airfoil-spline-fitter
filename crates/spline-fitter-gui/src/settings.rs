@@ -1090,9 +1090,9 @@ mod tests {
     #[test]
     fn defaults() {
         let s = Settings::default();
-        assert_eq!((s.degree.value.value, s.control_points.value.value, s.sections.value.value, s.continuity), (5, 25, 2, 3));
+        assert_eq!((s.degree.value.value, s.control_points.value.value, s.sections.value.value, s.continuity), (5, 10, 2, 3));
         assert!(s.geometric && s.auto_tolerance);
-        assert_eq!(s.degree.end.max, 24);
+        assert_eq!(s.degree.end.max, 9);
         assert_eq!(s.spline_config().unwrap().junction_specs(), vec!["G3"]);
     }
 
@@ -1190,7 +1190,7 @@ mod tests {
     fn tolerance_mode_stops_count_sweeps() {
         let mut s = Settings::default();
         s.control_points.toggle(true);
-        assert_eq!(s.control_points.end.value, 50);
+        assert_eq!(s.control_points.end.value, 20);
         let before = s.clone();
         s.tolerance_goal = true;
         s.settle(&before);
@@ -1261,7 +1261,7 @@ mod tests {
     fn a_sweep_turned_on_again_has_its_last_range() {
         let mut s = Settings::default();
         s.control_points.toggle(true);
-        assert_eq!(s.control_points.end.value, 50, "twice the value at first");
+        assert_eq!(s.control_points.end.value, 20, "twice the value at first");
         s.control_points.end.set(40);
         s.smoothing.toggle(true);
         assert_eq!((s.smoothing.end, s.smoothing.step), (10.0 * 5e-12, 5e-12));
@@ -1383,7 +1383,7 @@ mod tests {
         s.degree.toggle(true);
         s.degree.end.set(6);
         s.control_points.toggle(true);
-        s.control_points.end.set(26);
+        s.control_points.end.set(s.control_points.value.value + 1);
         let axes = sweep_axes(&s);
         assert_eq!(combinations(&axes).len(), 4);
     }
@@ -1409,7 +1409,7 @@ mod bezier_tests {
     #[test]
     fn bezier_keeps_degree_and_count_together() {
         let mut s = Settings::default();
-        assert_eq!((pair(&s), s.bezier), ((5, 25), false));
+        assert_eq!((pair(&s), s.bezier), ((5, 10), false));
         // Switched on, the count follows the degree.
         change(&mut s, |s| s.bezier = true);
         assert_eq!(pair(&s), (5, 6));
@@ -1488,6 +1488,6 @@ mod bezier_tests {
         assert!(!Values::from_json(&old, &Settings::default().values()).bezier);
         let mut plain = Settings::default();
         plain.restore(&Settings::default().values());
-        assert_eq!((plain.bezier, pair(&plain)), (false, (5, 25)));
+        assert_eq!((plain.bezier, pair(&plain)), (false, (5, 10)));
     }
 }

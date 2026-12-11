@@ -866,7 +866,7 @@ mod tests {
     fn reference_reports() {
         let airfoil = crate::optimize::tests::naca2412();
         assert_eq!(default_tolerance(&airfoil.coordinates, 6), 1e-6);
-        let config = SplineConfig::default();
+        let config = crate::optimize::tests::reference_config();
         let options = OptimizationConfig::default();
         let fit = to_fit(run_optimization(&config, &options, &airfoil, &mut Unmonitored).unwrap(), 5);
         let r = fit_report(&airfoil.sections, &fit, Some(6), None);
@@ -903,7 +903,7 @@ mod tests {
         assert!(lines.contains(&"Junction\tGap\tTangent angle\tΔκ\tΔ dκ/ds"), "{text}");
         assert!(text.ends_with('\n'));
 
-        let config = SplineConfig { continuity: ContinuityMode::G2, geometric_continuity: false, ..Default::default() };
+        let config = SplineConfig { continuity: ContinuityMode::G2, geometric_continuity: false, ..crate::optimize::tests::reference_config() };
         let options = OptimizationConfig { optimizer: crate::models::OptimizerType::DirectLsq, ..options };
         let fit = to_fit(run_optimization(&config, &options, &airfoil, &mut Unmonitored).unwrap(), 5);
         let r = fit_report(&airfoil.sections, &fit, Some(6), None);
@@ -923,8 +923,8 @@ mod tests {
             .map(|p| p.map(|v| (v * 1e6).round_ties_even() / 1e6))
             .collect();
         let airfoil = crate::geometry::AirfoilData::new(points, 2, "naca6409", "NACA 6409", 6).unwrap();
-        let fit =
-            to_fit(run_optimization(&SplineConfig::default(), &OptimizationConfig::default(), &airfoil, &mut Unmonitored).unwrap(), 5);
+        let reference = crate::optimize::tests::reference_config();
+        let fit = to_fit(run_optimization(&reference, &OptimizationConfig::default(), &airfoil, &mut Unmonitored).unwrap(), 5);
         let r = fit_report(&airfoil.sections, &fit, Some(6), None);
         assert_eq!(r.fairness.unwrap().inflections, Some(1));
         assert_eq!(bspline_varpro::diagnostics::curvature_inflections(&fit.curves())[0].0, 1, "on the lower section");

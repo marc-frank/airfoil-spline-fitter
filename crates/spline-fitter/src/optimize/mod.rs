@@ -323,6 +323,13 @@ pub(crate) mod tests {
         AirfoilData::new(points, 2, "naca2412", "NACA 2412", 6).unwrap()
     }
 
+    /// The settings of the reference fits (specification 21, item 11):
+    /// the defaults, at the 25 control points a section they were measured
+    /// at.
+    pub fn reference_config() -> SplineConfig {
+        SplineConfig { num_control_points: 25, ..SplineConfig::default() }
+    }
+
     /// Evaluations of the reference G3 fit (specification 21, item 11: 33
     /// in Python, whose junctions were written from one section's side; 31
     /// while the junction point's parameter was an unknown).
@@ -748,9 +755,9 @@ pub(crate) mod tests {
     /// the airfoil's, so the error leaves it out. The fit is then its own
     /// mirror image to rounding, and the fit of the points listed the other
     /// way round is the same fit: NACA 0012 of 80 points a side, default
-    /// settings, 2.3e-13 off in the control points with the junction fixed
-    /// and 9.0e-13 with it fitted (with its nose point, 6.1e-14 and
-    /// 6.3e-14). Cut at the first-listed nose point, the fit was 2.3e-2 off
+    /// settings at 25 control points a section, 2.3e-13 off in the control
+    /// points with the junction fixed and 9.0e-13 with it fitted (with its
+    /// nose point, 6.1e-14 and 6.3e-14). Cut at the first-listed nose point, the fit was 2.3e-2 off
     /// its mirror image, on one side one way round and on the other the
     /// other way.
     ///
@@ -766,7 +773,7 @@ pub(crate) mod tests {
         let mut without = with_nose.clone();
         without.remove(80);
         let back: Vec<Vec2> = without.iter().rev().copied().collect();
-        let config = SplineConfig::default();
+        let config = reference_config();
         let options = OptimizationConfig::default();
         let fit = |airfoil: &AirfoilData, options: &OptimizationConfig| run_optimization(&config, options, airfoil, &mut Unmonitored).unwrap();
         let cut = |points: &[Vec2]| AirfoilData::new(points.to_vec(), config.split(), "", "", 6).unwrap();
@@ -858,14 +865,14 @@ pub(crate) mod tests {
     #[test]
     fn reference_fits() {
         let airfoil = naca2412();
-        let config = SplineConfig::default();
+        let config = reference_config();
         let options = OptimizationConfig::default();
         let r = run_optimization(&config, &options, &airfoil, &mut Unmonitored).unwrap();
         assert!(close(r.error, 8.889e-7), "{}", r.error);
         assert_eq!((r.iterations, r.evaluations), (REFERENCE_EVALUATIONS, REFERENCE_EVALUATIONS));
         assert_eq!(r.message, "`ftol` termination condition is satisfied.");
 
-        let config = SplineConfig { continuity: ContinuityMode::G2, geometric_continuity: false, ..Default::default() };
+        let config = SplineConfig { continuity: ContinuityMode::G2, geometric_continuity: false, ..reference_config() };
         let options = OptimizationConfig { optimizer: OptimizerType::DirectLsq, ..options };
         let r = run_optimization(&config, &options, &airfoil, &mut Unmonitored).unwrap();
         assert!(close(r.error, 1.893e-5), "{}", r.error);
