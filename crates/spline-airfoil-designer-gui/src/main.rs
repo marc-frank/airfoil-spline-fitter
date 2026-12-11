@@ -57,10 +57,25 @@ fn icon() -> Option<egui::IconData> {
     Some(egui::IconData { rgba: image.into_raw(), width, height })
 }
 
+/// The files named on the command line, which the app opens once it has
+/// started: a project or airfoil opened from the file manager (the
+/// installers register the project extensions), or
+/// `SplineAirfoilDesigner wing.splineairfoil`. Each is taken as a path,
+/// relative ones from the folder the app was started in; the process
+/// number older macOS passes (`-psn_...`) is none.
+#[cfg(not(target_arch = "wasm32"))]
+fn files_to_open(args: impl IntoIterator<Item = std::ffi::OsString>) -> Vec<std::path::PathBuf> {
+    args.into_iter()
+        .filter(|a| !a.to_string_lossy().starts_with("-psn_"))
+        .map(|a| std::path::absolute(&a).unwrap_or_else(|_| a.into()))
+        .collect()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     // Before eframe opens its own state and the app its settings.
     migrate::carry_over(&migrate::files());
+    let files = files_to_open(std::env::args_os().skip(1));
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(spline_airfoil_designer::APP_NAME)
         .with_app_id(store::APP_ID)
@@ -71,7 +86,33 @@ fn main() -> eframe::Result {
         viewport = viewport.with_icon(icon);
     }
     let options = eframe::NativeOptions { viewport, persist_window: false, ..Default::default() };
-    eframe::run_native(spline_airfoil_designer::APP_NAME, options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+    eframe::run_native(
+        spline_airfoil_designer::APP_NAME,
+        options,
+        Box::new(move |cc| {
+            let mut app = app::App::new(cc);
+            // As files dropped together open: a project among them alone,
+            // else the airfoils, one alone or several in the load window.
+            if !files.is_empty() {
+                app.open_airfoil_paths(&files);
+            }
+            Ok(Box::new(app))
+        }),
+    )
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    /// The command line's files are paths, made absolute; the process
+    /// number of older macOS is passed over.
+    #[test]
+    fn files_on_the_command_line_are_opened() {
+        let here = std::env::current_dir().unwrap();
+        let absolute = here.join("library.asfproj");
+        let args = ["wing.splineairfoil".into(), "-psn_0_12345".into(), absolute.clone().into_os_string()];
+        assert_eq!(super::files_to_open(args), [here.join("wing.splineairfoil"), absolute]);
+        assert!(super::files_to_open(Vec::<std::ffi::OsString>::new()).is_empty());
+    }
 }
 
 /// The web page: the app in the page's canvas (crates/spline-airfoil-designer-gui/index.html).
