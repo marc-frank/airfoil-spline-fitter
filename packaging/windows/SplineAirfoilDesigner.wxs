@@ -42,7 +42,14 @@
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
 
-    <!-- An upgrade installs where the user put the previous version. -->
+    <!-- An upgrade installs where the user put the previous version. A version from before the
+         rename (Airfoil Spline Fitter, 0.2.1 and before) recorded its folder under
+         Software\AirfoilSplineFitter instead, which is deliberately not searched: that folder is
+         named after the old app (Program Files\Airfoil Spline Fitter by default), and the old
+         LICENSE there has another component GUID, so installing into it would have the removal of
+         the old version (afterInstallExecute) delete the new LICENSE. Such an upgrade installs into
+         the default folder, and the removal of the old version takes its program, shortcut,
+         registry key and (when nothing else is in it) folder with it. -->
     <Property Id="INSTALLFOLDER">
       <RegistrySearch Id="PreviousInstallFolder" Root="HKLM" Key="Software\SplineAirfoilDesigner" Name="InstallDir" Type="raw" />
     </Property>
