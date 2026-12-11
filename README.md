@@ -64,6 +64,10 @@ aarch64) from [Releases](https://github.com/marc-frank/SplineAirfoilDesigner/rel
 or [open it in the browser](https://marc-frank.github.io/SplineAirfoilDesigner/)
 (Chrome or Edge do the most there).
 
+Up to 0.2.1 the app was called Airfoil Spline Fitter. The new version
+starts with its settings, and the `.msi` and the `.deb` replace the old
+installed one; an old `.exe`, AppImage or macOS app can simply be deleted.
+
 The downloads are not signed. On Windows, SmartScreen may warn: choose
 More info > Run anyway. On macOS, open the app the first time with
 right-click > Open.
