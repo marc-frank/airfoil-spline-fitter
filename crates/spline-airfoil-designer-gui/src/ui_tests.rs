@@ -6473,9 +6473,26 @@ fn deleting_the_fit_a_search_ended_on_keeps_the_search() {
     assert!(h.state().projects.searches().is_empty() && h.state().projects.runs().is_empty());
     h.state_mut().restore_deleted_runs();
     h.run_steps(2);
-    let app = h.state();
-    assert_eq!((fits(&h), app.projects.search(search).and_then(|s| s.ended_on)), (all, Some(ended_on)));
-    assert_eq!(app.projects.selected.iter().copied().collect::<Vec<_>>(), [Row::Search(search)]);
+    {
+        let app = h.state();
+        assert_eq!((fits(&h), app.projects.search(search).and_then(|s| s.ended_on)), (all.clone(), Some(ended_on)));
+        assert_eq!(app.projects.selected.iter().copied().collect::<Vec<_>>(), [Row::Search(search)]);
+    }
+    // Its row selected, Delete counts what goes as the status does after:
+    // its fits, and the search.
+    let k = all.len();
+    h.state_mut().confirm_delete_runs();
+    h.run_steps(2);
+    {
+        let Some(crate::dialogs::Dialog::Confirm(c)) = &h.state().dialog else { panic!("asked") };
+        assert_eq!(c.title, "Delete runs");
+        assert_eq!(c.message, format!("Delete {k} runs and 1 tolerance search from the project? Edit > Restore deleted runs brings them back."));
+        assert_eq!(c.accept, format!("Delete {k} runs"));
+    }
+    key(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
+    h.run_steps(3);
+    assert_eq!(h.state().status, format!("Deleted {k} runs and 1 tolerance search. Edit > Restore deleted runs brings them back."));
+    assert!(h.state().projects.searches().is_empty() && h.state().projects.runs().is_empty());
 }
 
 /// The number of a run or a search is never given again: not after it is

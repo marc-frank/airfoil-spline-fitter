@@ -2063,11 +2063,25 @@ impl App {
         let removal = self.removal();
         let delete = |app: &mut App| app.delete_selected_runs();
         let Some(&first) = removal.airfoils.first() else {
+            // What goes, counted as the status counts it after: a search's
+            // row stands for its fits, and the search goes with them.
+            let (r, n) = (removal.other_runs, removal.other_searches);
+            let runs = format!("{r} run{}", plural(r));
+            let searches = match n {
+                1 => "1 tolerance search".to_string(),
+                n => format!("{n} tolerance searches"),
+            };
+            let (title, what, button) = match (r, n) {
+                (0, 0) => return,
+                (0, _) => (format!("Delete tolerance search{}", if n == 1 { "" } else { "es" }), searches.clone(), searches),
+                (_, 0) => (format!("Delete run{}", plural(r)), runs.clone(), runs),
+                _ => (format!("Delete run{}", plural(r)), format!("{runs} and {searches}"), runs),
+            };
             // Singular for one, as "Remove airfoil" is.
             return self.ask_to_delete(
-                format!("Delete run{}", plural(k)),
-                format!("Delete {k} run{} from the project? Edit > Restore deleted runs brings them back.", plural(k)),
-                format!("Delete {k} run{}", plural(k)),
+                title,
+                format!("Delete {what} from the project? Edit > Restore deleted runs brings them back."),
+                format!("Delete {button}"),
                 Box::new(delete),
                 None,
                 Choice::Accept,
