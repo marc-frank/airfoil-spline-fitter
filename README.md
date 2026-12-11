@@ -107,8 +107,6 @@ The toolchain, the ignored tests, the packages and the browser build are in
 - [File formats](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/file-formats.md): `.spline.dat` and `.asfproj`
 - [Python API](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/crates/bspline-varpro-py/README.md): the `bspline_varpro` module
 - [Specification](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/spec.md): every rule, constant and message
-- [Differences from the Python version](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/differences-from-python.md):
-  where this Rust version departs from the one it replaces, and why
 - [Design language](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/design-language.md): the Logbook look of the window
 
 ## License

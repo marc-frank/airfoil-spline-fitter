@@ -2,9 +2,7 @@
 
 What Airfoil Spline Fitter does, feature by feature. The
 [README](../README.md) gives the short tour; the
-[specification](spec.md) states every rule exactly, and
-[differences-from-python.md](differences-from-python.md) lists where the
-app departs from the Python version it replaces.
+[specification](spec.md) states every rule exactly.
 
 ## Features
 

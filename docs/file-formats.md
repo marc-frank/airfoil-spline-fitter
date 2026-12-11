@@ -39,6 +39,13 @@ and 2 (the Python version's and releases 0.1 and 0.2) once on opening.
 Every float reopens bit for bit; a reader of format 3 ignores keys it does
 not know, and anything an older reader would misread needs format 4.
 
-The full rules: [spec section 15](spec.md#15-project-file-format-3-asfproj).
-What format 3 changed from format 2 is listed under
-[Projects, project files and Parquet](differences-from-python.md#projects-project-files-and-parquet).
+Release 0.2 and the Python version do not open format 3 files and say to
+update. Saving over a file of format 1 or 2 asks first: Convert, Save as...
+(the old file stays) or Cancel. An imported run keeps the cut it was fitted
+on and its deviations; its curvature measures and shape, which formats 1 and
+2 took otherwise, are measured again once the project is open, and a save
+keeps them.
+
+The full rules: [spec section 15](spec.md#15-project-file-format-3-asfproj),
+the import of formats 1 and 2 in
+[section 15.9](spec.md#159-formats-1-and-2-the-import).
