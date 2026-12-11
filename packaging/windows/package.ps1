@@ -8,7 +8,7 @@
     airfoil-spline-fitter-<version>-windows-<arch>.exe   the app alone: runs without installing
 
   The binary links the C runtime statically (+crt-static), so nothing else needs installing, and
-  carries the app icon (crates/spline-fitter-gui/build.rs).
+  carries the app icon (crates/spline-airfoil-designer-gui/build.rs).
 
   Needs: Rust (MSVC toolchain + the target) and WiX v5:
     dotnet tool install --global wix --version 5.0.2
@@ -38,12 +38,12 @@ function Invoke-Native([string] $What, [scriptblock] $Block) {
 $Version = $env:SPLINE_FITTER_VERSION
 if (-not $Version) {
   $inPkg = $false
-  foreach ($line in Get-Content (Join-Path $Root 'crates\spline-fitter-gui\Cargo.toml')) {
+  foreach ($line in Get-Content (Join-Path $Root 'crates\spline-airfoil-designer-gui\Cargo.toml')) {
     if ($line -match '^\s*\[') { $inPkg = ($line.Trim() -eq '[package]'); continue }
     if ($inPkg -and $line -match '^\s*version\s*=\s*"([^"]+)"') { $Version = $Matches[1]; break }
   }
 }
-if (-not $Version) { throw 'could not read the version from crates/spline-fitter-gui/Cargo.toml' }
+if (-not $Version) { throw 'could not read the version from crates/spline-airfoil-designer-gui/Cargo.toml' }
 # MSI ProductVersion is numeric (major.minor.build); pre-release tags are dropped there.
 $MsiVersion = ($Version -split '-')[0]
 
@@ -59,7 +59,7 @@ if (-not $SkipBuild) {
   # proc-macros are unaffected.
   $flagVar = 'CARGO_TARGET_' + ($Target.ToUpper() -replace '-', '_') + '_RUSTFLAGS'
   [Environment]::SetEnvironmentVariable($flagVar, '-C target-feature=+crt-static')
-  Invoke-Native "cargo build ($Target)" { cargo build --release --locked -p spline-fitter-gui --target $Target }
+  Invoke-Native "cargo build ($Target)" { cargo build --release --locked -p spline-airfoil-designer-gui --target $Target }
 }
 $Bin = Join-Path $TargetDir "$Target\release"
 $Exe = Join-Path $Bin 'spline-fitter.exe'
@@ -77,9 +77,9 @@ Write-Output "ok spline-fitter.exe: $Arch, GUI subsystem"
 $Stage = Join-Path $TargetDir "windows-package\$Arch"
 Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
-Copy-Item $Exe, (Join-Path $Root 'LICENSE'), (Join-Path $Root 'crates\spline-fitter-gui\assets\fonts\OFL-B612.txt') $Stage
+Copy-Item $Exe, (Join-Path $Root 'LICENSE'), (Join-Path $Root 'crates\spline-airfoil-designer-gui\assets\fonts\OFL-B612.txt') $Stage
 
-$Icon = Join-Path $Root 'crates\spline-fitter-gui\assets\app_icon.ico'
+$Icon = Join-Path $Root 'crates\spline-airfoil-designer-gui\assets\app_icon.ico'
 $Outputs = @()
 
 # ---- MSI ---------------------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 The pictures in this folder are made by the window itself, driven
 headlessly by the ignored test `readme_media`
-(`crates/spline-fitter-gui/src/ui_tests.rs`): 1500 x 950, motion off, the
+(`crates/spline-airfoil-designer-gui/src/ui_tests.rs`): 1500 x 950, motion off, the
 neutral temperature, fixed panel sizes. Each shown run is then normalized
 and aligned to its curve, as the report offers for these cambered sections
 (their curve's nose is not quite on (0, 0)), so the pictures end on a run
@@ -20,7 +20,7 @@ that asks nothing more of the user.
 From the repository's root (Git Bash):
 
 ```bash
-SPLINE_FITTER_SHOTS=docs/media cargo test --release -p spline-fitter-gui -- --ignored readme_media --nocapture
+SPLINE_FITTER_SHOTS=docs/media cargo test --release -p spline-airfoil-designer-gui -- --ignored readme_media --nocapture
 ```
 
 The test prints how long the search took and how many frames it wrote.

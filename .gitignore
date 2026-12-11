@@ -13,7 +13,7 @@ Thumbs.db
 
 # Large project files (over GitHub's 100 MB limit)
 *.asfproj
-!crates/spline-fitter/tests/fixtures/*.asfproj
+!crates/spline-airfoil-designer/tests/fixtures/*.asfproj
 
 # Release packages and the web build (packaging/)
 /dist/

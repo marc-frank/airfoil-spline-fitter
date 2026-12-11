@@ -13,7 +13,7 @@ set -euo pipefail
 
 if [ "${1:-}" != "--skip-build" ]; then
   command -v trunk >/dev/null || { echo "error: trunk not found (cargo install trunk --locked)" >&2; exit 1; }
-  (cd "$ROOT/crates/spline-fitter-gui" && trunk build --release)
+  (cd "$ROOT/crates/spline-airfoil-designer-gui" && trunk build --release)
 fi
 
 SITE="$ROOT/dist/web"

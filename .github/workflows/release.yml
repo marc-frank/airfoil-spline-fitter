@@ -2,7 +2,7 @@
 #
 # Push to `release` to build every package and create/update a DRAFT GitHub Release; check the
 # files and publish the draft by hand. The version comes from [package] version in
-# crates/spline-fitter-gui/Cargo.toml. A version with a suffix (2.1.0-rc.1) is a pre-release.
+# crates/spline-airfoil-designer-gui/Cargo.toml. A version with a suffix (2.1.0-rc.1) is a pre-release.
 # Nothing is signed: Windows SmartScreen and macOS Gatekeeper warn on first launch.
 #
 #   Windows x64, x86, arm64 .msi (installer) and .exe (runs as it is)    packaging/windows
@@ -54,7 +54,7 @@ jobs:
         run: |
           . packaging/env.sh
           if ! printf '%s' "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'; then
-            echo "::error::crates/spline-fitter-gui/Cargo.toml must hold a version like 1.2.3 or 1.2.3-rc.1"
+            echo "::error::crates/spline-airfoil-designer-gui/Cargo.toml must hold a version like 1.2.3 or 1.2.3-rc.1"
             exit 1
           fi
           if [ "$REQUEST_DRAFT" = true ] && [ "$GITHUB_REF" != refs/heads/release ]; then

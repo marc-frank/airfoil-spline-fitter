@@ -290,7 +290,7 @@ def test_bad_input_raises_value_error(naca2412, call, message):
         call(bv.split_sections(naca2412))
 
 
-FIXTURES = Path(__file__).resolve().parents[2] / "spline-fitter" / "tests" / "fixtures"
+FIXTURES = Path(__file__).resolve().parents[2] / "spline-airfoil-designer" / "tests" / "fixtures"
 
 
 def test_runs_table_writes_the_logs_table_as_parquet(tmp_path):

@@ -519,7 +519,7 @@ version = "4.0.1"
 dependencies = [
  "bspline-varpro",
  "pyo3",
- "spline-fitter",
+ "spline-airfoil-designer",
 ]
 
 [[package]]
@@ -3490,7 +3490,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "spline-fitter"
+name = "spline-airfoil-designer"
 version = "0.2.1"
 dependencies = [
  "bspline-varpro",
@@ -3507,7 +3507,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "spline-fitter-gui"
+name = "spline-airfoil-designer-gui"
 version = "0.2.1"
 dependencies = [
  "arboard",
@@ -3523,7 +3523,7 @@ dependencies = [
  "rfd",
  "rodio",
  "serde_json",
- "spline-fitter",
+ "spline-airfoil-designer",
  "sys-locale",
  "tempfile",
  "wasm-bindgen",
@@ -3534,11 +3534,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "spline-fitter-worker"
+name = "spline-airfoil-designer-worker"
 version = "0.2.1"
 dependencies = [
  "js-sys",
- "spline-fitter",
+ "spline-airfoil-designer",
  "wasm-bindgen",
  "web-sys",
  "web-time",

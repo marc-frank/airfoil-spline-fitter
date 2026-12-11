@@ -51,7 +51,7 @@ if [ -n "$BUILD_ONLY" ]; then
     *) echo "unknown --build-only target $BUILD_ONLY" >&2; exit 2 ;;
   esac
   echo "==> $APP_NAME $VERSION for macOS ($BUILD_ONLY, build only)"
-  (cd "$ROOT" && cargo build --release --locked -p spline-fitter-gui --target "$BUILD_ONLY")
+  (cd "$ROOT" && cargo build --release --locked -p spline-airfoil-designer-gui --target "$BUILD_ONLY")
   exit 0
 fi
 
@@ -59,7 +59,7 @@ echo "==> $APP_NAME $VERSION for macOS ($ARCH)"
 if [ "$SKIP_BUILD" = 0 ]; then
   args=()
   for t in "${TARGETS[@]}"; do args+=(--target "$t"); done
-  (cd "$ROOT" && cargo build --release --locked -p spline-fitter-gui "${args[@]}")
+  (cd "$ROOT" && cargo build --release --locked -p spline-airfoil-designer-gui "${args[@]}")
 fi
 
 rm -rf "$WORK"
@@ -87,7 +87,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$WORK/bin/$BIN_NAME" "$APP/Contents/MacOS/$BIN_NAME"
 cp "$WORK/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 # The licence of the B612 typeface the app carries goes with the .app when it is dragged out.
-cp "$ROOT/crates/spline-fitter-gui/assets/fonts/OFL-B612.txt" "$APP/Contents/Resources/OFL-B612.txt"
+cp "$ROOT/crates/spline-airfoil-designer-gui/assets/fonts/OFL-B612.txt" "$APP/Contents/Resources/OFL-B612.txt"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHORT_VERSION@/$SHORT_VERSION/g" -e "s/@BUNDLE_ID@/$BUNDLE_ID/g" \
   "$ROOT/packaging/macos/Info.plist.in" >"$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"

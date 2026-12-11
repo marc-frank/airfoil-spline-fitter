@@ -9,11 +9,11 @@ drawing's construction, and colour appears only where it carries a meaning.
 > sides; alert red for what needs you. Nothing else is coloured.
 
 Everything below is implemented in
-[`crates/spline-fitter-gui/src/theme.rs`](../crates/spline-fitter-gui/src/theme.rs)
+[`crates/spline-airfoil-designer-gui/src/theme.rs`](../crates/spline-airfoil-designer-gui/src/theme.rs)
 (colours, sizes, type, the line grammar, glyphs) and
-[`fonts.rs`](../crates/spline-fitter-gui/src/fonts.rs) (the typeface).
+[`fonts.rs`](../crates/spline-airfoil-designer-gui/src/fonts.rs) (the typeface).
 `theme.rs` is the **only** place colours, sizes and radii are defined.
-[`tests/design_language.rs`](../crates/spline-fitter-gui/tests/design_language.rs)
+[`tests/design_language.rs`](../crates/spline-airfoil-designer-gui/tests/design_language.rs)
 fails if another GUI module sets its own (section 8).
 
 ---
@@ -420,7 +420,7 @@ against 1e-08.
   heads. A current tab, a sorted column or a chosen segment never turns
   bold, so switching never changes widths. No italic, no letter spacing.
 - **Numbers** take the decimal point of the system locale and no group
-  separators: format with `spline_fitter::formatting::number`, never a bare
+  separators: format with `spline_airfoil_designer::formatting::number`, never a bare
   `format!`. Small or large values are written in e-notation (`1.23e-05`).
   Values spanning decades use `widgets::scientific_field` (1-2-5 steps).
 
@@ -1481,7 +1481,7 @@ The design's section 7.7. Every dialog is built from one kit:
 4. Drawing in a plot? Decide what the item is (product, construction,
    data, reference, limit) and give it its line from the grammar and its
    token.
-5. Run `cargo test -p spline-fitter-gui`. `tests/design_language.rs`
+5. Run `cargo test -p spline-airfoil-designer-gui`. `tests/design_language.rs`
    checks the sources, all of each file but its module of tests
    (`the_checks_read_all_the_code`): colours only from `theme.rs`, sky and
    earth only on plots and the junction chain, no monospace face, the copy rules, control heights

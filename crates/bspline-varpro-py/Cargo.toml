@@ -16,6 +16,6 @@ doctest = false
 
 [dependencies]
 varpro = { package = "bspline-varpro", path = "../bspline-varpro" }
-app = { package = "spline-fitter", path = "../spline-fitter" }
+app = { package = "spline-airfoil-designer", path = "../spline-airfoil-designer" }
 # The stable ABI: one build serves Python 3.9 and every later version
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"] }

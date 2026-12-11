@@ -41,7 +41,7 @@ BASENAME="$ASSET_NAME-$VERSION-linux-$ARCH"
 echo "==> $APP_NAME $VERSION for Linux $ARCH ($FORMATS)"
 
 if [ "$SKIP_BUILD" = 0 ]; then
-  (cd "$ROOT" && cargo build --release --locked -p spline-fitter-gui)
+  (cd "$ROOT" && cargo build --release --locked -p spline-airfoil-designer-gui)
 fi
 BIN="$CARGO_TARGET_DIR/release"
 WORK="$CARGO_TARGET_DIR/linux-package"

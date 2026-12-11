@@ -33,14 +33,14 @@ used retired optimizers; `SPLINE_FITTER_AIRFOILS` names a folder of `.dat`
 files for the zoom to every mistake in them.
 
 ```bash
-SPLINE_FITTER_LIBRARY=library.asfproj cargo test --release -p spline-fitter -p spline-fitter-gui -- --ignored real_project --nocapture
+SPLINE_FITTER_LIBRARY=library.asfproj cargo test --release -p spline-airfoil-designer -p spline-airfoil-designer-gui -- --ignored real_project --nocapture
 ```
 
 Building the workspace needs Python 3.9 or later installed, for the Python
 module's crate.
 
 The window's tests drive the real window headlessly
-(`crates/spline-fitter-gui/src/ui_tests.rs`, egui_kittest). Set
+(`crates/spline-airfoil-designer-gui/src/ui_tests.rs`, egui_kittest). Set
 `SPLINE_FITTER_SHOTS` to a folder to save a screenshot of each step; the
 ignored test `readme_media` makes the README's pictures and video frames
 ([media/README.md](media/README.md)). The Python module's tests are run
@@ -49,7 +49,7 @@ with pytest ([its README](../crates/bspline-varpro-py/README.md)).
 The browser build is checked with
 
 ```bash
-cargo check -p spline-fitter-gui --target wasm32-unknown-unknown
+cargo check -p spline-airfoil-designer-gui --target wasm32-unknown-unknown
 ```
 
 ## Workspace
@@ -57,10 +57,10 @@ cargo check -p spline-fitter-gui --target wasm32-unknown-unknown
 | Crate | Purpose |
 |---|---|
 | [`bspline-varpro`](../crates/bspline-varpro) | The fitting library: knots and basis, variable projection, Levenberg-Marquardt, tolerance search, free knots, diagnostics, airfoil helpers, STEP/IGES/DXF export. No GUI. |
-| [`spline-fitter`](../crates/spline-fitter) | The application core: airfoil and spline files, section splitting, fit settings, the VarPro and Direct LSQ adapters, the fit report, project files, spline file naming, optimizer logs, the runs table (the log's columns) and its Parquet export. |
-| [`spline-fitter-gui`](../crates/spline-fitter-gui) | The desktop application (egui): sidebar, plots, explorer, dialogs. |
+| [`spline-airfoil-designer`](../crates/spline-airfoil-designer) | The application core: airfoil and spline files, section splitting, fit settings, the VarPro and Direct LSQ adapters, the fit report, project files, spline file naming, optimizer logs, the runs table (the log's columns) and its Parquet export. |
+| [`spline-airfoil-designer-gui`](../crates/spline-airfoil-designer-gui) | The desktop application (egui): sidebar, plots, explorer, dialogs. |
 | [`bspline-varpro-py`](../crates/bspline-varpro-py) | The Python module `bspline_varpro` (PyO3): reading, fitting, measuring and exporting from scripts and notebooks. |
-| [`spline-fitter-worker`](../crates/spline-fitter-worker) | The browser version's web worker, which runs its fits off the page's thread. |
+| [`spline-airfoil-designer-worker`](../crates/spline-airfoil-designer-worker) | The browser version's web worker, which runs its fits off the page's thread. |
 
 ## Packages and releases
 
@@ -85,7 +85,7 @@ Each package can also be built locally with its script in
 ## The browser version
 
 The same app runs in the browser: [Trunk](https://trunkrs.dev) builds it to
-WebAssembly (`cd crates/spline-fitter-gui && trunk serve` for a local copy),
+WebAssembly (`cd crates/spline-airfoil-designer-gui && trunk serve` for a local copy),
 and the Pages workflow ([`.github/workflows/pages.yml`](../.github/workflows/pages.yml))
 publishes it on GitHub Pages with every release: after the release workflow
 has built a push to `release`, from that commit (once Settings > Pages >

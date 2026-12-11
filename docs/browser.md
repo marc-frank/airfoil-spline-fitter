@@ -9,7 +9,7 @@ downloads. How it is built: [building.md](building.md#the-browser-version).
 
 In the browser:
 
-- Fits run in a web worker ([`crates/spline-fitter-worker`](../crates/spline-fitter-worker)),
+- Fits run in a web worker ([`crates/spline-airfoil-designer-worker`](../crates/spline-airfoil-designer-worker)),
   so the page stays responsive with the live preview. One worker is kept
   between fits and started with the page (starting one takes 30 to 300 ms,
   as long as a fit); Cancel ends it, keeps its last step and starts the

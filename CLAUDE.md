@@ -1,16 +1,16 @@
 # Spline Fitter
 
-A Rust workspace: `crates/bspline-varpro` (fitting library), `crates/spline-fitter`
-(application core), `crates/spline-fitter-gui` (egui desktop application),
+A Rust workspace: `crates/bspline-varpro` (fitting library), `crates/spline-airfoil-designer`
+(application core), `crates/spline-airfoil-designer-gui` (egui desktop application),
 `crates/bspline-varpro-py` (the Python module `bspline_varpro`, PyO3; keep it in
 step when the library's or the app's fitting API changes).
 The GUI also builds for the browser (`wasm32-unknown-unknown`, Trunk, GitHub
 Pages): keep desktop-only code (files by path, threads, clipboard, sound)
 behind `cfg(target_arch = "wasm32")`, with the browser side in `parent.rs`
 and `web.rs` (with `web/fs.js`), use `web_time::Instant`, and check
-`cargo check -p spline-fitter-gui --target wasm32-unknown-unknown`. In the
-browser fits run in `crates/spline-fitter-worker` (a web worker); its
-messages are `spline_fitter::project::wire`.
+`cargo check -p spline-airfoil-designer-gui --target wasm32-unknown-unknown`. In the
+browser fits run in `crates/spline-airfoil-designer-worker` (a web worker); its
+messages are `spline_airfoil_designer::project::wire`.
 Release packaging: `packaging/` and `.github/workflows/`.
 [docs/spec.md](docs/spec.md) specifies the behaviour.
 
@@ -18,10 +18,10 @@ Release packaging: `packaging/` and `.github/workflows/`.
 
 The GUI follows the **Logbook** design language: read
 [docs/design-language.md](docs/design-language.md) before adding or changing
-anything in `crates/spline-fitter-gui/src/`.
+anything in `crates/spline-airfoil-designer-gui/src/`.
 
 - All colours, sizes, radii and the line grammar live in
-  `crates/spline-fitter-gui/src/theme.rs` (`Palette`, `size`, `typeface`,
+  `crates/spline-airfoil-designer-gui/src/theme.rs` (`Palette`, `size`, `typeface`,
   `Line`, `Glyph`). Other modules take colours from the `Palette` they are
   given and never write `Color32::from_rgb` or hex colours.
 - Sheet for reading surfaces, frame for chrome, ink for text, the fitted
@@ -39,7 +39,7 @@ anything in `crates/spline-fitter-gui/src/`.
   `GREY_LIGHTNESS`, never hex; read the palette at draw time.
 - Labels: sentence case (captions too), spelled out (no "pts"), no trailing
   colons; no emoji.
-- `crates/spline-fitter-gui/tests/design_language.rs` checks this.
+- `crates/spline-airfoil-designer-gui/tests/design_language.rs` checks this.
 
 ## Running
 
