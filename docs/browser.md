@@ -2,7 +2,7 @@
 
 The same app runs in the browser, built to WebAssembly and published on
 GitHub Pages with every release:
-<https://marc-frank.github.io/airfoil-spline-fitter/>. Chrome and Edge
+<https://marc-frank.github.io/SplineAirfoilDesigner/>. Chrome and Edge
 give it the most (opening and saving files in place, folders); other
 browsers open files with the picker or by dropping them and save as
 downloads. How it is built: [building.md](building.md#the-browser-version).

@@ -1,4 +1,4 @@
-# Logbook: the Spline Fitter design language
+# Logbook: the SplineAirfoilDesigner design language
 
 A fitting session is a logbook: every run is an entry, and the window reads
 like a technical drawing laid on it. Ink is the product, greys are the
@@ -1451,8 +1451,9 @@ The design's section 7.7. Every dialog is built from one kit:
 ## 7. Copy rules
 
 - **Sentence case** everywhere ("Fit spline", "Optimization runs"); only
-  the product name, Airfoil Spline Fitter, keeps its capitals. Captions are
-  sentence case too, never set in capitals.
+  the product name, SplineAirfoilDesigner, keeps its capitals and is one
+  word, never shortened. Captions are sentence case too, never set in
+  capitals.
 - **Spelled out**: "Control points", not "Ctrl pts"; "points", not "pts".
   The only abbreviations are RMS, LSQ, NACA, CAD, STEP, IGES, DXF, mm and
   units, and the field's own "Max deviation".
@@ -1492,7 +1493,7 @@ The design's section 7.7. Every dialog is built from one kit:
    named (`every_control_is_control_height`), every settings control on
    one right edge (`every_settings_control_ends_on_one_right_edge`), Fit
    spline the last control, a choice that is not available drawn at full
-   strength, the tabular digits and the settings grid. They can save screenshots of each step (`SPLINE_FITTER_SHOTS`).
+   strength, the tabular digits and the settings grid. They can save screenshots of each step (`SPLINE_AIRFOIL_DESIGNER_SHOTS`).
 
 The licence of B612 travels with every copy: beside the app in the
 packages, and in the app itself (Help > About, Show the licence), so a

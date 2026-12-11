@@ -1,4 +1,4 @@
-# Spline Fitter
+# SplineAirfoilDesigner
 
 A Rust workspace: `crates/bspline-varpro` (fitting library), `crates/spline-airfoil-designer`
 (application core), `crates/spline-airfoil-designer-gui` (egui desktop application),
@@ -49,4 +49,4 @@ cargo run --release
 ```
 
 GUI tests drive the real window headlessly (`src/ui_tests.rs`, egui_kittest);
-set `SPLINE_FITTER_SHOTS` to a folder to save screenshots of each step.
+set `SPLINE_AIRFOIL_DESIGNER_SHOTS` to a folder to save screenshots of each step.

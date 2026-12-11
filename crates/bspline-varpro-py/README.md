@@ -1,7 +1,7 @@
 # bspline_varpro
 
 The fitting library is also a Python module, `bspline_varpro`, built from
-the same Rust code ([`crates/bspline-varpro-py`](https://github.com/marc-frank/airfoil-spline-fitter/tree/main/crates/bspline-varpro-py)).
+the same Rust code ([`crates/bspline-varpro-py`](https://github.com/marc-frank/SplineAirfoilDesigner/tree/main/crates/bspline-varpro-py)).
 Install it into the active Python with [maturin](https://www.maturin.rs):
 
 ```bash

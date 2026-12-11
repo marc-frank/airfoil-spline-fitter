@@ -1,11 +1,11 @@
-# Airfoil Spline Fitter
+# SplineAirfoilDesigner
 
 Turn airfoil coordinates into smooth B-spline curves with the fewest control
 points that meet your tolerance, and export them exactly to STEP, IGES and DXF.
 
-**[Open in the browser](https://marc-frank.github.io/airfoil-spline-fitter/)** ·
-**[Download](https://github.com/marc-frank/airfoil-spline-fitter/releases/latest)** ·
-**[Python module](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/crates/bspline-varpro-py/README.md)** ·
+**[Open in the browser](https://marc-frank.github.io/SplineAirfoilDesigner/)** ·
+**[Download](https://github.com/marc-frank/SplineAirfoilDesigner/releases/latest)** ·
+**[Python module](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/crates/bspline-varpro-py/README.md)** ·
 **[Documentation](#documentation)**
 
 <!--
@@ -16,8 +16,8 @@ points that meet your tolerance, and export them exactly to STEP, IGES and DXF.
   "Screenshots".
 -->
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/marc-frank/airfoil-spline-fitter/main/docs/media/fit-dark.png">
-  <img alt="NACA 2412 after a tolerance search: the data points, the fitted curve with its curvature comb, the deviation trace under it and the report with its verdict" src="https://raw.githubusercontent.com/marc-frank/airfoil-spline-fitter/main/docs/media/fit-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/marc-frank/SplineAirfoilDesigner/main/docs/media/fit-dark.png">
+  <img alt="NACA 2412 after a tolerance search: the data points, the fitted curve with its curvature comb, the deviation trace under it and the report with its verdict" src="https://raw.githubusercontent.com/marc-frank/SplineAirfoilDesigner/main/docs/media/fit-light.png">
 </picture>
 
 *NACA 2412, 81 points a side, after a tolerance search of 1e-5 chords: the
@@ -44,14 +44,14 @@ curve with its curvature comb, the deviation trace and the verdict.*
 ## Screenshots
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/marc-frank/airfoil-spline-fitter/main/docs/media/leading-edge-dark.png">
-  <img alt="The same fit zoomed to the leading edge: the curvature comb round the nose and the junction's continuity in the report" src="https://raw.githubusercontent.com/marc-frank/airfoil-spline-fitter/main/docs/media/leading-edge-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/marc-frank/SplineAirfoilDesigner/main/docs/media/leading-edge-dark.png">
+  <img alt="The same fit zoomed to the leading edge: the curvature comb round the nose and the junction's continuity in the report" src="https://raw.githubusercontent.com/marc-frank/SplineAirfoilDesigner/main/docs/media/leading-edge-light.png">
 </picture>
 
 *The leading edge up close: the curvature comb round the nose and, in the
 report, how the two sections meet there.*
 
-<img alt="A project of three NACA airfoils, each fitted over a sweep of control points, the runs in the log's Chart view, in the dark theme" src="https://raw.githubusercontent.com/marc-frank/airfoil-spline-fitter/main/docs/media/compare-dark.png">
+<img alt="A project of three NACA airfoils, each fitted over a sweep of control points, the runs in the log's Chart view, in the dark theme" src="https://raw.githubusercontent.com/marc-frank/SplineAirfoilDesigner/main/docs/media/compare-dark.png">
 
 *Comparing runs, in the dark theme: three airfoils, each fitted over a sweep
 of control points, in the log's Chart view.*
@@ -60,8 +60,8 @@ of control points, in the log's Chart view.*
 
 Download the app for Windows (`.msi` installer or a standalone `.exe`; x64,
 x86, arm64), macOS (universal `.dmg`) or Linux (AppImage or `.deb`; x86_64,
-aarch64) from [Releases](https://github.com/marc-frank/airfoil-spline-fitter/releases/latest),
-or [open it in the browser](https://marc-frank.github.io/airfoil-spline-fitter/)
+aarch64) from [Releases](https://github.com/marc-frank/SplineAirfoilDesigner/releases/latest),
+or [open it in the browser](https://marc-frank.github.io/SplineAirfoilDesigner/)
 (Chrome or Edge do the most there).
 
 The downloads are not signed. On Windows, SmartScreen may warn: choose
@@ -87,7 +87,7 @@ print(fit)                                # control points, RMS error, max devia
 fit.export("naca2412.step", scale=100.0, units="mm", merge=True)
 ```
 
-Every function and its arguments: [the module's README](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/crates/bspline-varpro-py/README.md).
+Every function and its arguments: [the module's README](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/crates/bspline-varpro-py/README.md).
 
 ## Build from source
 
@@ -97,17 +97,17 @@ cargo test --workspace
 ```
 
 The toolchain, the ignored tests, the packages and the browser build are in
-[docs/building.md](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/building.md).
+[docs/building.md](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/docs/building.md).
 
 ## Documentation
 
-- [Guide](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/guide.md): what the app does, feature by feature
-- [Building](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/building.md): toolchain, tests, packages and releases
-- [Browser](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/browser.md): what the browser version can and cannot do
-- [File formats](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/file-formats.md): `.spline.dat` and `.asfproj`
-- [Python API](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/crates/bspline-varpro-py/README.md): the `bspline_varpro` module
-- [Specification](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/spec.md): every rule, constant and message
-- [Design language](https://github.com/marc-frank/airfoil-spline-fitter/blob/main/docs/design-language.md): the Logbook look of the window
+- [Guide](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/docs/guide.md): what the app does, feature by feature
+- [Building](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/docs/building.md): toolchain, tests, packages and releases
+- [Browser](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/docs/browser.md): what the browser version can and cannot do
+- [File formats](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/docs/file-formats.md): `.spline.dat` and `.asfproj`
+- [Python API](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/crates/bspline-varpro-py/README.md): the `bspline_varpro` module
+- [Specification](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/docs/spec.md): every rule, constant and message
+- [Design language](https://github.com/marc-frank/SplineAirfoilDesigner/blob/main/docs/design-language.md): the Logbook look of the window
 
 ## License
 

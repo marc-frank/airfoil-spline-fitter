@@ -1,6 +1,6 @@
 # Guide
 
-What Airfoil Spline Fitter does, feature by feature. The
+What SplineAirfoilDesigner does, feature by feature. The
 [README](../README.md) gives the short tour; the
 [specification](spec.md) states every rule exactly.
 
