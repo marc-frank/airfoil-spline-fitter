@@ -72,6 +72,11 @@ pub struct Confirm {
     pub default: Choice,
     pub cancelled: String,
     pub then: Box<dyn FnOnce(&mut App)>,
+    /// The name a button carries ([`button_object`]) and its noun, which
+    /// stands in for it where the buttons would not fit the question's
+    /// width (the sentence names it in full): "Remove airfoil" beside
+    /// "Delete 12 runs" for a long name.
+    pub named: Option<(String, &'static str)>,
 }
 
 /// A button of a [`Confirm`] question.
@@ -87,6 +92,8 @@ pub enum Choice {
 /// A name for a button: the name itself while it is short, else its noun
 /// ("Save project" for "Save airfoil_library_2026.splineairfoil"), which the
 /// sentence above names in full (Logbook section 7.7, the detail of 1.3).
+/// A shorter name gives way to its noun too where the buttons would not
+/// fit the question's width ([`Confirm::named`]).
 pub fn button_object<'a>(name: &'a str, noun: &'a str) -> &'a str {
     const LONGEST: usize = 16;
     if name.chars().count() <= LONGEST {
@@ -1431,9 +1438,18 @@ impl App {
                 let answer = open_dialog(ctx, &p, Spec::modal(&c.title, size::DIALOG_CONFIRM).focus_later(), |ui| {
                     sentence(ui, &p, &c.message);
                     group_gap(ui);
-                    let mut row = vec![Button::new(&c.accept).destructive(c.destructive)];
-                    if let Some(o) = &c.other {
-                        row.push(Button::new(o).destructive(c.other_destructive));
+                    let mut labels = vec![c.accept.clone()];
+                    labels.extend(c.other.clone());
+                    labels.push("Cancel".into());
+                    if let Some((name, noun)) = &c.named {
+                        let wide = labels.iter().map(|l| button_width(ui, l)).sum::<f32>() + size::DIALOG_BUTTON_GAP * (labels.len() - 1) as f32;
+                        if wide > ui.available_width() {
+                            labels.iter_mut().for_each(|l| *l = l.replace(name.as_str(), noun));
+                        }
+                    }
+                    let mut row = vec![Button::new(&labels[0]).destructive(c.destructive)];
+                    if c.other.is_some() {
+                        row.push(Button::new(&labels[1]).destructive(c.other_destructive));
                     }
                     row.push(Button::new("Cancel"));
                     let default = match c.default {

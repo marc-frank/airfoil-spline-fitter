@@ -1082,8 +1082,8 @@ cost 0.3 to 0.7 s (`perf_tests`, the frame times of the real window).
   Cancel the default: Delete then Enter never removes an airfoil, also
   not one the last deletion emptied of runs and left selected. Edit >
   Remove airfoil from project asks the same with Remove first, the
-  default, as it names it ("Remove naca0012 and its 2 runs", "Delete 2
-  runs", Cancel). A Shift range covers what lies between its ends: an
+  default, as it names it ("Remove naca0012", "Delete 2 runs", Cancel:
+  the sentence says what goes with it, so the question keeps its 380). A Shift range covers what lies between its ends: an
   open folder's row there is passed over (its rows listed below it are
   what the range takes), a closed one's taken; an end is always taken.
   An airfoil not
@@ -1414,10 +1414,11 @@ The design's section 7.7. Every dialog is built from one kit:
   1.5 border, ink, or alert on a destructive one. Destructive ones
   (delete, remove, replace, convert, Don't save) are alert, the alert
   tint under the pointer. A label names the action and its object
-  ("Delete 3 runs", "Remove e387 and its 4 runs", "Convert
-  python.asfproj", "Create NACA 2412"), its noun where the name is
-  longer than 16 characters ("Save project" for library.splineairfoil,
-  "Replace file"). One exception, as the design's section 7.7 names it:
+  ("Delete 3 runs", "Remove e387", "Convert python.asfproj", "Create
+  NACA 2412"), its noun where the name is longer than 16 characters
+  ("Save project" for library.splineairfoil, "Replace file"), or where
+  the buttons with the name would not fit the question's width
+  (`Confirm::named`: "Remove airfoil" beside "Delete 12 runs"). One exception, as the design's section 7.7 names it:
   "Don't save" stands beside "Save wing.asfproj" (or "Save project"),
   which names the project for both. A label that
   changes keeps the width of its longest form. Not available, a button

@@ -1048,6 +1048,9 @@ impl App {
 
     /// Edit > Remove airfoil from project: asks when it has runs, whether
     /// to remove it with them (the default) or to delete them and keep it.
+    /// The buttons are those of Delete's question ([`Self::confirm_delete_runs`]),
+    /// the text saying what goes with the airfoil, so the question keeps
+    /// the width of every question.
     pub fn confirm_remove_airfoil(&mut self) {
         let Some(key) = self.projects.current.filter(|_| !self.fitting()) else { return };
         let k = self.projects.runs().iter().filter(|r| r.airfoil == key).count();
@@ -1059,10 +1062,11 @@ impl App {
         self.ask_to_delete(
             "Remove airfoil".into(),
             format!("Remove {name} and {its} from the project, or delete {its} and keep the airfoil? Edit > Restore deleted runs brings them back."),
-            format!("Remove {} and its {k} run{}", crate::dialogs::button_object(&name, "airfoil"), plural(k)),
+            format!("Remove {}", crate::dialogs::button_object(&name, "airfoil")),
             Box::new(|app: &mut App| app.remove_current_airfoil()),
             Some((format!("Delete {k} run{}", plural(k)), Box::new(|app: &mut App| app.delete_runs_of_current_airfoil()))),
             Choice::Accept,
+            Some((name.clone(), "airfoil")),
         );
     }
 
@@ -1340,6 +1344,7 @@ impl App {
                 }
             })),
             save_first: false,
+            named: (k == 1).then(|| (first.clone(), "file")),
             default: crate::dialogs::Choice::Other,
             cancelled: "Save cancelled".into(),
             then: Box::new(move |app: &mut App| {
@@ -1584,6 +1589,7 @@ impl App {
             title: "Unsaved changes".into(),
             message: format!("Save the changes to {name}? Changes that are not saved are lost."),
             accept: format!("Save {}", crate::dialogs::button_object(&name, "project")),
+            named: Some((name.clone(), "project")),
             destructive: false,
             other: Some("Don't save".into()),
             other_destructive: true,
@@ -1840,6 +1846,7 @@ impl App {
             title: "Save project".into(),
             message: format!("{name} was saved by an older version. Saving converts it to format 3, which versions before 0.3 cannot open."),
             accept: format!("Convert {}", crate::dialogs::button_object(&name, "project")),
+            named: Some((name.clone(), "project")),
             destructive: true,
             other: Some("Save as...".into()),
             other_destructive: false,
@@ -1933,6 +1940,7 @@ impl App {
                     title: "Save project as".into(),
                     message: format!("{base} already exists. Replace it?"),
                     accept: format!("Replace {}", crate::dialogs::button_object(&base, "file")),
+                    named: Some((base.clone(), "file")),
                     destructive: true,
                     other: None,
                     other_destructive: false,
@@ -2063,6 +2071,7 @@ impl App {
                 Box::new(delete),
                 None,
                 Choice::Accept,
+                None,
             );
         };
         // A long name gives way to its noun on the button.
@@ -2072,6 +2081,7 @@ impl App {
             1 => format!("Remove {}", crate::dialogs::button_object(&name, "airfoil")),
             a => format!("Remove {a} airfoils"),
         };
+        let named = (a == 1).then(|| (name.clone(), "airfoil"));
         let remove_them = Box::new(|app: &mut App| app.remove_selected_airfoils());
         let r = removal.runs();
         if r == 0 {
@@ -2081,17 +2091,18 @@ impl App {
             // airfoil, also not one a deletion just emptied of runs.
             let title = if a == 1 { "Remove airfoil" } else { "Remove airfoils" };
             let message = format!("Remove {} from the project? Edit > Restore deleted runs brings them back.", removal.words(&name));
-            return self.ask_to_delete(title.into(), message, remove, remove_them, None, Choice::Cancel);
+            return self.ask_to_delete(title.into(), message, remove, remove_them, None, Choice::Cancel, named);
         }
         // What else is selected is said apart (Logbook detail 14.3).
         let title = if a == 1 { "Delete runs or airfoil" } else { "Delete runs or airfoils" };
         let message = format!("{} Edit > Restore deleted runs brings them back.", removal.question(&name));
-        self.ask_to_delete(title.into(), message, format!("Delete {r} run{}", plural(r)), Box::new(delete), Some((remove, remove_them)), Choice::Accept);
+        self.ask_to_delete(title.into(), message, format!("Delete {r} run{}", plural(r)), Box::new(delete), Some((remove, remove_them)), Choice::Accept, named);
     }
 
     /// The question before rows are deleted: `accept` does `then`; the
     /// `other` button, destructive too, does its own action; `default` is
-    /// what Enter presses.
+    /// what Enter presses; `named`, the airfoil's name on a button and the
+    /// noun for it ([`crate::dialogs::Confirm::named`]).
     fn ask_to_delete(
         &mut self,
         title: String,
@@ -2100,6 +2111,7 @@ impl App {
         then: Box<dyn FnOnce(&mut App)>,
         other: Option<(String, Box<dyn FnOnce(&mut App)>)>,
         default: Choice,
+        named: Option<(String, &'static str)>,
     ) {
         let (other, otherwise) = other.map_or((None, None), |(label, action)| (Some(label), Some(action)));
         self.dialog = Some(Dialog::Confirm(crate::dialogs::Confirm {
@@ -2114,6 +2126,7 @@ impl App {
             default,
             cancelled: String::new(),
             then,
+            named,
         }));
     }
 }

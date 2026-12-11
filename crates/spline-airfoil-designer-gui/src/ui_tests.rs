@@ -2821,6 +2821,7 @@ fn questions_are_dialogs_of_the_app() {
         other: None,
         other_destructive: false,
         otherwise: None,
+        named: None,
         save_first: false,
         default: crate::dialogs::Choice::Cancel,
         cancelled: "Save cancelled".into(),
@@ -2843,6 +2844,7 @@ fn questions_are_dialogs_of_the_app() {
         other: Some("Elsewhere".into()),
         other_destructive: false,
         otherwise: Some(Box::new(|app: &mut App| app.set_status("Saved elsewhere"))),
+        named: None,
         save_first: false,
         default: crate::dialogs::Choice::Accept,
         cancelled: "Save cancelled".into(),
@@ -4132,7 +4134,7 @@ fn a_project_holds_several_airfoils() {
     h.run_steps(3);
     assert!(matches!(h.state().dialog, Some(crate::dialogs::Dialog::Confirm(_))), "it has runs: asked first");
     shot(&mut h, "s_remove_airfoil");
-    h.get_by_label("Remove naca0012 and its 2 runs").click();
+    h.get_by_label("Remove naca0012").click();
     h.run_steps(3);
     {
         let app = h.state();
@@ -4959,6 +4961,7 @@ fn deleting_an_airfoil_asks_whether_to_keep_it() {
 #[test]
 fn remove_airfoil_from_project_can_keep_the_airfoil() {
     use crate::dialogs::{Choice, Dialog};
+    use egui::accesskit::Role;
     use egui_kittest::kittest::Queryable;
     let (mut h, ids) = three_airfoils();
     h.state_mut().switch_airfoil(ids[0]);
@@ -4972,9 +4975,14 @@ fn remove_airfoil_from_project_can_keep_the_airfoil() {
             c.message,
             "Remove naca2412 and its 2 runs from the project, or delete its 2 runs and keep the airfoil? Edit > Restore deleted runs brings them back."
         );
-        assert_eq!((c.accept.as_str(), c.other.as_deref(), c.default), ("Remove naca2412 and its 2 runs", Some("Delete 2 runs"), Choice::Accept));
+        assert_eq!((c.accept.as_str(), c.other.as_deref(), c.default), ("Remove naca2412", Some("Delete 2 runs"), Choice::Accept));
     }
     shot(&mut h, "remove_airfoil_or_runs");
+    // Its buttons fit the width of a question, the buttons of Delete's
+    // question (the sentence says what goes with the airfoil).
+    let room = crate::theme::size::DIALOG_CONFIRM - 2.0 * crate::theme::size::INSET;
+    let row = h.get_by_label("Remove naca2412").rect().union(h.get_by_label("Cancel").rect());
+    assert!(row.width() <= room + 0.5, "the buttons take {} of {room}", row.width());
     h.get_by_label("Delete 2 runs").click();
     h.run_steps(3);
     {
@@ -4988,12 +4996,28 @@ fn remove_airfoil_from_project_can_keep_the_airfoil() {
     h.run_steps(3);
     assert_eq!(h.state().status, "Restored 2 runs");
     assert_eq!(h.state().projects.runs().len(), 3);
+    // A name of 16 characters fits on a button of two, not beside
+    // "Delete 2 runs" and Cancel: its noun stands in for it there.
+    {
+        let file = h.state_mut().projects.file.as_mut().unwrap();
+        let at = file.airfoils.iter().position(|a| a.key == ids[0]).unwrap();
+        std::sync::Arc::make_mut(&mut file.airfoils[at]).outline.filename = "e387_smoothed_v2".into();
+    }
+    h.state_mut().confirm_remove_airfoil();
+    h.run_steps(2);
+    assert!(matches!(&h.state().dialog, Some(Dialog::Confirm(c)) if c.accept == "Remove e387_smoothed_v2"));
+    assert!(h.query_by_label("Remove e387_smoothed_v2").is_none());
+    let row = h.get_by_role_and_label(Role::Button, "Remove airfoil").rect().union(h.get_by_label("Cancel").rect());
+    assert!(row.width() <= room + 0.5, "the buttons take {} of {room}", row.width());
+    shot(&mut h, "remove_airfoil_long_name");
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    h.run_steps(2);
     // Enter: the default, Remove.
     h.state_mut().confirm_remove_airfoil();
     h.run_steps(2);
     key(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
     h.run_steps(3);
-    assert_eq!(h.state().status, "Removed naca2412 and its 2 runs from the project. Edit > Restore deleted runs brings them back.");
+    assert_eq!(h.state().status, "Removed e387_smoothed_v2 and its 2 runs from the project. Edit > Restore deleted runs brings them back.");
     assert_eq!(h.state().projects.airfoils().len(), 2);
 }
 
@@ -11534,6 +11558,7 @@ fn dialog_states(width: f32, height: f32, mode: crate::theme::ThemeMode, prefix:
                     other: None,
                     other_destructive: false,
                     otherwise: None,
+                    named: None,
                     save_first: false,
                     default: crate::dialogs::Choice::Cancel,
                     cancelled: "Save cancelled".into(),
