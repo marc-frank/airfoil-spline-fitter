@@ -198,6 +198,10 @@ pub struct App {
     /// File > Export runs as Parquet, writing on its thread.
     #[cfg(not(target_arch = "wasm32"))]
     pub exporting: Option<crate::actions::Exporting>,
+    /// The window was told to close while the runs were being exported:
+    /// it closes once the file is written.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub close_after_export: bool,
     /// The check for a newer release, and the one it found.
     #[cfg(not(target_arch = "wasm32"))]
     pub updates: crate::update::Updates,
@@ -323,6 +327,8 @@ impl App {
             measuring: None,
             #[cfg(not(target_arch = "wasm32"))]
             exporting: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            close_after_export: false,
             #[cfg(not(target_arch = "wasm32"))]
             updates: Default::default(),
         };
@@ -1894,11 +1900,7 @@ impl eframe::App for App {
         #[cfg(target_arch = "wasm32")]
         crate::web::set_unsaved((self.projects.file.is_some() && self.projects.modified) || self.fitting());
         if std::mem::take(&mut self.close_now) {
-            if let Some(r) = &self.running {
-                r.cancel();
-            }
-            self.projects.modified = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.close_window(&ctx);
         } else if !main_hidden(&ctx) {
             self.answer_close(&ctx, false);
         }

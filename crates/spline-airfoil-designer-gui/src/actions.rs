@@ -421,12 +421,17 @@ impl SplineTask {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXPORTING: &str = "The runs are still being exported";
 
+/// The status while closing waits for an export of the runs to write its
+/// file.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const CLOSING_AFTER_EXPORT: &str = "The window closes once the runs are exported";
+
 /// An export of the runs as Parquet, writing on its thread
 /// ([`App::export_runs`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Exporting {
-    path: PathBuf,
-    thread: std::thread::JoinHandle<spline_airfoil_designer::Result<usize>>,
+    pub(crate) path: PathBuf,
+    pub(crate) thread: std::thread::JoinHandle<spline_airfoil_designer::Result<usize>>,
 }
 
 /// The splines of the selected runs being saved, in the dialog that shows
@@ -1522,10 +1527,22 @@ impl App {
             return ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         let Exporting { path, thread } = self.exporting.take().unwrap();
+        let closing = std::mem::take(&mut self.close_after_export);
         match thread.join() {
-            Ok(Ok(rows)) => self.set_status(format!("Exported {} to {}", format_count(rows, "run"), path.display())),
+            Ok(Ok(rows)) => {
+                self.set_status(format!("Exported {} to {}", format_count(rows, "run"), path.display()));
+                if closing {
+                    self.close_window(ctx);
+                }
+                return;
+            }
             Ok(Err(e)) => self.fail(format!("Could not export the runs: {}", lower_first(&e.0))),
             Err(_) => self.fail("Could not export the runs: the export failed".to_string()),
+        }
+        // The window waited to close: it stays, shown, to say why.
+        if closing {
+            ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Focus);
         }
     }
 
@@ -1582,15 +1599,47 @@ impl App {
         false
     }
 
-    /// The window may close: unsaved runs confirmed, a running fit cancelled.
+    /// The window may close: unsaved runs confirmed, a running fit
+    /// cancelled. While the runs are being exported it waits for the file
+    /// (the export's thread would die with the window): the window stays
+    /// and closes once the file is written ([`Self::tick_export`]), or
+    /// stays to show the error.
     pub fn confirm_close(&mut self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.close_after_export {
+            self.set_status(CLOSING_AFTER_EXPORT);
+            return false;
+        }
         if !self.confirm_discard("Close cancelled.", |app| app.close_now = true) {
+            return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.exporting.is_some() {
+            self.close_after_export = true;
+            self.set_status(CLOSING_AFTER_EXPORT);
             return false;
         }
         if let Some(r) = &self.running {
             r.cancel();
         }
         true
+    }
+
+    /// Closes the main window, the user having said so (the unsaved-runs
+    /// question answered): a running fit is cancelled and nothing is asked
+    /// again. While the runs are being exported it waits for the file
+    /// first, as [`Self::confirm_close`] does.
+    pub(crate) fn close_window(&mut self, ctx: &eframe::egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.exporting.is_some() {
+            self.close_after_export = true;
+            return self.set_status(CLOSING_AFTER_EXPORT);
+        }
+        if let Some(r) = &self.running {
+            r.cancel();
+        }
+        self.projects.modified = false;
+        ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
     }
 
     pub fn reset_project(&mut self) {

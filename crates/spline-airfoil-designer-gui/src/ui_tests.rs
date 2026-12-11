@@ -13469,6 +13469,107 @@ fn the_runs_export_as_parquet() {
     assert!(names.contains(&"Date".to_string()) && names.last().map(String::as_str) == Some("Max deviation"));
 }
 
+/// Closing the window while the runs are being exported waits for the
+/// file: the export's thread would end with the process. The window stays
+/// (also when told to close again, and after the unsaved-changes question
+/// is answered Don't save) and closes once the file is written; an export
+/// that fails keeps the window, with the error.
+#[test]
+fn closing_while_exporting_waits_for_the_file() {
+    use crate::actions::{Exporting, CLOSING_AFTER_EXPORT};
+    const GOLDEN: &[u8] = include_bytes!("../../spline-airfoil-designer/tests/fixtures/format3.asfproj");
+    let has = |h: &Harness<'static, App>, c: &egui::ViewportCommand| h.output().viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.commands.contains(c));
+    let close = |h: &mut Harness<'static, App>| {
+        h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+        h.step();
+        let cancelled = has(h, &egui::ViewportCommand::CancelClose);
+        h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.clear();
+        cancelled
+    };
+    // An export held until `go` says, so the close comes while it runs.
+    let held = |h: &Harness<'static, App>, out: &std::path::Path, fails: bool| {
+        let (file, order, to) = (h.state().projects.file.clone().unwrap(), h.state().explorer.table_order(), out.to_path_buf());
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            wait.recv().unwrap();
+            if fails {
+                return Err(spline_airfoil_designer::Error::new("the disk is full"));
+            }
+            spline_airfoil_designer::runs_parquet::save(&file, &order, &to)
+        });
+        (Exporting { path: out.to_path_buf(), thread }, go)
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("runs.parquet");
+    let project = dir.path().join("golden.asfproj");
+    std::fs::write(&project, GOLDEN).unwrap();
+    let mut h = harness();
+    h.run_steps(2);
+    assert!(h.state_mut().open_project(&project));
+    while h.state().dialog.is_some() {
+        h.step();
+    }
+    h.run_steps(2);
+    assert!(!h.state().projects.modified);
+
+    let (exporting, go) = held(&h, &out, false);
+    h.state_mut().exporting = Some(exporting);
+    assert!(close(&mut h), "the window stays while the runs are exported");
+    assert_eq!(h.state().status, CLOSING_AFTER_EXPORT);
+    assert!(h.state().dialog.is_none());
+    assert!(close(&mut h), "told again, it still waits");
+    assert_eq!(h.state().status, CLOSING_AFTER_EXPORT);
+    h.run_steps(2);
+    assert!(!out.exists());
+    go.send(()).unwrap();
+    let mut closed = false;
+    for _ in 0..500 {
+        h.step();
+        if has(&h, &egui::ViewportCommand::Close) {
+            closed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(closed, "the window closes once the file is written");
+    assert!(h.state().exporting.is_none());
+    assert!(out.exists(), "the file is written");
+
+    // Unsaved changes are asked about first; Don't save then waits too.
+    let mut h = harness();
+    h.run_steps(2);
+    assert!(h.state_mut().open_project(&project));
+    while h.state().dialog.is_some() {
+        h.step();
+    }
+    h.run_steps(2);
+    h.state_mut().projects.modified = true;
+    let (exporting, go) = held(&h, &out, true);
+    h.state_mut().exporting = Some(exporting);
+    assert!(close(&mut h));
+    assert!(matches!(&h.state().dialog, Some(crate::dialogs::Dialog::Confirm(c)) if c.title == "Unsaved changes"));
+    // Don't save: what its answer does.
+    h.state_mut().dialog = None;
+    h.state_mut().close_now = true;
+    h.step();
+    assert!(!has(&h, &egui::ViewportCommand::Close));
+    assert_eq!(h.state().status, CLOSING_AFTER_EXPORT);
+    assert!(h.state().close_after_export);
+    // The export fails: the window stays, with the error.
+    go.send(()).unwrap();
+    let mut closed = false;
+    while h.state().exporting.is_some() {
+        h.step();
+        closed |= has(&h, &egui::ViewportCommand::Close);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.run_steps(2);
+    closed |= has(&h, &egui::ViewportCommand::Close);
+    assert!(!closed, "a failed export keeps the window");
+    assert_eq!(h.state().status, "Could not export the runs: the disk is full");
+    assert!(!h.state().close_after_export);
+}
+
 /// With a fit the trace's station axis is along the data's own chord, as
 /// the readout, the report and the log give places: its "0" stands on the
 /// data's leading edge (the point farthest from their trailing-edge
