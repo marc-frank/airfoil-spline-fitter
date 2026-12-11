@@ -19,9 +19,13 @@ pub fn settings_file(app_id: &str) -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join(app_id).join("settings.json"))
 }
 
-/// The local storage key of the browser version's settings.
+/// The local storage key of the browser version's settings. It keeps the
+/// app's earlier name (Airfoil Spline Fitter, up to 0.2.1): local storage
+/// belongs to the site, which the new address shares
+/// (marc-frank.github.io), so the page finds the settings kept under the
+/// old one, and nobody sees the key.
 #[cfg(target_arch = "wasm32")]
-const WEB_KEY: &str = "SplineAirfoilDesigner.settings";
+const WEB_KEY: &str = "AirfoilSplineFitter.settings";
 
 /// A small JSON file in the user's configuration folder (the page's local
 /// storage in the browser).

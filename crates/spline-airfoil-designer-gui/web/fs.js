@@ -32,7 +32,13 @@
     { capture: true },
   );
 
-  const DB = "SplineAirfoilDesigner";
+  // The database keeps the app's earlier name (Airfoil Spline Fitter, up to
+  // 0.2.1): IndexedDB belongs to the site, which the new address shares, so
+  // the files remembered under the old address (the recent files' ids in
+  // the settings, crate::store) still open. Copying the handles to a
+  // database of the new name would race the first reads for nothing the
+  // user sees.
+  const DB = "airfoil-spline-fitter";
   const STORE = "handles";
 
   function db() {
