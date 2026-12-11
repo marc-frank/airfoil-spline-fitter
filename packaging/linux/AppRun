@@ -6,8 +6,10 @@
 # integration: install the .desktop entry (Exec pointing at this AppImage) and the icons into
 # $XDG_DATA_HOME, then launch. Only an entry this script wrote (marked X-SplineAirfoilDesigner-Generated)
 # is ever replaced, so a user-edited entry survives. Every failure here leaves the launch
-# untouched. Opt out with SPLINE_AIRFOIL_DESIGNER_NO_DESKTOP_INTEGRATION=1. Nothing is installed when a
-# launcher that manages AppImages (Gear Lever, AppImageLauncher) set DESKTOPINTEGRATION.
+# untouched. Opt out with SPLINE_AIRFOIL_DESIGNER_NO_DESKTOP_INTEGRATION=1 (or the variable of the
+# versions named Airfoil Spline Fitter, SPLINE_FITTER_NO_DESKTOP_INTEGRATION, when the new one is
+# not set). Nothing is installed when a launcher that manages AppImages (Gear Lever,
+# AppImageLauncher) set DESKTOPINTEGRATION.
 
 set -u
 
@@ -16,7 +18,7 @@ DESK_ID=SplineAirfoilDesigner
 DESK_MARKER="X-SplineAirfoilDesigner-Generated=true"
 
 integrate() {
-  case "${SPLINE_AIRFOIL_DESIGNER_NO_DESKTOP_INTEGRATION:-}" in
+  case "${SPLINE_AIRFOIL_DESIGNER_NO_DESKTOP_INTEGRATION:-${SPLINE_FITTER_NO_DESKTOP_INTEGRATION:-}}" in
     1 | true | yes) return 0 ;;
   esac
   [ -n "${DESKTOPINTEGRATION:-}" ] && return 0

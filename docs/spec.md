@@ -126,7 +126,7 @@ The installed scripts call `cli_entry()` too `[D4]`, so `spline-fitter --help` p
 
 | Variable | Effect |
 |---|---|
-| `SPLINE_FITTER_LOG_DIR` [Rust: `SPLINE_AIRFOIL_DESIGNER_LOG_DIR`] | Directory for optimizer CSV logs (section 17); read when each logger is created. Unset or empty: no log files are written `[D11]`. |
+| `SPLINE_FITTER_LOG_DIR` [Rust: `SPLINE_AIRFOIL_DESIGNER_LOG_DIR`, else `SPLINE_FITTER_LOG_DIR`, the variable of the versions up to 0.2.1] | Directory for optimizer CSV logs (section 17); read when each logger is created. Unset or empty: no log files are written `[D11]`. |
 
 ### 1.3 Architecture
 
@@ -1417,7 +1417,7 @@ Log files are opt-in `[D11]`. The loss history of every run is already kept in t
 
 `OptimizerErrorLogger(run_name="unnamed", log_dir=None)`: `start_time = now`; `log_dir = log_dir or default_log_dir()` (may be `None`). `log(iteration, evaluation, error, elapsed=0.0)` appends to four lists; the lists feed the loss plot and the run's loss history whether or not a file is written.
 
-`default_log_dir()`: `SPLINE_FITTER_LOG_DIR` [Rust: `SPLINE_AIRFOIL_DESIGNER_LOG_DIR`] if set and non-empty, else `None`. There is no fallback directory and no `DEFAULT_LOG_DIR` class attribute.
+`default_log_dir()`: `SPLINE_FITTER_LOG_DIR` [Rust: `SPLINE_AIRFOIL_DESIGNER_LOG_DIR`; when that is unset or empty, `SPLINE_FITTER_LOG_DIR`, so a folder set for the versions up to 0.2.1 still gets the logs] if set and non-empty, else `None`. There is no fallback directory and no `DEFAULT_LOG_DIR` class attribute.
 
 `save(optimizer_key="unknown", extra_info="")`:
 

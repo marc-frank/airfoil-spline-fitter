@@ -1,5 +1,6 @@
 //! CSV logs of a fit's error history.
 
+use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
@@ -8,10 +9,17 @@ use chrono::{DateTime, Local};
 
 use crate::formatting::sanitize_filename;
 
-/// The log folder: `SPLINE_AIRFOIL_DESIGNER_LOG_DIR` when set and non-empty; logs
-/// are opt-in, so without it no file is written.
+/// The log folder: `SPLINE_AIRFOIL_DESIGNER_LOG_DIR` when set and non-empty,
+/// else `SPLINE_FITTER_LOG_DIR`, the variable of the versions named Airfoil
+/// Spline Fitter (0.2.1 and before), so a folder set for them still gets the
+/// logs; logs are opt-in, so without either no file is written.
 pub fn default_log_dir() -> Option<PathBuf> {
-    std::env::var_os("SPLINE_AIRFOIL_DESIGNER_LOG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from)
+    log_dir_of(std::env::var_os("SPLINE_AIRFOIL_DESIGNER_LOG_DIR"), std::env::var_os("SPLINE_FITTER_LOG_DIR"))
+}
+
+/// The folder of the two variables' values: the first that is set and not empty.
+fn log_dir_of(own: Option<OsString>, earlier: Option<OsString>) -> Option<PathBuf> {
+    [own, earlier].into_iter().flatten().find(|d| !d.is_empty()).map(PathBuf::from)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -103,6 +111,17 @@ impl ErrorLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_earlier_variable_names_the_folder_when_the_own_is_not_set() {
+        let some = |d: &str| Some(OsString::from(d));
+        assert_eq!(log_dir_of(some("own"), some("earlier")), Some(PathBuf::from("own")));
+        assert_eq!(log_dir_of(None, some("earlier")), Some(PathBuf::from("earlier")));
+        assert_eq!(log_dir_of(some(""), some("earlier")), Some(PathBuf::from("earlier")));
+        assert_eq!(log_dir_of(some("own"), None), Some(PathBuf::from("own")));
+        assert_eq!(log_dir_of(some(""), some("")), None);
+        assert_eq!(log_dir_of(None, None), None);
+    }
 
     #[test]
     fn writes_csv() {
