@@ -117,4 +117,7 @@ The toolchain, the ignored tests, the packages and the browser build are in
 
 ## License
 
-[GPL-3.0-or-later](LICENSE)
+[GPL-3.0-or-later](LICENSE). Use the app for any work, commercial work
+included: the airfoils you design and the files you export with it are yours.
+Whoever passes the app on, changed or not, passes it on under the same
+license and with its source.
