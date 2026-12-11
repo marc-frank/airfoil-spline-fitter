@@ -1,6 +1,6 @@
 [package]
 name = "spline-airfoil-designer-gui"
-version = "0.2.1"
+version = "0.3.0"
 description = "SplineAirfoilDesigner desktop application"
 edition.workspace = true
 license.workspace = true

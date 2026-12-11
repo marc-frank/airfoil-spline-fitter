@@ -1,6 +1,6 @@
 [package]
 name = "bspline-varpro-py"
-version = "4.0.1"
+version = "5.0.0"
 description = "Python bindings of bspline-varpro: airfoil B-spline fitting from scripts and notebooks"
 publish = false
 edition.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "bspline-varpro"
-version = "4.0.1"
+version = "5.0.0"
 description = "CAD-grade B-spline curve fitting by Levenberg-Marquardt variable projection"
 edition.workspace = true
 license.workspace = true

@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "bspline-varpro"
-version = "4.0.1"
+version = "5.0.0"
 dependencies = [
  "chrono",
  "nalgebra",
@@ -515,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "bspline-varpro-py"
-version = "4.0.1"
+version = "5.0.0"
 dependencies = [
  "bspline-varpro",
  "pyo3",
@@ -3491,7 +3491,7 @@ dependencies = [
 
 [[package]]
 name = "spline-airfoil-designer"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "bspline-varpro",
  "chrono",
@@ -3508,7 +3508,7 @@ dependencies = [
 
 [[package]]
 name = "spline-airfoil-designer-gui"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "arboard",
  "dirs",
@@ -3535,7 +3535,7 @@ dependencies = [
 
 [[package]]
 name = "spline-airfoil-designer-worker"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "js-sys",
  "spline-airfoil-designer",

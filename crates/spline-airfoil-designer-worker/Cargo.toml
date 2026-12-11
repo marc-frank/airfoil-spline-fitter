@@ -1,6 +1,6 @@
 [package]
 name = "spline-airfoil-designer-worker"
-version = "0.2.1"
+version = "0.3.0"
 description = "The browser version's fitting worker: runs fits off the page's thread"
 edition.workspace = true
 license.workspace = true
