@@ -1181,32 +1181,9 @@ pub fn wheel_pan(ctx: &egui::Context) -> f32 {
     })
 }
 
-/// The profile, charts and trace share a wheel step and a cubic glide.
+/// The profile, charts and trace share a wheel step and a critically damped glide.
 pub fn wheel_log_zoom(notches: f64) -> f64 {
     1.02f64.ln() * 15.0 * notches
-}
-
-#[derive(Default)]
-pub struct ZoomClock {
-    elapsed: f64,
-}
-
-impl ZoomClock {
-    /// Advance even on the first frame of a new wheel step, so a stream
-    /// of steps never stalls. Exclude idle time before the step and
-    /// limit the jump after a delayed repaint.
-    pub fn advance(&mut self, ctx: &egui::Context, motion_ms: u64) -> f64 {
-        if motion_ms == 0 {
-            return 1.0;
-        }
-        let dt = ctx.input(|i| if self.elapsed == 0.0 { i.stable_dt.min(i.predicted_dt) } else { i.stable_dt });
-        self.elapsed += f64::from(dt.clamp(0.0, 0.1));
-        let t = (self.elapsed * 1000.0 / motion_ms as f64).min(1.0);
-        if t < 1.0 {
-            ctx.request_repaint();
-        }
-        1.0 - (1.0 - t).powi(3)
-    }
 }
 
 /// Touch has its own centre. Native trackpad zoom follows the pointer.
@@ -1369,6 +1346,7 @@ fn number_body(
                 *value = v;
                 ui.data_mut(|d| d.remove::<EditBuffer>(buffer_id));
             }
+            crate::motion::cancel_scroll_y(ui.ctx());
             ui.ctx().input_mut(|i| {
                 i.smooth_scroll_delta = Vec2::ZERO;
                 i.events.retain(|e| !matches!(e, egui::Event::MouseWheel { .. }));

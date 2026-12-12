@@ -2875,13 +2875,30 @@ fn the_thumb_wheel_pans_the_profile_and_trace_without_affecting_zoom() {
     assert!(after.min()[0] > before.min()[0]);
     assert!((after.width() - before.width()).abs() < 1e-6);
     h.input_mut().events.push(wheel(1.0 / 120.0, 0.0));
-    h.run_steps(2);
+    h.run_steps(45);
     let back = h.state().main_plot.view.shown.unwrap();
     assert!((back.min()[0] - before.min()[0]).abs() < 1e-6);
     h.input_mut().events.push(wheel(-1.0, 1.0));
     h.run_steps(60);
     let zoomed = h.state().main_plot.view.shown.unwrap();
     assert!((before.width() / zoomed.width() - 1.02f64.powi(15)).abs() < 1e-5);
+
+    // Focused and unfocused windows pan the exact same direction and distance.
+    for focused in [true, false] {
+        let start = h.state().main_plot.view.shown.unwrap();
+        h.input_mut().focused = focused;
+        h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().focused = Some(focused);
+        h.input_mut().events.push(wheel(-1.0, 0.0));
+        h.run_steps(45);
+        let moved = h.state().main_plot.view.shown.unwrap();
+        assert!(moved.min()[0] > start.min()[0], "focused={focused} pans right");
+        h.input_mut().events.push(wheel(1.0, 0.0));
+        h.run_steps(45);
+        let returned = h.state().main_plot.view.shown.unwrap();
+        assert!((returned.min()[0] - start.min()[0]).abs() < 1e-5, "focused={focused} returns to start");
+    }
+    h.input_mut().focused = true;
+    h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().focused = Some(true);
 
     let trace = h.state().trace.drawn.channels[0].2.center();
     h.input_mut().events.push(egui::Event::PointerMoved(trace));

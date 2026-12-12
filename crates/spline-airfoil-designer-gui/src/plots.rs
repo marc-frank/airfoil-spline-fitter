@@ -23,9 +23,7 @@ use crate::theme::{size, typeface, Glyph, Line, Palette};
 
 /// A running zoom glide.
 struct Glide {
-    total: f64,
-    done: f64,
-    clock: crate::widgets::ZoomClock,
+    spring: crate::motion::GlideAxis,
     center: PlotPoint,
 }
 
@@ -612,7 +610,9 @@ pub fn show_plot(
                     if notches != 0.0 {
                         let b = plot_ui.plot_bounds();
                         let center = PlotPoint::new((b.min()[0] + b.max()[0]) / 2.0, (b.min()[1] + b.max()[1]) / 2.0);
-                        *glide = Some(Glide { total: crate::widgets::wheel_log_zoom(notches), done: 0.0, clock: Default::default(), center });
+                        let mut spring = crate::motion::GlideAxis::default();
+                        spring.push(crate::widgets::wheel_log_zoom(notches));
+                        *glide = Some(Glide { spring, center });
                         user_moved = true;
                     }
                     autoscale_key = key(egui::Key::Num0);
@@ -624,12 +624,24 @@ pub fn show_plot(
                     let notches = crate::widgets::wheel_notches(plot_ui.ctx());
                     if notches != 0.0 {
                         let log = crate::widgets::wheel_log_zoom(notches);
-                        let remaining = glide.as_ref().map_or(0.0, |g| g.total * (1.0 - g.done));
                         let center = plot_ui.pointer_coordinate().unwrap_or_else(|| {
                             let b = plot_ui.plot_bounds();
                             PlotPoint::new((b.min()[0] + b.max()[0]) / 2.0, (b.min()[1] + b.max()[1]) / 2.0)
                         });
-                        *glide = Some(Glide { total: log + remaining, done: 0.0, clock: Default::default(), center });
+                        match glide {
+                            Some(g) => {
+                                g.spring.push(log);
+                                g.center = center;
+                            }
+                            None => {
+                                let mut spring = crate::motion::GlideAxis::default();
+                                spring.push(log);
+                                *glide = Some(Glide { spring, center });
+                            }
+                        }
+                        if !in_page {
+                            crate::motion::cancel_scroll_y(plot_ui.ctx());
+                        }
                         user_moved = true;
                     }
                 }
@@ -640,11 +652,11 @@ pub fn show_plot(
                     user_moved = true;
                 }
                 if let Some(g) = glide {
-                    let progress = g.clock.advance(plot_ui.ctx(), motion_ms);
-                    let factor = (g.total * (progress - g.done)).exp() as f32;
-                    plot_ui.zoom_bounds(EVec2::splat(factor), g.center);
-                    g.done = progress;
-                    if progress >= 1.0 {
+                    let dlog = g.spring.step_ctx(plot_ui.ctx(), motion_ms, crate::motion::ZOOM_SETTLE);
+                    if dlog != 0.0 {
+                        plot_ui.zoom_bounds(EVec2::splat(dlog.exp() as f32), g.center);
+                    }
+                    if !g.spring.active() {
                         *glide = None;
                     }
                 }

@@ -34,7 +34,7 @@ What SplineAirfoilDesigner does, feature by feature. The
 - **Zoom and pan** the profile and trace with the mouse. Turn the main
   wheel to zoom about the pointer. Use the thumb wheel to pan sideways
   or scroll across the Project Explorer. On Windows, if a compatible
-  Logitech mouse on a Bolt receiver moves in large steps, try
+  Logitech mouse moves in large steps, try
   **Preferences > Motion > Logitech wheel > Use high-resolution input**.
 - **Inspect a point** by clicking or tapping it in the profile, the trace
   or the Points table. All three mark it. Ctrl+C copies the selected values.

@@ -26,6 +26,7 @@ mod measuring;
 mod messages;
 #[cfg(not(target_arch = "wasm32"))]
 mod migrate;
+mod motion;
 mod overlays;
 mod parent;
 mod perf;

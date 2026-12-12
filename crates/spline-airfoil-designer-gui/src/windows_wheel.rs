@@ -85,7 +85,6 @@ fn normalize(ctx: &egui::Context, input: &mut RawInput, direct_notches: Option<f
     }
     let key = field_id(input.viewport_id);
     let physical = direct_notches.unwrap_or_else(|| crate::widgets::wheel_distance(&input.events));
-    let focused = input.focused && input.viewport().focused != Some(false);
     let mut lines = None;
     let mut characters = None;
     let mut horizontal = Vec::new();
@@ -95,8 +94,9 @@ fn normalize(ctx: &egui::Context, input: &mut RawInput, direct_notches: Option<f
             continue;
         }
         // winit has already flipped WM_MOUSEHWHEEL into the same direction
-        // as a browser event in egui. Preserve every fractional tick.
-        if focused && delta.x != 0.0 {
+        // as a browser event in egui. Apply Chromium's per-axis Windows
+        // scaling permanently, whether the window is focused or not.
+        if delta.x != 0.0 {
             let count = *characters.get_or_insert_with(|| setting(0));
             delta.x *= count as f32 / BROWSER_NOTCH_LINES;
         }
@@ -200,9 +200,11 @@ mod tests {
                 assert!((*d - w).length() < 2e-6, "chars {chars}, lines {lines}, {d:?} vs {w:?}");
             }
         }
-        let mut inactive = RawInput { focused: false, events: vec![event(MouseWheelUnit::Line, 1.0, 0.0)], ..Default::default() };
-        normalize(&ctx, &mut inactive, None, |_| panic!("inactive thumb wheel"));
-        assert_eq!(inactive.events, [event(MouseWheelUnit::Line, 1.0, 0.0)]);
+        for focused in [true, false] {
+            let mut raw = RawInput { focused, events: vec![event(MouseWheelUnit::Line, -1.0, 1.0)], ..Default::default() };
+            normalize(&ctx, &mut raw, None, |axis| [3, 1][axis]);
+            assert_eq!(raw.events, [event(MouseWheelUnit::Line, -1.0, 1.0 / 3.0)], "focused={focused}");
+        }
     }
 
     #[test]

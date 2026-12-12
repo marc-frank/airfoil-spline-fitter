@@ -653,9 +653,9 @@ impl ComparedLines {
 
 /// A glide of the stretch in view.
 struct Glide {
-    from: (f64, f64),
+    lo: crate::motion::GlideAxis,
+    hi: crate::motion::GlideAxis,
     to: (f64, f64),
-    clock: crate::widgets::ZoomClock,
 }
 
 /// The probe: the one place along the outline that the profile, the
@@ -818,8 +818,18 @@ impl Trace {
         if motion_ms == 0 {
             self.view = to;
             self.glide = None;
+        } else if let Some(g) = &mut self.glide {
+            g.lo.push(to.0 - g.to.0);
+            g.hi.push(to.1 - g.to.1);
+            g.to = to;
         } else {
-            self.glide = Some(Glide { from: self.view, to, clock: Default::default() });
+            let mut lo = crate::motion::GlideAxis::default();
+            let mut hi = crate::motion::GlideAxis::default();
+            lo.push(to.0 - self.view.0);
+            hi.push(to.1 - self.view.1);
+            if lo.active() || hi.active() {
+                self.glide = Some(Glide { lo, hi, to });
+            }
         }
     }
 
@@ -861,12 +871,15 @@ impl Trace {
 
     fn step(&mut self, ctx: &egui::Context, motion_ms: u64) {
         let Some(g) = &mut self.glide else { return };
-        let e = g.clock.advance(ctx, motion_ms);
-        if e >= 1.0 {
+        let dt = crate::motion::step_dt(ctx, g.lo.fresh() || g.hi.fresh());
+        let d0 = g.lo.advance(dt, motion_ms, crate::motion::UNIT_SETTLE);
+        let d1 = g.hi.advance(dt, motion_ms, crate::motion::UNIT_SETTLE);
+        if g.lo.active() || g.hi.active() {
+            self.view = clamp_view((self.view.0 + d0, self.view.1 + d1));
+            ctx.request_repaint();
+        } else {
             self.view = g.to;
             self.glide = None;
-        } else {
-            self.view = (g.from.0 + (g.to.0 - g.from.0) * e, g.from.1 + (g.to.1 - g.from.1) * e);
         }
     }
 
@@ -994,6 +1007,7 @@ impl Trace {
                 let factor = crate::widgets::wheel_log_zoom(notches).exp();
                 let (a, b) = self.target();
                 self.go((at - (at - a) / factor, at + (b - at) / factor), motion_ms);
+                crate::motion::cancel_scroll_y(ui.ctx());
             }
             if touch.is_none() {
                 let dx = crate::widgets::wheel_pan(ui.ctx());
@@ -1002,10 +1016,13 @@ impl Trace {
                         let shift = -f64::from(dx / width) * (b - a);
                         clamp_view((a + shift, b + shift))
                     };
+                    let old_view = self.view;
                     self.view = pan(self.view);
                     if let Some(g) = &mut self.glide {
-                        g.from = pan(g.from);
+                        let old_to = g.to;
                         g.to = pan(g.to);
+                        g.lo.shift_error((self.view.0 - old_view.0) - (g.to.0 - old_to.0));
+                        g.hi.shift_error((self.view.1 - old_view.1) - (g.to.1 - old_to.1));
                     }
                 }
             }

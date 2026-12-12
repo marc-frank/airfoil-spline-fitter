@@ -251,6 +251,9 @@ impl App {
             settings.restore(&Values::from_json(kept, &settings.values()));
         }
         let saved_settings = settings.values();
+        #[cfg(windows)]
+        let wheel = crate::windows_wheel::install(&cc.egui_ctx, &store);
+        crate::motion::install(&cc.egui_ctx, scroll_ms);
         let mut app = App {
             palette: Palette::new(true, temperature),
             theme_mode,
@@ -258,7 +261,7 @@ impl App {
             scroll_ms,
             zoom_ms,
             #[cfg(windows)]
-            wheel: crate::windows_wheel::install(&cc.egui_ctx, &store),
+            wheel,
             reduced_motion,
             applied: None,
             store,
@@ -530,6 +533,7 @@ impl App {
             theme::install(&ctx, self.temperature);
             let seconds = self.scroll_ms as f32 / 1000.0;
             ctx.all_styles_mut(|s| s.scroll_animation.duration = egui::Rangef::new(seconds * 0.3, seconds));
+            crate::motion::set_scroll_ms(&ctx, self.scroll_ms);
             ctx.set_theme(self.theme_mode.preference());
             ui.set_style(ctx.global_style());
         }
@@ -1814,6 +1818,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         // Behind a dialog (a window of its own) the main window takes no input.
         if self.modal_open() && !ctx.embed_viewports() {
+            crate::motion::cancel_scroll(&ctx);
             ctx.input_mut(|i| {
                 i.pointer = Default::default();
                 i.events.clear();

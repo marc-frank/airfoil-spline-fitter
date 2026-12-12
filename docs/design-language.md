@@ -1293,22 +1293,23 @@ blur 24) over the scrim.
 
 ### Motion (Preferences, View > Scrolling and zooming...)
 
-The wheel glides rather than jumps: 350 ms per notch for scrolling, 650 ms
-for zooming a plot about the cursor, each from 0 (off) to 1000, saved.
-The profile, charts and trace advance the zoom on every frame, even
-while the wheel is turning. A glide starts with the wheel event and
-excludes earlier idle time. Pinching zooms directly about the fingers.
-On Windows, scrolling and zooming follow the system's lines per notch.
-Horizontal scrolling in the focused window follows its characters per
-notch. Both keep fractional steps, as in Chrome. The Project Explorer
-scrolls over pinned names and headers as well as over cells. A horizontal
-wheel pans the profile, standalone charts and the zoomed trace. Charts
-inside a scrolling page leave horizontal movement to the page.
+The wheel glides with smooth momentum rather than jumping: 350 ms for
+scrolling and horizontal panning, 650 ms for zooming a plot about the
+cursor, each from 0 (off) to 1000, saved. Consecutive turns carry velocity
+and coast smoothly to rest, focused or not, on every mouse. A glide starts
+with the wheel event and excludes earlier idle time. Pinching zooms directly
+about the fingers. On Windows, vertical scrolling and zooming follow the
+system's lines per notch and horizontal scrolling follows its characters
+per notch, permanently whether the window has focus or not. Both keep
+fractional steps, as in Chrome. The Project Explorer scrolls over pinned
+names and headers as well as over cells. A horizontal wheel pans the
+profile, standalone charts and the zoomed trace. Charts inside a scrolling
+page leave horizontal movement to the page.
 Motion also offers **Logitech wheel**. Its **Use high-resolution input**
-checkbox is off by default. With a compatible mouse on a Bolt receiver,
-the main wheel and thumb wheel can make fine adjustments at low speed
-and keep their full travel at speed. A number field steps after a full
-physical notch of the main wheel.
+checkbox is off by default. With a compatible Logitech mouse, the main
+wheel and thumb wheel preserve their native high-resolution steps over the
+window in either focus state, matching Windows' scroll direction. A number
+field steps after a full physical notch of the main wheel.
 The settings sections open and close with a 120 ms cubic ease-out, or at
 once where the browser asks for reduced motion. Nothing else animates.
 

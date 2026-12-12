@@ -1,7 +1,8 @@
-//! Optional high-resolution vertical and horizontal scrolling on Windows. Some Logitech
-//! software sends whole notches to the foreground window even while the
-//! Bolt receiver is reporting fine steps. Observe those reports without
-//! changing diversion, resolution or any other setting on the mouse.
+//! Optional high-resolution vertical and horizontal scrolling on Windows. Some
+//! Logitech software sends whole notches to non-browser windows even while the
+//! mouse is reporting fine HID++ steps. Observe those reports over our window,
+//! focused or not, without changing diversion, resolution or any other setting
+//! on the mouse.
 
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -43,20 +44,28 @@ impl Wheel {
 
     pub(crate) fn input(&mut self, ctx: &egui::Context, input: &mut RawInput) -> Option<f64> {
         let id = input.viewport_id;
+        let mut left = false;
         for event in &input.events {
             match event {
-                Event::PointerMoved(_) => self.inside = Some(id),
-                Event::PointerGone if self.inside == Some(id) => self.inside = None,
+                Event::PointerMoved(_) => {
+                    self.inside = Some(id);
+                    left = false;
+                }
+                Event::PointerGone if self.inside == Some(id) => {
+                    self.inside = None;
+                    left = true;
+                }
+                Event::MouseWheel { .. } if !left => self.inside = Some(id),
                 _ => {}
             }
         }
-        if !self.enabled
-            || !input.focused
-            || self.inside != Some(id)
-            || input.viewport().minimized == Some(true)
-            || input.viewport().focused == Some(false)
-        {
-            if self.session.as_ref().is_some_and(|s| s.id == id || self.inside != Some(s.id) || !input.viewports.contains_key(&s.id)) {
+        let over_window = self.inside == Some(id)
+            && input.viewport().minimized != Some(true)
+            && pointer_over_our_process();
+        if !self.enabled || !over_window {
+            if self.session.as_ref().is_some_and(|s| {
+                s.id == id || !self.enabled || self.inside != Some(s.id) || !input.viewports.contains_key(&s.id)
+            }) {
                 self.session = None;
             }
             return None;
@@ -68,59 +77,113 @@ impl Wheel {
     }
 }
 
+#[cfg(test)]
+fn pointer_over_our_process() -> bool {
+    true
+}
+
+#[cfg(not(test))]
+fn pointer_over_our_process() -> bool {
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetCursorPos(pt: *mut Point) -> i32;
+        fn WindowFromPoint(pt: Point) -> isize;
+        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcessId() -> u32;
+    }
+    let mut pt = Point { x: 0, y: 0 };
+    // SAFETY: Read-only cursor position and window-ownership queries.
+    unsafe {
+        if GetCursorPos(&mut pt) == 0 {
+            return false;
+        }
+        let hwnd = WindowFromPoint(pt);
+        if hwnd == 0 {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        pid == GetCurrentProcessId()
+    }
+}
+
 // Hold Windows line events briefly only after finding a compatible mouse.
 // Either source can arrive first, on different repaints of the same turn.
 const WAIT: Duration = Duration::from_millis(20);
 const ECHO: Duration = Duration::from_millis(50);
+// When a browser has focus while hovering our unfocused window, Logitech's
+// smooth-scroll tail can keep sending fractional Windows echoes briefly after
+// the physical wheel stops. Suppress only same-sign fractional tails up to cap.
+const TAIL_CAP: Duration = Duration::from_millis(400);
 
-// Match the indices of egui::Vec2. Each wheel has its own speed, pending
-// Windows messages and duplicate suppression interval.
+// Match the indices of egui::Vec2. Each wheel has its own pending Windows
+// messages, duplicate suppression interval and software-inversion sign.
 const X: usize = 0;
 const Y: usize = 1;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Reports {
-    fine_step: Option<f64>,
+    ready: bool,
+    sign: f64,
     notches: f64,
-    motion: f64,
-    last: Option<(Instant, f64)>,
+    last: Option<Instant>,
+    streak_sign: f64,
+    aligned: bool,
+}
+
+impl Default for Reports {
+    fn default() -> Self {
+        Self { ready: false, sign: 1.0, notches: 0.0, last: None, streak_sign: 0.0, aligned: false }
+    }
 }
 
 impl Reports {
-    /// Retain the physical distance for fields. For scrolling and zooming,
-    /// measure speed at the receiver, before several reports can be batched
-    /// into one frame. A pause starts the next fine adjustment afresh.
     fn push(&mut self, notches: f64, now: Instant) {
-        // A reversal starts a fresh adjustment too. Cap the time since
-        // the last report so a whole notch always gets its full travel.
-        const FINE_SPEED: f64 = 2.0; // notches per second
-        const FULL_SPEED: f64 = 8.0;
-        let dt = self
-            .last
-            .filter(|(_, prev)| prev.signum() == notches.signum())
-            .map_or(1.0 / FULL_SPEED, |(t, _)| now.saturating_duration_since(t).as_secs_f64().clamp(0.001, 1.0 / FULL_SPEED));
-        let speed = notches.abs() / dt;
-
-        // With Chrome focused, Windows delivered as little as 1/120 of a
-        // notch. Approximate that response on the smallest direct report.
-        let step = self.fine_step.unwrap_or(notches.abs()).min(notches.abs());
-        let fine = ((1.0 / 120.0) / step).min(1.0);
-        let t = ((speed - FINE_SPEED) / (FULL_SPEED - FINE_SPEED)).clamp(0.0, 1.0);
-        let gain = fine + (1.0 - fine) * t * t * (3.0 - 2.0 * t);
-        self.notches += notches;
-        self.motion += notches * gain;
-        self.last = Some((now, notches));
+        let delta = notches * self.sign;
+        let s = delta.signum();
+        if self.last.is_some_and(|t| now.saturating_duration_since(t) < ECHO) && self.streak_sign != 0.0 && self.streak_sign != s {
+            // A reversal within the echo window makes echo sign matching ambiguous.
+            self.streak_sign = 0.0;
+        } else if self.streak_sign == 0.0 || self.last.is_none_or(|t| now.saturating_duration_since(t) >= ECHO) {
+            self.streak_sign = s;
+        }
+        self.notches += delta;
+        self.last = Some(now);
     }
 
     fn drain(&mut self) -> Self {
         let snapshot = *self;
         self.notches = 0.0;
-        self.motion = 0.0;
         snapshot
     }
 
     fn moved(&self) -> bool {
-        self.notches != 0.0 || self.motion != 0.0
+        self.notches != 0.0
+    }
+
+    /// Match software scroll inversion if Windows delivers an echo with the
+    /// opposite sign during a clean monotonic turn. Returns `true` if flipped.
+    fn align_with_echo(&mut self, echo: f32) -> bool {
+        if self.aligned || self.streak_sign == 0.0 || echo == 0.0 {
+            return false;
+        }
+        let expected = f64::from(echo).signum();
+        self.aligned = true;
+        if expected != self.streak_sign {
+            self.sign = -self.sign;
+            self.streak_sign = expected;
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -128,33 +191,57 @@ impl Reports {
 struct Pending {
     events: Vec<Event>,
     since: Option<Instant>,
+    tail: Option<(Instant, f32)>,
 }
 
 impl Pending {
-    fn merge(&mut self, ctx: &egui::Context, input: &mut RawInput, axis: usize, reports: Reports, now: Instant) {
-        let direct = reports.moved() || reports.last.is_some_and(|(t, _)| now.saturating_duration_since(t) < ECHO);
+    /// Suppress Windows echoes for `axis`. Returns any suppressed non-zero echo
+    /// amount seen while direct HID++ input was active, for sign alignment.
+    fn merge(&mut self, ctx: &egui::Context, input: &mut RawInput, axis: usize, reports: Reports, now: Instant) -> Option<f32> {
+        let direct = reports.moved() || reports.last.is_some_and(|t| now.saturating_duration_since(t) < ECHO);
         if direct {
             self.events.clear();
             self.since = None;
         }
-        let ready = reports.fine_step.is_some();
-        if ready || direct {
+        let in_tail_window = reports.last.is_some_and(|t| now.saturating_duration_since(t) < TAIL_CAP);
+        if !in_tail_window {
+            self.tail = None;
+        }
+        let mut echo_sample = None;
+        let ready = reports.ready;
+        if ready || direct || self.tail.is_some() {
             input.events.retain_mut(|event| {
                 let Event::MouseWheel { unit: MouseWheelUnit::Line, delta, source, .. } = event else { return true };
                 if delta[axis] == 0.0 || matches!(source, egui::MouseWheelSource::Trackpad | egui::MouseWheelSource::Momentum) {
                     return true;
                 }
+                let amount = delta[axis];
+                let is_tail = !direct
+                    && in_tail_window
+                    && amount.abs() < 1.0
+                    && self
+                        .tail
+                        .is_some_and(|(t, sign)| now.saturating_duration_since(t) < ECHO && amount.signum() == sign);
+                if direct || is_tail {
+                    if direct && echo_sample.is_none() {
+                        echo_sample = Some(amount);
+                    }
+                    self.tail = Some((now, amount.signum()));
+                    delta[axis] = 0.0;
+                    return *delta != egui::Vec2::ZERO;
+                }
+                if !ready {
+                    return true;
+                }
                 let amount = std::mem::take(&mut delta[axis]);
                 let keep = *delta != egui::Vec2::ZERO;
-                if !direct {
-                    self.since.get_or_insert(now);
-                    let mut held = event.clone();
-                    if let Event::MouseWheel { delta, .. } = &mut held {
-                        *delta = egui::Vec2::ZERO;
-                        delta[axis] = amount;
-                    }
-                    self.events.push(held);
+                self.since.get_or_insert(now);
+                let mut held = event.clone();
+                if let Event::MouseWheel { delta, .. } = &mut held {
+                    *delta = egui::Vec2::ZERO;
+                    delta[axis] = amount;
                 }
+                self.events.push(held);
                 keep
             });
         }
@@ -167,6 +254,7 @@ impl Pending {
                 ctx.request_repaint_after_for(WAIT - elapsed, input.viewport_id);
             }
         }
+        echo_sample
     }
 }
 
@@ -185,17 +273,31 @@ impl Session {
         }
         let reports = Arc::downgrade(&session.reports);
         // The worker has no owning reference between reads. Leaving the
-        // window, losing focus or disabling the preference ends the session.
+        // window or disabling the preference ends the session.
         let _ = std::thread::Builder::new().name("Logitech wheel".into()).spawn(move || listen(reports, ctx, id));
         session
     }
 
-    /// Append one event for scrolling and zoom. Return the original wheel
-    /// distance for number fields, including other devices in this frame.
+    /// Append one honest fractional event for scrolling and zoom. Return the
+    /// physical vertical wheel distance for number fields, including other
+    /// devices in this frame.
     fn merge(&mut self, ctx: &egui::Context, input: &mut RawInput, now: Instant) -> Option<f64> {
-        let [x, y] = self.reports.lock().unwrap().each_mut().map(Reports::drain);
-        self.pending[X].merge(ctx, input, X, x, now);
-        self.pending[Y].merge(ctx, input, Y, y, now);
+        let [mut x, mut y] = self.reports.lock().unwrap().each_mut().map(Reports::drain);
+        let echo_x = self.pending[X].merge(ctx, input, X, x, now);
+        let echo_y = self.pending[Y].merge(ctx, input, Y, y, now);
+        if echo_x.is_some() || echo_y.is_some() {
+            let mut locked = self.reports.lock().unwrap();
+            if let Some(echo) = echo_x {
+                if locked[X].align_with_echo(echo) {
+                    x.notches = -x.notches;
+                }
+            }
+            if let Some(echo) = echo_y {
+                if locked[Y].align_with_echo(echo) {
+                    y.notches = -y.notches;
+                }
+            }
+        }
         if x.moved() || y.moved() {
             let modifiers = input
                 .events
@@ -209,7 +311,7 @@ impl Session {
             let physical = crate::widgets::wheel_distance(&input.events) + y.notches;
             input.events.push(Event::MouseWheel {
                 unit: MouseWheelUnit::Line,
-                delta: egui::vec2(x.motion as f32, y.motion as f32),
+                delta: egui::vec2(x.notches as f32, y.notches as f32),
                 modifiers,
                 phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Wheel,
@@ -261,19 +363,20 @@ impl Mouse {
             if status[0] != 1 || native == 0 || diverted <= native {
                 return None;
             }
-            // In egui, moving the content to the left (scrolling right)
-            // has a negative X delta. Respect orientation and inversion.
-            let sign = if (info[4] ^ status[1]) & 1 == 0 { 1.0 } else { -1.0 };
+            // HID++ 0x2150 default_direction: 0 = PositiveWhenLeftOrBack
+            // (rolling back/down on MX Master scrolls right -> WM_MOUSEHWHEEL > 0
+            // -> winit/egui negative delta.x). Hardware invert (status[1] bit 0)
+            // flips the sign.
+            let sign = if (info[4] ^ status[1]) & 1 == 0 { -1.0 } else { 1.0 };
             Some(Sensor { feature: horizontal, notches_per_count: sign * f64::from(native) / f64::from(diverted) })
         });
         (main.is_some() || thumb.is_some()).then_some(Self { slot, sensors: [thumb, main] })
     }
 
     fn configure_reader(&self, reports: &mut [Reports; 2]) {
-        // On the MX Master 4 the smallest main wheel report measured two
-        // counts. A thumb wheel reports individual rotation increments.
-        reports[X].fine_step = self.sensors[X].map(|s| s.notches_per_count.abs());
-        reports[Y].fine_step = self.sensors[Y].map(|s| 2.0 * s.notches_per_count.abs());
+        for axis in [X, Y] {
+            reports[axis].ready = self.sensors[axis].is_some();
+        }
     }
 
     fn notches(&self, bytes: &[u8]) -> Option<(usize, f64)> {
@@ -325,10 +428,10 @@ fn connect(reports: &Weak<Mutex<[Reports; 2]>>) -> Option<(HidDevice, Mouse)> {
     let api = HidApi::new().ok()?;
     for info in api
         .device_list()
-        .filter(|info| (info.vendor_id(), info.product_id(), info.usage_page(), info.usage()) == (0x046d, 0xc548, 0xff00, 2))
+        .filter(|info| info.vendor_id() == 0x046d && info.usage_page() == 0xff00 && info.usage() == 2)
     {
         let Ok(device) = info.open_device(&api) else { continue };
-        for slot in 1..=6 {
+        for slot in [1, 2, 3, 4, 5, 6, 0xff] {
             reports.upgrade()?;
             if let Some(mouse) = Mouse::probe(slot, |request| query(&device, reports, request)) {
                 return Some((device, mouse));
@@ -355,7 +458,7 @@ fn listen(reports: Weak<Mutex<[Reports; 2]>>, ctx: egui::Context, id: ViewportId
             }
             if let Some(shared) = reports.upgrade() {
                 for axis in &mut *shared.lock().unwrap() {
-                    axis.fine_step = None;
+                    axis.ready = false;
                 }
             }
         }
@@ -424,7 +527,7 @@ mod tests {
 
     #[test]
     fn thumb_wheel_obeys_native_resolution_direction_and_reporting_mode() {
-        for (orientation, invert, sign) in [(0, 0, 1.0), (0, 1, -1.0), (1, 0, -1.0), (1, 1, 1.0)] {
+        for (orientation, invert, sign) in [(0, 0, -1.0), (0, 1, 1.0), (1, 0, 1.0), (1, 1, -1.0)] {
             let mouse = bolt_mouse(0, 1, orientation, invert).unwrap();
             assert_eq!(mouse.notches(&[17, 1, 19, 0, 0, 1, 0, 0, 1, 0]), Some((X, sign / 6.0)));
             assert_eq!(mouse.notches(&[17, 1, 19, 0, 255, 250, 0, 4, 2, 0]), Some((X, -sign)));
@@ -467,7 +570,7 @@ mod tests {
         let now = Instant::now();
         for order in [-1, 0, 1] {
             let mut session = Session::default();
-            session.reports.lock().unwrap()[Y].fine_step = Some(2.0 / 15.0);
+            session.reports.lock().unwrap()[Y].ready = true;
             let mut input = RawInput::default();
             if order < 0 {
                 input.events.push(line(1.0));
@@ -482,7 +585,7 @@ mod tests {
             session.reports.lock().unwrap()[Y].push(2.0 / 15.0, t);
             assert_eq!(session.merge(&ctx, &mut input, t), Some(2.0 / 15.0));
             assert!(matches!(input.events.as_slice(), [Event::ModifiersChanged(_),
-                Event::MouseWheel { delta, modifiers, .. }] if delta.y == 1.0 / 120.0 && modifiers.shift));
+                Event::MouseWheel { delta, modifiers, .. }] if (delta.y - 2.0 / 15.0).abs() < 1e-6 && modifiers.shift));
             input.events.clear();
             if order > 0 {
                 input.events.push(line(1.0));
@@ -492,6 +595,50 @@ mod tests {
             session.merge(&ctx, &mut input, t + ECHO);
             assert!(input.events.is_empty());
         }
+    }
+
+    #[test]
+    fn software_inverted_windows_echo_aligns_direct_sign_permanently() {
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        let mut session = Session::default();
+        session.reports.lock().unwrap()[X].ready = true;
+        // Suppose HID++ emitted -1/6, but Logi Options+ software inversion sent +1.0 to Windows.
+        session.reports.lock().unwrap()[X].push(-1.0 / 6.0, now);
+        let mut input = RawInput { events: vec![wheels(1.0, 0.0)], ..Default::default() };
+        session.merge(&ctx, &mut input, now);
+        assert!(matches!(input.events.as_slice(), [Event::MouseWheel { delta, .. }] if (delta.x - 1.0 / 6.0).abs() < 1e-6));
+        // Subsequent turns keep the aligned sign even without another echo.
+        session.reports.lock().unwrap()[X].push(-1.0 / 6.0, now + Duration::from_millis(100));
+        let mut next = RawInput::default();
+        session.merge(&ctx, &mut next, now + Duration::from_millis(100));
+        assert!(matches!(next.events.as_slice(), [Event::MouseWheel { delta, .. }] if (delta.x - 1.0 / 6.0).abs() < 1e-6));
+    }
+
+    #[test]
+    fn fractional_windows_momentum_tail_is_suppressed_after_direct_input() {
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        let mut session = Session::default();
+        session.reports.lock().unwrap()[Y].ready = true;
+        session.reports.lock().unwrap()[Y].push(1.0, now);
+        let mut input = RawInput { events: vec![line(0.2)], ..Default::default() };
+        session.merge(&ctx, &mut input, now);
+        assert_eq!(input.events.len(), 1);
+        // Fractional tail messages continue every 20 ms for 200 ms after the wheel stops.
+        for step in 1..=10 {
+            let t = now + Duration::from_millis(step * 20);
+            let mut tail = RawInput { events: vec![line(0.05)], ..Default::default() };
+            session.merge(&ctx, &mut tail, t);
+            assert!(tail.events.is_empty(), "tail step {step} should be suppressed");
+        }
+        // A full notch after ECHO from another mouse or ratchet mode still passes through.
+        let t = now + Duration::from_millis(250);
+        let mut ratchet = RawInput { events: vec![line(1.0)], ..Default::default() };
+        session.merge(&ctx, &mut ratchet, t);
+        assert!(ratchet.events.is_empty());
+        session.merge(&ctx, &mut ratchet, t + WAIT);
+        assert_eq!(ratchet.events, [line(1.0)]);
     }
 
     #[test]
@@ -515,7 +662,7 @@ mod tests {
                 if offset == 0 {
                     assert_eq!(physical, Some(if order == 0 { 0.5 } else { 0.0 }));
                     assert!(matches!(input.events.pop(), Some(Event::MouseWheel { delta, .. })
-                        if delta == egui::vec2(-1.0 / 120.0, 0.0)));
+                        if (delta - egui::vec2(-1.0 / 6.0, 0.0)).length() < 1e-6));
                 }
                 if offset == order {
                     assert_eq!(input.events, [line(0.5)]);
@@ -539,7 +686,7 @@ mod tests {
         session.reports.lock().unwrap()[Y].push(2.0 / 15.0, now);
         session.merge(&ctx, &mut input, now);
         assert!(matches!(input.events.as_slice(), [Event::MouseWheel { delta, .. }]
-            if *delta == egui::vec2(0.0, 1.0 / 120.0)));
+            if (*delta - egui::vec2(0.0, 2.0 / 15.0)).length() < 1e-6));
         input.events.clear();
         session.merge(&ctx, &mut input, now + WAIT);
         assert_eq!(input.events, [wheels(-1.0, 0.0)]);
@@ -553,7 +700,7 @@ mod tests {
         let mut input = RawInput { events: vec![line(-1.0)], ..Default::default() };
         session.merge(&ctx, &mut input, now);
         assert_eq!(input.events, [line(-1.0)]);
-        session.reports.lock().unwrap()[Y].fine_step = Some(2.0 / 15.0);
+        session.reports.lock().unwrap()[Y].ready = true;
         session.merge(&ctx, &mut input, now);
         assert!(input.events.is_empty());
         session.merge(&ctx, &mut input, now + WAIT);
@@ -574,7 +721,7 @@ mod tests {
     }
 
     #[test]
-    fn egui_receives_one_fractional_event_for_both_scrolling_and_zoom() {
+    fn egui_receives_one_honest_fractional_event_for_both_scrolling_and_zoom() {
         let ctx = egui::Context::default();
         let mut store = Store::open();
         store.set_bool(KEY, true);
@@ -593,71 +740,15 @@ mod tests {
         let input = RawInput { events: vec![wheels(-1.0, 1.0)], ..Default::default() };
         let mut output = ctx.run_ui(input, |ui| {
             let notches = crate::widgets::wheel_notches(ui.ctx());
-            assert!((notches - 1.0 / 360.0).abs() < 1e-7);
-            assert!((crate::widgets::wheel_log_zoom(notches).exp() - 1.02f64.powf(1.0 / 24.0)).abs() < 1e-7);
-            assert!((ui.input(|i| i.smooth_scroll_delta.x) + 40.0 / 120.0).abs() < 1e-5);
-            assert!((ui.input(|i| i.smooth_scroll_delta.y) - 40.0 / 360.0).abs() < 1e-5);
+            assert!((notches - 2.0 / 45.0).abs() < 1e-7);
+            assert!((crate::widgets::wheel_log_zoom(notches).exp() - 1.02f64.powf(2.0 / 3.0)).abs() < 1e-7);
             assert!((crate::windows_wheel::field_notches(ui.ctx(), notches) - 2.0 / 15.0).abs() < 1e-7);
         });
         output.textures_delta.clear();
     }
 
     #[test]
-    fn slow_turns_keep_fine_endpoints_and_fast_packets_keep_their_travel() {
-        let now = Instant::now();
-        let mut reports = Reports { fine_step: Some(2.0 / 15.0), ..Default::default() };
-        let packet = 2.0 / 15.0;
-        reports.push(packet, now);
-        assert!((reports.motion - 1.0 / 120.0).abs() < 1e-12);
-        reports.push(-packet, now + Duration::from_millis(8));
-        assert_eq!(reports.motion, 0.0);
-        reports.push(packet, now + Duration::from_millis(250));
-        assert!((reports.motion - 1.0 / 120.0).abs() < 1e-12);
-        let start = reports.motion;
-        for i in 1..=15 {
-            reports.push(packet, now + Duration::from_millis(250 + i * 8));
-        }
-        assert!((reports.motion - start - 2.0).abs() < 1e-12);
-        reports.push(-1.0, now + Duration::from_secs(3));
-        assert!((reports.motion - start - 1.0).abs() < 1e-12);
-        reports.push(1.0 / 240.0, now + Duration::from_secs(4));
-        assert!((reports.motion - start - 1.0 - 1.0 / 240.0).abs() < 1e-12);
-    }
-
-    #[test]
-    fn the_two_wheels_keep_independent_speeds_across_frame_boundaries() {
-        let start = Instant::now();
-        let mouse = bolt_mouse(3, 1, 0, 0).unwrap();
-        let ctx = egui::Context::default();
-        for batch in [1, 2, 4, 8, 24] {
-            let mut session = Session::default();
-            mouse.configure_reader(&mut session.reports.lock().unwrap());
-            let mut travel = egui::Vec2::ZERO;
-            for step in 0..24 {
-                let t = start + Duration::from_millis(step * 8);
-                {
-                    let mut r = session.reports.lock().unwrap();
-                    r[Y].push(2.0 / 15.0, t);
-                    if step % 12 == 0 {
-                        r[X].push(-1.0 / 6.0, t);
-                    }
-                }
-                if (step + 1) % batch == 0 {
-                    let mut input = RawInput::default();
-                    session.merge(&ctx, &mut input, t);
-                    let [Event::MouseWheel { delta, .. }] = input.events.as_slice() else { panic!("expected one wheel event") };
-                    travel += *delta;
-                }
-            }
-            // Two slow thumb movements and one fine main wheel movement
-            // followed by a fast roll, regardless of the frame rate.
-            assert!((travel.x + 2.0 / 120.0).abs() < 1e-6);
-            assert!((travel.y - (1.0 / 120.0 + 23.0 * 2.0 / 15.0)).abs() < 1e-6);
-        }
-    }
-
-    #[test]
-    fn direct_and_chrome_wheel_steps_move_the_profile_by_the_same_amount() {
+    fn direct_and_windows_steps_match_focused_or_unfocused() {
         let mut h = crate::ui_tests::harness();
         h.state_mut().new_naca_airfoil("2412", 41, true);
         h.state_mut().zoom_ms = 650;
@@ -672,25 +763,30 @@ mod tests {
         let initial = h.state().main_plot.view.shown.unwrap().width();
         {
             let reports = &mut reports.lock().unwrap()[Y];
-            reports.fine_step = Some(2.0 / 15.0);
+            reports.ready = true;
             reports.push(2.0 / 15.0, Instant::now());
         }
         h.input_mut().events.push(line(1.0));
-        h.run_steps(50);
+        h.run_steps(55);
         let zoomed = h.state().main_plot.view.shown.unwrap().width();
-        assert!((initial / zoomed - 1.02f64.powf(1.0 / 24.0)).abs() < 1e-5);
+        assert!((initial / zoomed - 1.02f64.powf(2.0 / 3.0)).abs() < 1e-5);
 
-        // Chrome takes focus. Windows now supplies the small delta directly.
+        // Unfocused keeps the exact same reader, direction and zoom scale.
         h.input_mut().focused = false;
-        h.input_mut().events.push(line(-1.0 / 120.0));
-        h.run_steps(50);
-        assert!(wheel.lock().unwrap().session.is_none());
+        h.input_mut().viewports.get_mut(&ViewportId::ROOT).unwrap().focused = Some(false);
+        {
+            let reports = &mut reports.lock().unwrap()[Y];
+            reports.push(-2.0 / 15.0, Instant::now());
+        }
+        h.input_mut().events.push(line(-1.0));
+        h.run_steps(55);
+        assert!(wheel.lock().unwrap().session.is_some());
         let restored = h.state().main_plot.view.shown.unwrap().width();
         assert!((initial / restored - 1.0).abs() < 1e-5);
     }
 
     #[test]
-    fn opt_in_is_saved_and_losing_focus_releases_the_reader() {
+    fn opt_in_is_saved_and_leaving_the_window_releases_the_reader() {
         let mut store = Store::open();
         let mut wheel = Wheel::new(&store);
         let ctx = egui::Context::default();
@@ -699,16 +795,18 @@ mod tests {
         assert!(!wheel.enabled() && wheel.session.is_none());
         wheel.set_enabled(true, &mut store);
         assert!(Wheel::new(&store).enabled());
-        for leave in [false, true] {
-            wheel.session = Some(Session::default());
-            input.focused = leave;
-            if leave {
-                input.events.push(Event::PointerGone);
-            }
-            wheel.input(&ctx, &mut input);
-            assert!(wheel.session.is_none());
-            assert_eq!(input.events[1], line(1.0));
-        }
+
+        // Losing focus while the pointer remains over the window keeps the session active.
+        input.focused = false;
+        wheel.input(&ctx, &mut input);
+        assert!(wheel.session.is_some());
+
+        // Leaving the window releases the reader immediately.
+        let mut leave = RawInput { events: vec![Event::PointerGone, line(1.0)], ..Default::default() };
+        wheel.input(&ctx, &mut leave);
+        assert!(wheel.session.is_none());
+        assert_eq!(leave.events[1], line(1.0));
+
         wheel.set_enabled(false, &mut store);
         assert!(!Wheel::new(&store).enabled());
     }
