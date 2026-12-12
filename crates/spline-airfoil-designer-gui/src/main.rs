@@ -48,6 +48,8 @@ mod update;
 #[cfg(target_arch = "wasm32")]
 mod web;
 mod widgets;
+#[cfg(windows)]
+mod windows_wheel;
 
 #[cfg(not(target_arch = "wasm32"))]
 use eframe::egui;

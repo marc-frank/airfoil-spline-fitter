@@ -2670,6 +2670,42 @@ fn logitech_wheel_is_optional_and_resets_with_motion() {
     assert!(!crate::logitech::Wheel::new(&h.state().store).enabled());
 }
 
+/// At one line per notch Chrome sends 100/3 pixels. The desktop receives
+/// one native wheel unit instead. Both paths should stop at the same scale.
+#[cfg(windows)]
+#[test]
+fn windows_wheel_matches_browser_zoom_after_the_glide() {
+    for zoom_ms in [0, 650] {
+        let mut h = Harness::builder().with_size([1500.0, 950.0]).with_step_dt(1.0 / 60.0)
+            .wgpu_setup(wgpu_setup()).build_eframe(|cc| App::new(cc));
+        h.state_mut().new_naca_airfoil("2412", 41, true);
+        crate::windows_wheel::set_scroll_lines(&h.ctx, 1);
+        h.state_mut().zoom_ms = zoom_ms;
+        h.run_steps(3);
+        let centre = h.state().regions.profile.center();
+        h.input_mut().events.push(egui::Event::PointerMoved(centre));
+        h.run_steps(1);
+        for (focused, ticks) in [(true, -1.0), (true, 1.0), (false, -120.0), (true, 120.0)] {
+            let before = h.state().main_plot.view.shown.unwrap().width();
+            h.input_mut().focused = focused;
+            h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().focused = Some(focused);
+            h.input_mut().events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, ticks / 120.0),
+                modifiers: Default::default(), phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            });
+            h.run_steps(if zoom_ms == 0 { 2 } else { 50 });
+            let factor = before / h.state().main_plot.view.shown.unwrap().width();
+            let expected = 1.02f64.powf(f64::from(ticks) / 24.0);
+            assert!((factor - expected).abs() < 1e-5, "ticks {ticks}, focus {focused}, glide {zoom_ms}: {factor}, expected {expected}");
+            if ticks < 0.0 {
+                assert!(h.state().main_plot.view.zoom_readout.is_some(), "even the smallest turn has a readout");
+            }
+        }
+    }
+}
+
 /// A stream of wheel events must move the view before the stream ends.
 #[test]
 fn rapid_wheel_zoom_moves_on_every_frame() {
@@ -2830,19 +2866,32 @@ fn the_pinned_run_and_airfoil_columns_scroll_the_log() {
     append_runs(&mut h, 100);
     h.run_steps(3);
     let table = h.state().explorer.table_rect;
-    for (x, notches) in [(table.left() + 40.0, -3.0), (table.left() + 130.0, -2.0 / 15.0)] {
+    for (x, notches, count, lines) in [
+        (table.left() + 40.0, -3.0, 1, 3),
+        (table.left() + 130.0, -2.0 / 15.0, 1, 3),
+        #[cfg(windows)]
+        (table.left() + 40.0, -1.0, 1, 1),
+        #[cfg(windows)]
+        (table.left() + 130.0, -1.0 / 120.0, 60, 1),
+    ] {
+        #[cfg(windows)]
+        crate::windows_wheel::set_scroll_lines(&h.ctx, lines);
         h.state_mut().explorer.scroll_to[1] = Some(0.0);
         h.run_steps(2);
         h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(x, table.center().y)));
         h.run_steps(1);
-        h.input_mut().events.push(egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, notches),
-            modifiers: Default::default(), phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Wheel,
-        });
+        for _ in 0..count {
+            h.input_mut().events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, notches),
+                modifiers: Default::default(), phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            });
+            h.run_steps(1);
+        }
         h.run_steps(40);
-        let expected = -notches * crate::widgets::LINE_SCROLL;
-        assert!((h.state().explorer.scrolled - expected).abs() < 1.0, "over the pinned column at {x}");
+        let expected = -notches * count as f32 * crate::widgets::LINE_SCROLL * lines as f32 / crate::widgets::BROWSER_NOTCH_LINES;
+        let actual = h.state().explorer.scrolled;
+        assert!((actual - expected).abs() < 1.0, "over the pinned column at {x}, scrolled {actual}, expected {expected}");
         assert_eq!(h.state().explorer.scrolled_across, 0.0);
     }
 }
@@ -2970,6 +3019,8 @@ fn the_wheel_steps_a_number_field() {
         app.settings.tolerance = 1e-4;
     }
     h.run_steps(2);
+    #[cfg(windows)]
+    crate::windows_wheel::set_scroll_lines(&h.ctx, 1);
     let wheel = |h: &mut Harness<'static, App>, notches: f32| {
         // Over the Max deviation field (below Target), not clicked.
         let field = settings_control(h, "Max deviation");

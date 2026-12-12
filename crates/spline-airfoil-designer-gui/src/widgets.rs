@@ -1125,12 +1125,9 @@ pub fn edge_double_clicked(ctx: &egui::Context, rect: egui::Rect, x: f32) -> boo
     })
 }
 
-/// A browser's wheel events as the desktop reports them: in lines, one line
-/// a notch of a mouse wheel. A browser gives a notch as 100 pixels (Chrome,
-/// Edge, Safari) or as 3 lines (Firefox); left as they come, a notch zooms
-/// a plot and steps a number twice or three times as far as on the desktop,
-/// and scrolls a list 100 points where the desktop scrolls
-/// [`LINE_SCROLL`].
+/// Normalize browser wheel distances to the default three-line notch.
+/// Chrome on Windows sends 100 pixels for three lines. At one line per
+/// notch it sends a third of that, preserving the user's scroll speed.
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub fn wheel_as_desktop(events: &mut [egui::Event]) {
     for event in events {
@@ -1147,29 +1144,28 @@ pub fn wheel_as_desktop(events: &mut [egui::Event]) {
     }
 }
 
-/// What a browser reports for one notch of a mouse wheel.
+/// A wheel notch at the default system speed.
 const BROWSER_NOTCH_PIXELS: f32 = 100.0;
-const BROWSER_NOTCH_LINES: f32 = 3.0;
+pub const BROWSER_NOTCH_LINES: f32 = 3.0;
 
 /// Points a list scrolls for a wheel line: egui's on the desktop, set for
 /// the browser too (where egui's own is a browser's line, a third of a notch).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub const LINE_SCROLL: f32 = 40.0;
 
-/// Wheel notches turned this frame, upward positive (a touchpad's pixels
-/// counted as a 50-point notch, a page as three).
+/// Wheel distance this frame in default-speed notches, upward positive
+/// (a touchpad's pixels count as a 50-point notch, a page as three).
 pub fn wheel_notches(ctx: &egui::Context) -> f64 {
-    ctx.input(|i| {
-        i.events
-            .iter()
-            .map(|e| match e {
-                egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta, .. } => delta.y as f64,
-                egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } => delta.y as f64 / 50.0,
-                egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Page, delta, .. } => delta.y as f64 * 3.0,
-                _ => 0.0,
-            })
-            .sum()
-    })
+    ctx.input(|i| wheel_distance(&i.events))
+}
+
+pub fn wheel_distance(events: &[egui::Event]) -> f64 {
+    events.iter().map(|e| match e {
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta, .. } => delta.y as f64,
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } => delta.y as f64 / 50.0,
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Page, delta, .. } => delta.y as f64 * 3.0,
+        _ => 0.0,
+    }).sum()
 }
 
 /// The profile, charts and trace share a wheel step and a cubic glide.
@@ -1347,6 +1343,8 @@ fn number_body(
     // behind it does not scroll.
     if enabled && hovered {
         let notches = wheel_notches(ui.ctx());
+        #[cfg(windows)]
+        let notches = crate::windows_wheel::field_notches(ui.ctx(), notches);
         if notches != 0.0 {
             let wheel_id = id.with("wheel");
             let total = ui.data(|d| d.get_temp::<f64>(wheel_id)).unwrap_or(0.0) + notches;

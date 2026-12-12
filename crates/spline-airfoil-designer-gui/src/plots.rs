@@ -435,7 +435,9 @@ pub fn zoom_words(factor: f64) -> Option<String> {
         return None;
     }
     let (out, r) = if factor >= 1.0 { ("", factor) } else { (" out", 1.0 / factor) };
-    let times = if r < 10.0 { number(r, ".3g") } else { format!("{r:.0}") };
+    // A very small turn can change the scale by less than a tenth of a
+    // percent. Show that change even around 1x and above 10x.
+    let times = if r < 10_000.0 { number(r, ".5g") } else { format!("{r:.0}") };
     (times != "1").then(|| format!("Zoomed{out} {times} times"))
 }
 

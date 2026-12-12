@@ -258,7 +258,7 @@ impl App {
             scroll_ms,
             zoom_ms,
             #[cfg(windows)]
-            wheel: crate::logitech::Wheel::install(&cc.egui_ctx, &store),
+            wheel: crate::windows_wheel::install(&cc.egui_ctx, &store),
             reduced_motion,
             applied: None,
             store,
