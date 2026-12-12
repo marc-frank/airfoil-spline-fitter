@@ -14377,7 +14377,8 @@ fn the_selected_runs_save_their_splines_to_a_folder() {
     let plan = h.state_mut().spline_plan();
     let mut names: Vec<String> = plan.names().map(String::from).collect();
     names.sort();
-    assert_eq!(names, ["naca0012.deg5 (2).spline.dat", "naca0012.deg5.spline.dat", "naca2412.deg5.spline.dat"]);
+    let suffix = "deg5.n10.s2.G3.corners.varpro.knots-uniform.smooth5e-12";
+    assert_eq!(names, [format!("naca0012.{suffix} (2).spline.dat"), format!("naca0012.{suffix}.spline.dat"), format!("naca2412.{suffix}.spline.dat")]);
     h.state_mut().save_splines_to(plan, dir.path().to_path_buf());
     h.run_steps(2);
     assert!(h.state().dialog.is_none(), "nothing there to replace: no question");
@@ -14390,7 +14391,7 @@ fn the_selected_runs_save_their_splines_to_a_folder() {
         let of_run = written.iter().filter(|n| same_points(&spline_points(&dir.path().join(n)), &run.result.section_control_points)).count();
         assert_eq!(of_run, 1, "run {}", run.number);
     }
-    let text = std::fs::read_to_string(dir.path().join("naca2412.deg5.spline.dat")).unwrap();
+    let text = std::fs::read_to_string(dir.path().join(format!("naca2412.{suffix}.spline.dat"))).unwrap();
     assert!(text.contains("NACA 2412"), "named after its airfoil: {text}");
 
     // An airfoil's row writes its best run: of the second airfoil, now fitted
@@ -14407,7 +14408,8 @@ fn the_selected_runs_save_their_splines_to_a_folder() {
     h.state_mut().projects.selected = [Row::Airfoil(ids[1])].into_iter().collect();
     let plan = h.state_mut().spline_plan();
     assert_eq!(plan.files.len(), 1);
-    let name = format!("naca0012.deg5{}.spline.dat", if best.number == first { "" } else { ".n20" });
+    let n = if best.number == first { 10 } else { 20 };
+    let name = format!("naca0012.deg5.n{n}.s2.G3.corners.varpro.knots-uniform.smooth5e-12.spline.dat");
     assert_eq!(plan.names().collect::<Vec<_>>(), [name.as_str()]);
     let best_dir = tempfile::tempdir().unwrap();
     h.state_mut().save_splines_to(plan, best_dir.path().to_path_buf());
@@ -14423,11 +14425,11 @@ fn the_selected_runs_save_their_splines_to_a_folder() {
     assert!(transformed.transform.is_some());
     h.state_mut().projects.selected = [Row::Run(number)].into_iter().collect();
     let plan = h.state_mut().spline_plan();
-    let name = "naca2412.deg5.normalized.aligned.spline.dat";
-    assert_eq!(plan.names().collect::<Vec<_>>(), [name]);
+    let name = format!("naca2412.{suffix}.normalized.aligned.spline.dat");
+    assert_eq!(plan.names().collect::<Vec<_>>(), [name.as_str()]);
     let shown_dir = tempfile::tempdir().unwrap();
     h.state_mut().save_splines_to(plan, shown_dir.path().to_path_buf());
-    let points = spline_points(&shown_dir.path().join(name));
+    let points = spline_points(&shown_dir.path().join(&name));
     assert!(same_points(&points, &transformed.shown_result().section_control_points));
     assert!(!same_points(&points, &transformed.result.section_control_points), "not as fitted");
     // Save spline writes the shown run the same.
@@ -14454,7 +14456,8 @@ fn saving_splines_asks_before_replacing_files() {
     };
     save(&mut h);
     assert_eq!(h.state().status, format!("Saved 3 splines to {}", dir.path().display()));
-    let (old, gone) = (dir.path().join("naca2412.deg5.spline.dat"), dir.path().join("naca4415.deg5.spline.dat"));
+    let suffix = "deg5.n10.s2.G3.corners.varpro.knots-uniform.smooth5e-12";
+    let (old, gone) = (dir.path().join(format!("naca2412.{suffix}.spline.dat")), dir.path().join(format!("naca4415.{suffix}.spline.dat")));
     std::fs::write(&old, "old").unwrap();
     std::fs::remove_file(&gone).unwrap();
 

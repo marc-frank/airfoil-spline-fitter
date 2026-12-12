@@ -1205,7 +1205,17 @@ impl App {
         let (Some(fit), Some(airfoil)) = (self.fit.clone(), self.airfoil.clone()) else {
             return self.set_status("No fitted spline to save");
         };
-        let default = format!("{}.deg{}.spline.dat", file_stem(airfoil.file_base(), "airfoil"), fit.degree);
+        let stem = file_stem(airfoil.file_base(), "airfoil");
+        let default = match self.projects.shown() {
+            Some(run) => {
+                let frame = if run.transform.is_some() { LoadFrame { normalize: true, align: true } } else { LoadFrame::default() };
+                output_name(&stem, &run.spline_config, &run.optimization_config, false, frame)
+            }
+            None => match (self.settings.spline_config(), self.settings.optimization_config()) {
+                (Ok(config), Ok(options)) => output_name(&stem, &config, &options, false, LoadFrame::default()),
+                _ => format!("{stem}.deg{}.spline.dat", fit.degree),
+            },
+        };
         // A label a junction of the curve: of the run on screen, the
         // continuity it was fitted with; of a fit the project does not
         // hold, what the settings give the airfoil on screen. None where
