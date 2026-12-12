@@ -252,7 +252,7 @@ impl App {
         }
         let saved_settings = settings.values();
         #[cfg(windows)]
-        let wheel = crate::windows_wheel::install(&cc.egui_ctx, &store);
+        let wheel = crate::windows_wheel::install(&cc.egui_ctx);
         crate::motion::install(&cc.egui_ctx, scroll_ms);
         let mut app = App {
             palette: Palette::new(true, temperature),

@@ -2652,24 +2652,6 @@ fn plots_autoscale() {
     assert!(h.state().main_plot.view.follow, "a double-click autoscales");
 }
 
-#[cfg(windows)]
-#[test]
-fn logitech_wheel_is_optional_and_resets_with_motion() {
-    use egui_kittest::kittest::Queryable;
-    let mut h = harness();
-    h.state_mut().open_preferences(crate::dialogs::Section::Motion);
-    h.run_steps(4);
-    assert!(!h.state().wheel.lock().unwrap().enabled());
-    h.get_by_label("Use high-resolution input").click();
-    h.run_steps(3);
-    assert!(h.state().wheel.lock().unwrap().enabled());
-    assert!(crate::logitech::Wheel::new(&h.state().store).enabled());
-    h.get_by_label("Default").click();
-    h.run_steps(3);
-    assert!(!h.state().wheel.lock().unwrap().enabled());
-    assert!(!crate::logitech::Wheel::new(&h.state().store).enabled());
-}
-
 /// At one line per notch Chrome sends 100/3 pixels. The desktop receives
 /// one native wheel unit instead. Both paths should stop at the same scale.
 #[cfg(windows)]

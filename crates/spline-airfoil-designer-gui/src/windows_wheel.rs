@@ -8,19 +8,18 @@ use std::sync::{Arc, Mutex, Weak};
 use eframe::egui::{self, Event, MouseWheelSource, MouseWheelUnit, RawInput, ViewportId};
 
 use crate::logitech::Wheel;
-use crate::store::Store;
 use crate::widgets::BROWSER_NOTCH_LINES;
 
 // eframe's app hook skips immediate viewports. An egui plugin handles
-// native dialogs too. Only the app owns the optional Logitech reader.
+// native dialogs too. Only the app owns the high-resolution reader.
 struct Hook {
     wheel: Weak<Mutex<Wheel>>,
     #[cfg(test)]
     speed: [u32; 2],
 }
 
-pub fn install(ctx: &egui::Context, store: &Store) -> Arc<Mutex<Wheel>> {
-    let wheel = Arc::new(Mutex::new(Wheel::new(store)));
+pub fn install(ctx: &egui::Context) -> Arc<Mutex<Wheel>> {
+    let wheel = Arc::new(Mutex::new(Wheel::default()));
     ctx.add_plugin(Hook {
         wheel: Arc::downgrade(&wheel),
         #[cfg(test)]

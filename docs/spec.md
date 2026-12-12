@@ -2259,14 +2259,12 @@ as cells, in the Rows and Columns views. The horizontal wheel pans the
 profile, standalone charts and the zoomed trace without interrupting a
 vertical wheel zoom.
 
-Preferences > Motion > Logitech wheel > Use high-resolution input
-(`motion/logitech_wheel`, off by default) reads fine steps directly from a
-compatible Logitech mouse while the pointer is over the window, focused or
-not. The app reads high-resolution main wheel reports and thumb wheel
-rotation when the mouse already sends these through HID++, preserving
-physical fractions and matching Windows' scroll direction on both axes.
-Each axis falls back independently to standard Windows input. The app leaves
-the mouse settings unchanged. Resetting Motion turns the option off.
+On Windows, when a mouse already reports diverted high-resolution main
+wheel or thumb wheel movement over HID++ while Windows receives whole
+notches, the app observes those reports automatically over its window,
+focused or not, preserving physical fractions and matching Windows' scroll
+direction on both axes. Each axis falls back independently to standard
+Windows input, and the app leaves all mouse settings unchanged.
 
 `Motion`: `DEFAULT_SCROLL_MS 350`, `DEFAULT_ZOOM_MS 650`, `MAX_MS 1000`; current values from QSettings clamped to `0..1000`. `set_motion(scroll_ms, zoom_ms)`: clamp, store in QSettings (`motion/scroll_ms`, `motion/zoom_ms`), used by the next wheel step.
 

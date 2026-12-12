@@ -1965,8 +1965,6 @@ impl App {
         let p = self.palette.clone();
         let mut mode = self.theme_mode;
         let (mut scroll, mut zoom) = (self.scroll_ms as usize, self.zoom_ms as usize);
-        #[cfg(windows)]
-        let mut direct = self.wheel.lock().unwrap().enabled();
         let mut profiles = self.explorer.profiles;
         let section = prefs.section;
         let raise = std::mem::take(&mut prefs.raise);
@@ -2025,18 +2023,8 @@ impl App {
             });
             let defaults = (DEFAULT_SCROLL_MS as usize, DEFAULT_ZOOM_MS as usize);
             let changed = (scroll, zoom) != defaults;
-            #[cfg(windows)]
-            let changed = {
-                row(ui, &p, "Logitech wheel", "", |ui| {
-                    widgets::checkbox(ui, &p, &mut direct, "Use high-resolution input")
-                        .on_hover_text("Read fine steps from the main and thumb wheels of a compatible Logitech mouse. Leaves mouse settings unchanged.");
-                });
-                changed || direct
-            };
             if reset(ui, motion, "Default", "350 milliseconds scrolling, 650 zooming", changed) {
                 (scroll, zoom) = defaults;
-                #[cfg(windows)]
-                { direct = false; }
             }
             group_gap(ui);
             group_head(ui, &p, "Runs");
@@ -2055,8 +2043,6 @@ impl App {
         if (scroll as u64, zoom as u64) != (self.scroll_ms, self.zoom_ms) {
             self.set_motion(scroll as u64, zoom as u64);
         }
-        #[cfg(windows)]
-        self.wheel.lock().unwrap().set_enabled(direct, &mut self.store);
         if profiles != self.explorer.profiles {
             self.set_log_profiles(profiles);
         }

@@ -1,8 +1,8 @@
-//! Optional high-resolution vertical and horizontal scrolling on Windows. Some
-//! Logitech software sends whole notches to non-browser windows even while the
-//! mouse is reporting fine HID++ steps. Observe those reports over our window,
-//! focused or not, without changing diversion, resolution or any other setting
-//! on the mouse.
+//! Automatic high-resolution HID++ wheel reader on Windows. Some Logitech
+//! software sends whole notches to non-browser windows even while the mouse
+//! is reporting fine HID++ steps. Observe those reports over our window,
+//! focused or not, without changing diversion, resolution or any other
+//! setting on the mouse.
 
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -10,13 +10,8 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Event, MouseWheelUnit, RawInput, ViewportId};
 use hidapi::{HidApi, HidDevice};
 
-use crate::store::Store;
-
-const KEY: &str = "motion/logitech_wheel";
-
 #[derive(Default)]
 pub struct Wheel {
-    enabled: bool,
     inside: Option<ViewportId>,
     session: Option<Session>,
 }
@@ -24,22 +19,6 @@ pub struct Wheel {
 impl Wheel {
     pub fn stop(&mut self) {
         self.session = None;
-    }
-
-    pub fn new(store: &Store) -> Self {
-        Self { enabled: store.bool(KEY, false), ..Self::default() }
-    }
-
-    pub fn enabled(&self) -> bool {
-        self.enabled
-    }
-
-    pub fn set_enabled(&mut self, enabled: bool, store: &mut Store) {
-        if self.enabled != enabled {
-            self.enabled = enabled;
-            store.set_bool(KEY, enabled);
-            self.session = None;
-        }
     }
 
     pub(crate) fn input(&mut self, ctx: &egui::Context, input: &mut RawInput) -> Option<f64> {
@@ -62,9 +41,9 @@ impl Wheel {
         let over_window = self.inside == Some(id)
             && input.viewport().minimized != Some(true)
             && pointer_over_our_process();
-        if !self.enabled || !over_window {
+        if !over_window {
             if self.session.as_ref().is_some_and(|s| {
-                s.id == id || !self.enabled || self.inside != Some(s.id) || !input.viewports.contains_key(&s.id)
+                s.id == id || self.inside != Some(s.id) || !input.viewports.contains_key(&s.id)
             }) {
                 self.session = None;
             }
@@ -424,48 +403,65 @@ fn query(device: &HidDevice, reports: &Weak<Mutex<[Reports; 2]>>, request: [u8; 
     None
 }
 
-fn connect(reports: &Weak<Mutex<[Reports; 2]>>) -> Option<(HidDevice, Mouse)> {
-    let api = HidApi::new().ok()?;
+enum Probe {
+    Found(HidDevice, Mouse),
+    Sleeping,
+    NoDevice,
+}
+
+fn connect(reports: &Weak<Mutex<[Reports; 2]>>) -> Probe {
+    let Ok(api) = HidApi::new() else { return Probe::NoDevice };
+    let mut saw_interface = false;
     for info in api
         .device_list()
         .filter(|info| info.vendor_id() == 0x046d && info.usage_page() == 0xff00 && info.usage() == 2)
     {
+        saw_interface = true;
         let Ok(device) = info.open_device(&api) else { continue };
         for slot in [1, 2, 3, 4, 5, 6, 0xff] {
-            reports.upgrade()?;
+            if reports.upgrade().is_none() {
+                return Probe::NoDevice;
+            }
             if let Some(mouse) = Mouse::probe(slot, |request| query(&device, reports, request)) {
-                return Some((device, mouse));
+                return Probe::Found(device, mouse);
             }
         }
     }
-    None
+    if saw_interface { Probe::Sleeping } else { Probe::NoDevice }
 }
 
 fn listen(reports: Weak<Mutex<[Reports; 2]>>, ctx: egui::Context, id: ViewportId) {
     while reports.strong_count() > 0 {
-        if let Some((device, mouse)) = connect(&reports) {
-            if let Some(shared) = reports.upgrade() {
-                mouse.configure_reader(&mut shared.lock().unwrap());
-            }
-            let mut bytes = [0; 20];
-            while reports.strong_count() > 0 {
-                let Ok(n) = device.read_timeout(&mut bytes, 50) else { break };
-                if let Some((axis, delta)) = mouse.notches(&bytes[..n]) {
-                    let Some(shared) = reports.upgrade() else { return };
-                    shared.lock().unwrap()[axis].push(delta, Instant::now());
-                    ctx.request_repaint_of(id);
+        match connect(&reports) {
+            Probe::Found(device, mouse) => {
+                if let Some(shared) = reports.upgrade() {
+                    mouse.configure_reader(&mut shared.lock().unwrap());
+                }
+                let mut bytes = [0; 20];
+                while reports.strong_count() > 0 {
+                    let Ok(n) = device.read_timeout(&mut bytes, 50) else { break };
+                    if let Some((axis, delta)) = mouse.notches(&bytes[..n]) {
+                        let Some(shared) = reports.upgrade() else { return };
+                        shared.lock().unwrap()[axis].push(delta, Instant::now());
+                        ctx.request_repaint_of(id);
+                    }
+                }
+                if let Some(shared) = reports.upgrade() {
+                    for axis in &mut *shared.lock().unwrap() {
+                        axis.ready = false;
+                    }
                 }
             }
-            if let Some(shared) = reports.upgrade() {
-                for axis in &mut *shared.lock().unwrap() {
-                    axis.ready = false;
-                }
-            }
+            // No Logitech HID++ interface is attached: exit cleanly with zero
+            // idle polling. Re-entering the window starts a fresh check.
+            Probe::NoDevice => return,
+            // A receiver is present, but the mouse may be asleep or in native
+            // mode until it moves.
+            Probe::Sleeping => {}
         }
         if reports.strong_count() == 0 {
             return;
         }
-        // A sleeping mouse may not answer until it moves again.
         std::thread::sleep(Duration::from_secs(3));
     }
 }
@@ -723,9 +719,7 @@ mod tests {
     #[test]
     fn egui_receives_one_honest_fractional_event_for_both_scrolling_and_zoom() {
         let ctx = egui::Context::default();
-        let mut store = Store::open();
-        store.set_bool(KEY, true);
-        let wheel = crate::windows_wheel::install(&ctx, &store);
+        let wheel = crate::windows_wheel::install(&ctx);
         crate::windows_wheel::set_scroll_lines(&ctx, 1);
         let input = RawInput { events: vec![Event::PointerMoved(egui::pos2(32.0, 32.0))], ..Default::default() };
         ctx.run_ui(input, |_| {}).textures_delta.clear();
@@ -753,7 +747,6 @@ mod tests {
         h.state_mut().new_naca_airfoil("2412", 41, true);
         h.state_mut().zoom_ms = 650;
         let wheel = h.state().wheel.clone();
-        wheel.lock().unwrap().enabled = true;
         crate::windows_wheel::set_scroll_lines(&h.ctx, 1);
         h.run_steps(3);
         let at = h.state().regions.profile.center();
@@ -786,15 +779,12 @@ mod tests {
     }
 
     #[test]
-    fn opt_in_is_saved_and_leaving_the_window_releases_the_reader() {
-        let mut store = Store::open();
-        let mut wheel = Wheel::new(&store);
+    fn leaving_the_window_releases_the_reader_while_unfocused_hover_keeps_it() {
+        let mut wheel = Wheel::default();
         let ctx = egui::Context::default();
         let mut input = RawInput { events: vec![Event::PointerMoved(egui::Pos2::ZERO), line(1.0)], ..Default::default() };
         wheel.input(&ctx, &mut input);
-        assert!(!wheel.enabled() && wheel.session.is_none());
-        wheel.set_enabled(true, &mut store);
-        assert!(Wheel::new(&store).enabled());
+        assert!(wheel.session.is_some());
 
         // Losing focus while the pointer remains over the window keeps the session active.
         input.focused = false;
@@ -806,8 +796,5 @@ mod tests {
         wheel.input(&ctx, &mut leave);
         assert!(wheel.session.is_none());
         assert_eq!(leave.events[1], line(1.0));
-
-        wheel.set_enabled(false, &mut store);
-        assert!(!Wheel::new(&store).enabled());
     }
 }
