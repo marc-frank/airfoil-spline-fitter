@@ -1,9 +1,9 @@
 //! Universal wheel smoothing and momentum across every platform and mouse.
 //!
-//! A critically damped second-order glide (`e'' + 2ω e' + ω² e = 0`, where
-//! `e = current - target`) preserves exact total travel while giving every
-//! wheel step a smooth ramp-up, continuous velocity across rapid spins, and
-//! a natural momentum coast to rest over the configured duration.
+//! A two-stage momentum cascade (`dr1/dt = -r1 / τ_rise`,
+//! `dr2/dt = r1 / τ_rise - r2 / τ_decay`) gives every wheel step a crisp
+//! ramp-up (`τ_rise = 0.10 T`) feeding a smooth momentum coast tail
+//! (`τ_decay = 0.40 T`) with zero overshoot and exact distance conservation.
 //!
 //! Trackpad and OS-momentum events (`Point` / `Trackpad` / `Momentum`) pass
 //! through untouched so native touch gestures remain 1:1.
@@ -12,10 +12,11 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Event, MouseWheelSource, MouseWheelUnit, RawInput, ViewportId};
 
-/// Natural frequency factor `ω = OMEGA_SCALE / T`.
-/// At `t = T` from rest, `(1 + 10) e^-10 ≈ 0.0005` (99.95% settled),
-/// peaking in velocity at `t = T / 10`.
-const OMEGA_SCALE: f64 = 10.0;
+/// Stage time constants as fractions of the configured duration `T`:
+/// at 350 ms scrolling, `τ_rise = 35 ms` and `τ_decay = 140 ms`;
+/// at 650 ms zooming, `τ_rise = 65 ms` and `τ_decay = 260 ms`.
+const RISE_SHARE: f64 = 0.10;
+const DECAY_SHARE: f64 = 0.40;
 
 /// Settle thresholds so tiny sub-notch fractions glide smoothly without
 /// keeping repaints alive past invisibility.
@@ -23,13 +24,13 @@ pub const SCROLL_SETTLE: f64 = 1e-3;
 pub const ZOOM_SETTLE: f64 = 1e-6;
 pub const UNIT_SETTLE: f64 = 1e-7;
 
-/// One axis of a critically damped wheel glide.
+/// One axis of a two-stage wheel momentum glide.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GlideAxis {
-    /// `current - target` (negative means moving in the positive direction).
-    error: f64,
-    /// Current velocity in axis units per second.
-    velocity: f64,
+    /// Fast input reservoir (`τ_rise`).
+    r1: f64,
+    /// Momentum coast reservoir (`τ_decay`).
+    r2: f64,
     /// True after a new impulse starts from rest, so the first step excludes
     /// prior idle time before the wheel event arrived.
     fresh: bool,
@@ -43,16 +44,17 @@ impl GlideAxis {
         if !self.active() {
             self.fresh = true;
         }
-        // Reversing direction immediately brakes opposing coast velocity
-        // while keeping exact algebraic target travel.
-        if self.velocity != 0.0 && delta.signum() != self.velocity.signum() {
-            self.velocity = 0.0;
+        // Reversing direction immediately brakes opposing coasting momentum
+        // by folding it back into stage 1 while preserving exact algebraic travel.
+        if self.r2 != 0.0 && delta.signum() != self.r2.signum() {
+            self.r1 += self.r2;
+            self.r2 = 0.0;
         }
-        self.error -= delta;
+        self.r1 += delta;
     }
 
     pub fn active(&self) -> bool {
-        self.error != 0.0 || self.velocity != 0.0
+        self.r1 != 0.0 || self.r2 != 0.0
     }
 
     pub fn fresh(&self) -> bool {
@@ -63,11 +65,11 @@ impl GlideAxis {
         *self = Self::default();
     }
 
-    /// Adjust `error` when both view and target are shifted externally (e.g.
-    /// clamping a simultaneous pan on the trace).
-    pub fn shift_error(&mut self, delta: f64) {
+    /// Adjust remaining travel when both view and target are shifted externally
+    /// (e.g. clamping a simultaneous pan on the trace).
+    pub fn shift_remaining(&mut self, delta: f64) {
         if delta.is_finite() {
-            self.error += delta;
+            self.r1 += delta;
         }
     }
 
@@ -79,24 +81,26 @@ impl GlideAxis {
         }
         self.fresh = false;
         if duration_ms == 0 {
-            let step = -self.error;
+            let step = self.r1 + self.r2;
             self.clear();
             return step;
         }
         let dt = dt.clamp(0.0, 0.1);
-        let w = OMEGA_SCALE / (duration_ms as f64 / 1000.0);
-        let exp = (-w * dt).exp();
-        let c = self.velocity + w * self.error;
-        let new_e = (self.error + c * dt) * exp;
-        let new_v = (self.velocity - w * c * dt) * exp;
-        if new_e.abs() <= settle && (new_v / w).abs() <= settle {
-            let step = -self.error;
+        let t = duration_ms as f64 / 1000.0;
+        let tr = RISE_SHARE * t;
+        let td = DECAY_SHARE * t;
+        let a1 = (-dt / tr).exp();
+        let a2 = (-dt / td).exp();
+        let nr1 = self.r1 * a1;
+        let nr2 = self.r2 * a2 + self.r1 * (td / (td - tr)) * (a2 - a1);
+        if nr1.abs() + nr2.abs() <= settle {
+            let step = self.r1 + self.r2;
             self.clear();
             return step;
         }
-        let step = new_e - self.error;
-        self.error = new_e;
-        self.velocity = new_v;
+        let step = (self.r1 + self.r2) - (nr1 + nr2);
+        self.r1 = nr1;
+        self.r2 = nr2;
         step
     }
 
@@ -269,16 +273,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn glide_preserves_exact_distance_and_coasts_with_momentum() {
+    fn glide_preserves_exact_distance_and_coasts_with_chrome_like_momentum() {
         let mut g = GlideAxis::default();
         g.push(40.0);
         let dt = 1.0 / 60.0;
         let first = g.advance(dt, 350, SCROLL_SETTLE);
         let second = g.advance(dt, 350, SCROLL_SETTLE);
-        // Smooth acceleration from rest (peak velocity after frame 1), then coasting.
+        // Smooth ramp-up from rest, then long momentum coast tail.
         assert!(first > 0.0 && second > first, "first={first}, second={second}");
         let mut total = first + second;
-        for _ in 0..60 {
+        for _ in 0..150 {
             total += g.advance(dt, 350, SCROLL_SETTLE);
         }
         assert!(!g.active());
@@ -294,12 +298,11 @@ mod tests {
             g.push(40.0);
             total += g.advance(dt, 350, SCROLL_SETTLE);
         }
-        let coast_velocity = g.velocity;
-        assert!(coast_velocity > 400.0, "continuous spin builds momentum: {coast_velocity}");
-        // Reversing immediately brakes opposing velocity while conserving algebraic sum.
+        assert!(g.r2 > 50.0, "continuous spin fills momentum reservoir: {}", g.r2);
+        // Reversing brakes coasting reservoir while conserving algebraic sum.
         g.push(-40.0);
-        assert_eq!(g.velocity, 0.0);
-        for _ in 0..80 {
+        assert_eq!(g.r2, 0.0);
+        for _ in 0..150 {
             total += g.advance(dt, 350, SCROLL_SETTLE);
         }
         assert!((total - 200.0).abs() < 1e-9, "total={total}");
@@ -316,14 +319,13 @@ mod tests {
     #[test]
     fn fractional_steps_glide_smoothly_instead_of_snapping_in_one_frame() {
         let mut g = GlideAxis::default();
-        // 1/120 of a notch at 3 chars/notch = 0.333 pt (previously snapped in 1 frame by egui).
         let tiny = 40.0 / 120.0;
         g.push(tiny);
         let first = g.advance(1.0 / 60.0, 350, SCROLL_SETTLE);
         assert!(first > 0.0 && first < tiny * 0.25, "first={first} of {tiny}");
         assert!(g.active());
         let mut total = first;
-        for _ in 0..60 {
+        for _ in 0..150 {
             total += g.advance(1.0 / 60.0, 350, SCROLL_SETTLE);
         }
         assert!((total - tiny).abs() < 1e-9);

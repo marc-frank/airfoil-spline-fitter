@@ -760,7 +760,7 @@ mod tests {
             reports.push(2.0 / 15.0, Instant::now());
         }
         h.input_mut().events.push(line(1.0));
-        h.run_steps(55);
+        h.run_steps(200);
         let zoomed = h.state().main_plot.view.shown.unwrap().width();
         assert!((initial / zoomed - 1.02f64.powf(2.0 / 3.0)).abs() < 1e-5);
 
@@ -772,7 +772,7 @@ mod tests {
             reports.push(-2.0 / 15.0, Instant::now());
         }
         h.input_mut().events.push(line(-1.0));
-        h.run_steps(55);
+        h.run_steps(200);
         assert!(wheel.lock().unwrap().session.is_some());
         let restored = h.state().main_plot.view.shown.unwrap().width();
         assert!((initial / restored - 1.0).abs() < 1e-5);

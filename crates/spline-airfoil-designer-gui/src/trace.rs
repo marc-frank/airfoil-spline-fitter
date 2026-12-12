@@ -1021,8 +1021,8 @@ impl Trace {
                     if let Some(g) = &mut self.glide {
                         let old_to = g.to;
                         g.to = pan(g.to);
-                        g.lo.shift_error((self.view.0 - old_view.0) - (g.to.0 - old_to.0));
-                        g.hi.shift_error((self.view.1 - old_view.1) - (g.to.1 - old_to.1));
+                        g.lo.shift_remaining((g.to.0 - old_to.0) - (self.view.0 - old_view.0));
+                        g.hi.shift_remaining((g.to.1 - old_to.1) - (self.view.1 - old_view.1));
                     }
                 }
             }

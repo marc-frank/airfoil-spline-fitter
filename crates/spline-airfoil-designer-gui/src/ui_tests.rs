@@ -2677,7 +2677,7 @@ fn windows_wheel_matches_browser_zoom_after_the_glide() {
                 modifiers: Default::default(), phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Unknown,
             });
-            h.run_steps(if zoom_ms == 0 { 2 } else { 50 });
+            h.run_steps(if zoom_ms == 0 { 2 } else { 200 });
             let factor = before / h.state().main_plot.view.shown.unwrap().width();
             let expected = 1.02f64.powf(f64::from(ticks) / 24.0);
             assert!((factor - expected).abs() < 1e-5, "ticks {ticks}, focus {focused}, glide {zoom_ms}: {factor}, expected {expected}");
@@ -2739,7 +2739,7 @@ fn trace_wheel_zoom_advances_during_a_burst() {
         width = hi - lo;
         assert!((lo + 0.25 * width - 0.25).abs() < 1e-6);
     }
-    h.run_steps(60);
+    h.run_steps(220);
     let (lo, hi) = h.state().trace.drawn.view;
     assert!((hi - lo - 1.02f64.powi(-60)).abs() < 1e-6);
 }
@@ -2785,7 +2785,7 @@ fn wheel_zoom_glides_after_idle_in_either_focus_state() {
             assert!(stalled > first && stalled < target,
                 "a stalled frame does not finish the glide: {first} to {stalled}, target {target}");
             h.input_mut().time = None;
-            h.run_steps(60);
+            h.run_steps(200);
             let final_factor = before / h.state().main_plot.view.shown.unwrap().width();
             assert!((final_factor - target).abs() < 1e-5,
                 "fractional wheel distance is preserved, focused={focused}: {final_factor}, target {target}");
@@ -2857,11 +2857,11 @@ fn the_thumb_wheel_pans_the_profile_and_trace_without_affecting_zoom() {
     assert!(after.min()[0] > before.min()[0]);
     assert!((after.width() - before.width()).abs() < 1e-6);
     h.input_mut().events.push(wheel(1.0 / 120.0, 0.0));
-    h.run_steps(45);
+    h.run_steps(100);
     let back = h.state().main_plot.view.shown.unwrap();
     assert!((back.min()[0] - before.min()[0]).abs() < 1e-6);
     h.input_mut().events.push(wheel(-1.0, 1.0));
-    h.run_steps(60);
+    h.run_steps(200);
     let zoomed = h.state().main_plot.view.shown.unwrap();
     assert!((before.width() / zoomed.width() - 1.02f64.powi(15)).abs() < 1e-5);
 
@@ -2871,11 +2871,11 @@ fn the_thumb_wheel_pans_the_profile_and_trace_without_affecting_zoom() {
         h.input_mut().focused = focused;
         h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().focused = Some(focused);
         h.input_mut().events.push(wheel(-1.0, 0.0));
-        h.run_steps(45);
+        h.run_steps(100);
         let moved = h.state().main_plot.view.shown.unwrap();
         assert!(moved.min()[0] > start.min()[0], "focused={focused} pans right");
         h.input_mut().events.push(wheel(1.0, 0.0));
-        h.run_steps(45);
+        h.run_steps(100);
         let returned = h.state().main_plot.view.shown.unwrap();
         assert!((returned.min()[0] - start.min()[0]).abs() < 1e-5, "focused={focused} returns to start");
     }
@@ -2893,7 +2893,7 @@ fn the_thumb_wheel_pans_the_profile_and_trace_without_affecting_zoom() {
     let (c, d) = h.state().trace.view_back();
     assert!(c > a && d > b && (d - c - (b - a)).abs() < 1e-6);
     h.input_mut().events.push(wheel(1.0, 1.0));
-    h.run_steps(60);
+    h.run_steps(200);
     let (e, f) = h.state().trace.view_back();
     assert!((e + f) < (c + d));
     assert!(((d - c) / (f - e) - 1.02f64.powi(15)).abs() < 1e-5);
