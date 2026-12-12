@@ -3567,7 +3567,7 @@ dependencies = [
 
 [[package]]
 name = "spline-airfoil-designer"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "bspline-varpro",
  "chrono",
@@ -3584,7 +3584,7 @@ dependencies = [
 
 [[package]]
 name = "spline-airfoil-designer-gui"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arboard",
  "dirs",
@@ -3612,7 +3612,7 @@ dependencies = [
 
 [[package]]
 name = "spline-airfoil-designer-worker"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "js-sys",
  "spline-airfoil-designer",
