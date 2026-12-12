@@ -2856,6 +2856,52 @@ fn a_two_finger_pinch_zooms_the_profile() {
 }
 
 #[test]
+fn the_thumb_wheel_pans_the_profile_and_trace_without_affecting_zoom() {
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.run_steps(3);
+    let at = h.state().regions.profile.center();
+    h.input_mut().events.push(egui::Event::PointerMoved(at));
+    h.run_steps(1);
+    let wheel = |x, y| egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line, delta: egui::vec2(x, y),
+        modifiers: Default::default(), phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    };
+    let before = h.state().main_plot.view.shown.unwrap();
+    h.input_mut().events.push(wheel(-1.0 / 120.0, 0.0));
+    h.run_steps(2);
+    let after = h.state().main_plot.view.shown.unwrap();
+    assert!(after.min()[0] > before.min()[0]);
+    assert!((after.width() - before.width()).abs() < 1e-6);
+    h.input_mut().events.push(wheel(1.0 / 120.0, 0.0));
+    h.run_steps(2);
+    let back = h.state().main_plot.view.shown.unwrap();
+    assert!((back.min()[0] - before.min()[0]).abs() < 1e-6);
+    h.input_mut().events.push(wheel(-1.0, 1.0));
+    h.run_steps(60);
+    let zoomed = h.state().main_plot.view.shown.unwrap();
+    assert!((before.width() / zoomed.width() - 1.02f64.powi(15)).abs() < 1e-5);
+
+    let trace = h.state().trace.drawn.channels[0].2.center();
+    h.input_mut().events.push(egui::Event::PointerMoved(trace));
+    h.run_steps(1);
+    h.input_mut().events.push(egui::Event::Zoom(2.0));
+    h.run_steps(2);
+    let (a, b) = h.state().trace.view_back();
+    h.input_mut().events.push(wheel(-1.0 / 120.0, 0.0));
+    h.run_steps(2);
+    let (c, d) = h.state().trace.view_back();
+    assert!(c > a && d > b && (d - c - (b - a)).abs() < 1e-6);
+    h.input_mut().events.push(wheel(1.0, 1.0));
+    h.run_steps(60);
+    let (e, f) = h.state().trace.view_back();
+    assert!((e + f) < (c + d));
+    assert!(((d - c) / (f - e) - 1.02f64.powi(15)).abs() < 1e-5);
+    assert_eq!(h.state().main_plot.view.shown.unwrap(), zoomed);
+}
+
+#[test]
 fn the_pinned_run_and_airfoil_columns_scroll_the_log() {
     let mut h = harness();
     h.state_mut().new_naca_airfoil("2412", 41, true);
@@ -2893,6 +2939,54 @@ fn the_pinned_run_and_airfoil_columns_scroll_the_log() {
         let actual = h.state().explorer.scrolled;
         assert!((actual - expected).abs() < 1.0, "over the pinned column at {x}, scrolled {actual}, expected {expected}");
         assert_eq!(h.state().explorer.scrolled_across, 0.0);
+    }
+}
+
+#[test]
+fn the_thumb_wheel_scrolls_across_pinned_names_headers_and_cells() {
+    let mut h = harness();
+    h.state_mut().new_naca_airfoil("2412", 41, true);
+    h.state_mut().settings.optimizer = OptimizerType::DirectLsq;
+    h.run_steps(2);
+    h.state_mut().on_fit();
+    finish(&mut h);
+    append_runs(&mut h, 100);
+    for columns in [false, true] {
+        h.state_mut().explorer.columns_view = columns;
+        h.run_steps(3);
+        let table = h.state().explorer.table_rect;
+        // The explorer tracks the runs first, whether they are rows or columns.
+        let offsets = |app: &App| {
+            let e = &app.explorer;
+            if columns { (e.scrolled, e.scrolled_across) } else { (e.scrolled_across, e.scrolled) }
+        };
+        for (pos, notches, count, chars) in [
+            (egui::pos2(table.left() + 40.0, table.center().y), -1.0, 1, 3),
+            (egui::pos2(table.center().x, table.top() + 8.0), -1.0 / 6.0, 3, 3),
+            (table.center(), -1.0 / 120.0, 60, 3),
+            #[cfg(windows)]
+            (egui::pos2(table.left() + 40.0, table.center().y), -1.0 / 120.0, 60, 1),
+        ] {
+            #[cfg(windows)]
+            crate::windows_wheel::set_scroll_chars(&h.ctx, chars);
+            h.state_mut().explorer.scroll_across_to(0.0);
+            h.input_mut().events.push(egui::Event::PointerMoved(pos));
+            h.run_steps(2);
+            let down = offsets(h.state()).1;
+            for _ in 0..count {
+                h.input_mut().events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line, delta: egui::vec2(notches, 0.0),
+                    modifiers: Default::default(), phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                });
+                h.run_steps(1);
+            }
+            h.run_steps(40);
+            let expected = -notches * count as f32 * crate::widgets::LINE_SCROLL * chars as f32 / crate::widgets::BROWSER_NOTCH_LINES;
+            let (actual, after) = offsets(h.state());
+            assert!((actual - expected).abs() < 1.0, "columns {columns} over {pos:?}, scrolled {actual}, expected {expected}");
+            assert_eq!(after, down);
+        }
     }
 }
 

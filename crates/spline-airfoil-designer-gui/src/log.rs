@@ -2280,6 +2280,18 @@ fn name_cell(ui: &Ui, id: egui::Id, rect: Rect, clip: Rect, cell: &(Cell, String
     }
 }
 
+/// Headers and pinned names sit outside the cells' ScrollArea. Forward
+/// both axes there, leaving input over the cells to the ScrollArea itself.
+fn scroll_pinned(ui: &mut Ui, area: Rect, viewport: Rect) {
+    let over = |r| ui.ctx().rect_contains_pointer(ui.layer_id(), r);
+    if over(Rect::from_min_max(area.min, viewport.max)) && !over(viewport) {
+        let delta = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta));
+        if delta != egui::Vec2::ZERO {
+            ui.scroll_with_delta_animation(delta, egui::style::ScrollAnimation::none());
+        }
+    }
+}
+
 impl App {
     /// The overview ruler's ticks for the rows, the selection, the shown
     /// row and a track `height` tall: worked out when one of them changes
@@ -2392,16 +2404,7 @@ impl App {
         let selected = &self.projects.selected;
         let mut cells_response = None;
         let scrolled = area_.show_viewport(&mut cells_ui, |ui, visible| {
-            // The pinned names share this vertical scroll position but
-            // live outside this ScrollArea's viewport.
-            if ui.ctx().rect_contains_pointer(ui.layer_id(), pinned_rect) {
-                let delta = ui.input_mut(|i| {
-                    let y = i.smooth_scroll_delta.y;
-                    i.smooth_scroll_delta.y = 0.0;
-                    y
-                });
-                ui.scroll_with_delta_animation(egui::vec2(0.0, delta), egui::style::ScrollAnimation::none());
-            }
+            scroll_pinned(ui, area, viewport);
             drawn = visible.min.to_vec2();
             let (all, _) = ui.allocate_exact_size(content, Sense::hover());
             let response = ui.interact(viewport, grid.with("cells"), Sense::CLICK);
@@ -2736,6 +2739,7 @@ impl App {
         let file = self.projects.file.as_ref();
         let outlines = &mut self.explorer.outlines;
         let scrolled = area_.show_viewport(&mut cells_ui, |ui, visible| {
+            scroll_pinned(ui, area, viewport);
             drawn = visible.min.to_vec2();
             let (all, _) = ui.allocate_exact_size(content, Sense::hover());
             let over = |r: Rect| ui.ctx().rect_contains_pointer(ui.layer_id(), r);

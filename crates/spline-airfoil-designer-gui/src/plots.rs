@@ -648,6 +648,19 @@ pub fn show_plot(
                         *glide = None;
                     }
                 }
+                // A thumb wheel pans like a horizontal drag. Keep the point
+                // under the cursor anchored through a simultaneous zoom.
+                if response.hovered() && !in_page && !boxing && touch.is_none() {
+                    let dx = crate::widgets::wheel_pan(plot_ui.ctx());
+                    if dx != 0.0 {
+                        let shift = -f64::from(dx) / plot_ui.transform().dpos_dvalue_x();
+                        plot_ui.translate_bounds(EVec2::new(shift as f32, 0.0));
+                        if let Some(g) = glide {
+                            g.center.x += shift;
+                        }
+                        user_moved = true;
+                    }
+                }
             })
         })
         .inner;

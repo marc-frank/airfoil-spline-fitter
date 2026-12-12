@@ -20,10 +20,11 @@ In the browser:
   page does not measure them. What an opened project's runs lack is
   measured by the page itself, a few milliseconds of each frame, as it has
   no threads of its own.
-- The mouse wheel is read as on the desktop: a browser reports a notch as
-  100 pixels (Chrome, Edge, Safari) or 3 lines (Firefox), and the page
-  counts either as one notch, so a notch zooms a plot, steps a number and
-  scrolls a list as far as in the desktop app.
+- The main wheel zooms the profile and trace. The thumb wheel pans
+  sideways or scrolls across the Project Explorer. Both keep fractional
+  movement. The app counts 100 browser pixels or three lines as one
+  default step. On Windows, Chrome scales the distance using the system's
+  vertical and horizontal wheel settings.
 - Pinch with two fingers to zoom the profile, trace or a chart. The plot
   keeps the point between your fingers in place.
 - In Chrome and Edge, files are opened and saved through the File System

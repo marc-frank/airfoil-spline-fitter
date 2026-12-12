@@ -1168,6 +1168,19 @@ pub fn wheel_distance(events: &[egui::Event]) -> f64 {
     }).sum()
 }
 
+/// A horizontal wheel moves the content by the same distance as in a list.
+/// Shift can turn vertical motion into horizontal motion inside egui, but
+/// the plots already use that vertical input for zooming.
+pub fn wheel_pan(ctx: &egui::Context) -> f32 {
+    ctx.input_mut(|i| {
+        if i.modifiers.shift || i.modifiers.command {
+            0.0
+        } else {
+            std::mem::take(&mut i.smooth_scroll_delta.x)
+        }
+    })
+}
+
 /// The profile, charts and trace share a wheel step and a cubic glide.
 pub fn wheel_log_zoom(notches: f64) -> f64 {
     1.02f64.ln() * 15.0 * notches

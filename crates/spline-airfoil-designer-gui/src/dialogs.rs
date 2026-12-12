@@ -2029,7 +2029,7 @@ impl App {
             let changed = {
                 row(ui, &p, "Logitech wheel", "", |ui| {
                     widgets::checkbox(ui, &p, &mut direct, "Use high-resolution input")
-                        .on_hover_text("Read fine wheel steps directly from a compatible Logitech mouse on a Bolt receiver for scrolling and zooming. Leaves mouse settings unchanged.");
+                        .on_hover_text("Read fine steps from the main and thumb wheels of a compatible Logitech mouse on a Bolt receiver. Leaves mouse settings unchanged.");
                 });
                 changed || direct
             };

@@ -986,6 +986,7 @@ impl Trace {
         let width = x1 - x0;
         let (lo, hi) = self.view;
         let station_at = |x: f32| lo + f64::from((x.clamp(x0, x1) - x0) / width) * (hi - lo);
+        let touch = crate::widgets::touch_gesture(ui, body);
         if response.hovered() || ui.rect_contains_pointer(axis) {
             let notches = crate::widgets::wheel_notches(ui.ctx());
             if notches != 0.0 {
@@ -994,8 +995,21 @@ impl Trace {
                 let (a, b) = self.target();
                 self.go((at - (at - a) / factor, at + (b - at) / factor), motion_ms);
             }
+            if touch.is_none() {
+                let dx = crate::widgets::wheel_pan(ui.ctx());
+                if dx != 0.0 {
+                    let pan = |(a, b): (f64, f64)| {
+                        let shift = -f64::from(dx / width) * (b - a);
+                        clamp_view((a + shift, b + shift))
+                    };
+                    self.view = pan(self.view);
+                    if let Some(g) = &mut self.glide {
+                        g.from = pan(g.from);
+                        g.to = pan(g.to);
+                    }
+                }
+            }
         }
-        let touch = crate::widgets::touch_gesture(ui, body);
         if let Some((pos, factor)) = crate::widgets::pinch(&response, touch) {
             let at = station_at(pos.x);
             self.go((at - (at - lo) / f64::from(factor), at + (hi - at) / f64::from(factor)), 0);

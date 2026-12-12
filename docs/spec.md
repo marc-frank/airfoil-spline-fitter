@@ -2245,19 +2245,25 @@ Title `Theme`, deleted on close, form with 16 px padding:
 ### 19.20 Motion
 
 On Windows, vertical wheel movement follows the system's lines per notch
-in both active and inactive windows. As in Chrome, three lines count as one
-default wheel step. One line gives a third of the scrolling distance and a
-third of the logarithmic zoom. The system's page setting gives a page.
-Number fields accumulate a full physical notch before stepping.
+in both active and inactive windows. Horizontal movement in the active
+window follows the system's characters per notch. Both preserve fractional
+ticks. As in Chrome, three lines or characters count as one default wheel
+step. One line gives a third of the scrolling distance and a third of the
+logarithmic zoom. The system's page setting applies to vertical scrolling.
+Number fields accumulate a full physical notch of the main wheel before
+stepping. Both axes scroll the Project Explorer over pinned names and
+headers as well as cells, in the Rows and Columns views. The horizontal
+wheel pans the profile, standalone charts and the zoomed trace without
+interrupting a vertical wheel zoom.
 
 Preferences > Motion > Logitech wheel > Use high-resolution input
-(`motion/logitech_wheel`, off by default) uses fractional vertical wheel
-movement for scrolling and zooming. Slow turns give finer control, blending
-to full travel at speed. The app reads HID++ reports from a compatible
-mouse on a Logi Bolt receiver while the pointer is over the focused window.
-It checks each report for high resolution, so it can pick up fine steps
-after a mode change. Other turns use standard Windows input. The app
-leaves the mouse settings unchanged. Resetting Motion turns the option off.
+(`motion/logitech_wheel`, off by default) reads fine steps directly from a
+compatible mouse on a Logi Bolt receiver while the pointer is over the
+focused window. Slow turns give finer control, blending to full travel
+at speed. The app reads high-resolution main wheel reports and thumb
+wheel rotation when the mouse already sends these through HID++. Each
+axis falls back independently to standard Windows input. The app leaves
+the mouse settings unchanged. Resetting Motion turns the option off.
 
 `Motion`: `DEFAULT_SCROLL_MS 350`, `DEFAULT_ZOOM_MS 650`, `MAX_MS 1000`; current values from QSettings clamped to `0..1000`. `set_motion(scroll_ms, zoom_ms)`: clamp, store in QSettings (`motion/scroll_ms`, `motion/zoom_ms`), used by the next wheel step.
 

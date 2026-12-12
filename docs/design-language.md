@@ -1298,11 +1298,17 @@ for zooming a plot about the cursor, each from 0 (off) to 1000, saved.
 The profile, charts and trace advance the zoom on every frame, even
 while the wheel is turning. A glide starts with the wheel event and
 excludes earlier idle time. Pinching zooms directly about the fingers.
-On Windows, vertical scrolling and zooming follow the system's lines per
-notch, as in Chrome. Motion also offers **Logitech wheel**. Its **Use
-high-resolution input** checkbox is off by default. With a compatible
-mouse on a Bolt receiver, slow turns make fine adjustments and quick rolls
-keep their full travel. A number field steps after a full physical notch.
+On Windows, scrolling and zooming follow the system's lines per notch.
+Horizontal scrolling in the focused window follows its characters per
+notch. Both keep fractional steps, as in Chrome. The Project Explorer
+scrolls over pinned names and headers as well as over cells. A horizontal
+wheel pans the profile, standalone charts and the zoomed trace. Charts
+inside a scrolling page leave horizontal movement to the page.
+Motion also offers **Logitech wheel**. Its **Use high-resolution input**
+checkbox is off by default. With a compatible mouse on a Bolt receiver,
+the main wheel and thumb wheel can make fine adjustments at low speed
+and keep their full travel at speed. A number field steps after a full
+physical notch of the main wheel.
 The settings sections open and close with a 120 ms cubic ease-out, or at
 once where the browser asks for reduced motion. Nothing else animates.
 
